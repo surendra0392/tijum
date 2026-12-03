@@ -68,27 +68,30 @@ class CustomerKycEligibilityService
             return;
         }
 
-        $status = $this->effectiveStatus($user);
-        $actionUrl = '/customer/kyc';
-        $safeReturn = $this->validateSafeReturnUrl($returnUrl);
-        if ($safeReturn !== null) {
-            $actionUrl .= '?return_url='.urlencode($safeReturn);
+        $this->throwRequiredForStatus($this->effectiveStatus($user), $returnUrl);
+    }
+
+    /**
+     * Authoritative transaction-locked check inside DB::transaction() to prevent
+     * verification revocation or expiry race conditions during booking submission.
+     */
+    public function assertEligibleForNewReservationLocked(User $user, ?string $returnUrl = null): void
+    {
+        if (! $this->isRequiredForBooking()) {
+            return;
         }
 
-        $message = match ($status) {
-            CustomerKycStatus::Revoked => 'Your previous identity verification was revoked. Please complete identity verification before making a new reservation.',
-            CustomerKycStatus::Expired => 'Your identity verification has expired. Please renew verification before making a new reservation.',
-            CustomerKycStatus::ManualReview => 'Your identity verification is awaiting manual review. Please check verification status before booking.',
-            CustomerKycStatus::PendingVerification, CustomerKycStatus::InProgress, CustomerKycStatus::Initiated => 'Your identity verification is still pending completion. Please finish verification before making a new reservation.',
-            CustomerKycStatus::Failed => 'Identity verification could not be completed. Please retry verification or choose an alternative method before booking.',
-            default => 'Identity verification is required before making a new reservation.',
-        };
+        $verification = CustomerIdentityVerification::query()
+            ->where('user_id', $user->id)
+            ->lockForUpdate()
+            ->first();
+        $user->setRelation('identityVerification', $verification);
 
-        throw new CustomerKycRequiredException(
-            message: $message,
-            kycStatus: $status,
-            actionUrl: $actionUrl,
-        );
+        if ($verification instanceof CustomerIdentityVerification && $verification->isCurrentlyValid()) {
+            return;
+        }
+
+        $this->throwRequiredForStatus($this->effectiveStatus($user), $returnUrl);
     }
 
     public function canInitiatePaymentForReservation(User $user, Reservation $reservation): bool
@@ -110,7 +113,47 @@ class CustomerKycEligibilityService
             return;
         }
 
-        $this->assertEligibleForNewReservation($user, "/reservations/{$reservation->booking_reference}");
+        $this->throwRequiredForStatus($this->effectiveStatus($user), "/reservations/{$reservation->booking_reference}");
+    }
+
+    /**
+     * Authoritative transaction-locked payment eligibility guard inside DB::transaction().
+     */
+    public function assertEligibleForPaymentInitiationLocked(User $user, Reservation $reservation): void
+    {
+        if (! $this->isRequiredForBooking()) {
+            return;
+        }
+
+        if ($this->isLegacyPreEnforcementReservation($reservation)) {
+            return;
+        }
+
+        $this->assertEligibleForNewReservationLocked($user, "/reservations/{$reservation->booking_reference}");
+    }
+
+    private function throwRequiredForStatus(CustomerKycStatus $status, ?string $returnUrl): never
+    {
+        $actionUrl = '/customer/kyc';
+        $safeReturn = $this->validateSafeReturnUrl($returnUrl);
+        if ($safeReturn !== null) {
+            $actionUrl .= '?return_url='.urlencode($safeReturn);
+        }
+
+        $message = match ($status) {
+            CustomerKycStatus::Revoked => 'Your previous identity verification was revoked. Please complete identity verification before making a new reservation.',
+            CustomerKycStatus::Expired => 'Your identity verification has expired. Please renew verification before making a new reservation.',
+            CustomerKycStatus::ManualReview => 'Your identity verification is awaiting manual review. Please check verification status before booking.',
+            CustomerKycStatus::PendingVerification, CustomerKycStatus::InProgress, CustomerKycStatus::Initiated => 'Your identity verification is still pending completion. Please finish verification before making a new reservation.',
+            CustomerKycStatus::Failed => 'Identity verification could not be completed. Please retry verification or choose an alternative method before booking.',
+            default => 'Identity verification is required before making a new reservation.',
+        };
+
+        throw new CustomerKycRequiredException(
+            message: $message,
+            kycStatus: $status,
+            actionUrl: $actionUrl,
+        );
     }
 
     public function isLegacyPreEnforcementReservation(Reservation $reservation): bool

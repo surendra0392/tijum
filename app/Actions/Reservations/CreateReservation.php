@@ -79,7 +79,7 @@ class CreateReservation
         $this->kycEligibility->assertEligibleForNewReservation($user, $returnUrl);
 
         try {
-            return DB::transaction(function () use ($user, $data, $token, $checkIn, $reference): Reservation {
+            return DB::transaction(function () use ($user, $data, $token, $checkIn, $reference, $returnUrl): Reservation {
                 $existing = Reservation::query()
                     ->where('user_id', $user->id)
                     ->where('submission_token', $token)
@@ -88,6 +88,8 @@ class CreateReservation
                 if ($existing instanceof Reservation) {
                     return $existing;
                 }
+
+                $this->kycEligibility->assertEligibleForNewReservationLocked($user, $returnUrl);
 
                 $property = Property::query()->whereKey((int) $data['property_id'])->lockForUpdate()->firstOrFail();
                 $roomType = PropertyRoomType::query()->where('property_id', $property->id)

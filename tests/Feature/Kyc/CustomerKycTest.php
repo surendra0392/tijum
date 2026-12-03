@@ -15,6 +15,7 @@ use App\Models\CustomerKycWebhookEvent;
 use App\Models\CustomerVerificationAttempt;
 use App\Models\Reservation;
 use App\Services\Kyc\CustomerKycEligibilityService;
+use App\Services\Kyc\CustomerKycIdentityMatcher;
 use App\Services\Kyc\CustomerKycMaskingService;
 use App\Services\Kyc\CustomerKycOrchestrator;
 use App\Services\Kyc\Exceptions\InvalidProviderConfigurationException;
@@ -282,7 +283,7 @@ class CustomerKycTest extends TestCase
 
         $verification = CustomerIdentityVerification::query()->where('user_id', $user->id)->firstOrFail();
         $this->assertSame(CustomerKycStatus::Verified, $verification->status);
-        $this->assertSame('9999', $verification->masked_identifier);
+        $this->assertSame('XXXX-XXXX-9999', $verification->masked_identifier);
         $this->assertSame('Aarav Sharma', $verification->verified_name_encrypted);
 
         // Raw database value must be ciphertext, never plaintext
@@ -465,7 +466,7 @@ class CustomerKycTest extends TestCase
         $user = $this->createCustomerUser();
         $token = $user->createToken('mobile')->plainTextToken;
 
-        // First call fails after Http retry(2, 200) (3 attempts returning 503), next call succeeds (200)
+        // First call fails after Http retry(2, 200) (3 attempts returning 503), next calls succeed (200)
         Http::fake([
             'https://in.staging.decentro.tech/v2/kyc/workflows/uistream' => Http::sequence()
                 ->push(['message' => 'downstream busy'], 503)
@@ -476,6 +477,13 @@ class CustomerKycTest extends TestCase
                     'responseCode' => 'S00000',
                     'data' => [
                         'url' => 'https://digilocker.staging.decentro.tech/session/abc',
+                    ],
+                ], 200)
+                ->push([
+                    'decentroTxnId' => 'DC_TXN_9990',
+                    'responseCode' => 'S00000',
+                    'data' => [
+                        'url' => 'https://digilocker.staging.decentro.tech/session/def',
                     ],
                 ], 200),
         ]);
@@ -490,7 +498,7 @@ class CustomerKycTest extends TestCase
             ->assertStatus(503)
             ->assertJsonPath('error_code', 'KYC_PROVIDER_UNAVAILABLE');
 
-        // Subsequent Decentro UIStream call succeeds cleanly
+        // Subsequent Decentro UIStream call succeeds cleanly with mapped DIGILOCKER_AADHAAR UIStream
         $create = $this->withHeader('Authorization', 'Bearer '.$token)
             ->postJson('/api/v1/customer/kyc/sessions', [
                 'verification_method' => CustomerKycMethod::DigiLocker->value,
@@ -501,20 +509,42 @@ class CustomerKycTest extends TestCase
             ->assertJsonPath('data.provider', 'decentro_digilocker')
             ->assertJsonPath('data.hosted_url', 'https://digilocker.staging.decentro.tech/session/abc');
 
+        Http::assertSent(static function ($request): bool {
+            return $request->url() === 'https://in.staging.decentro.tech/v2/kyc/workflows/uistream'
+                && $request->hasHeader('client_id', 'client_123')
+                && $request->hasHeader('client_secret', 'secret_123')
+                && $request->hasHeader('module_secret', 'module_123')
+                && ($request->data()['uistream'] ?? null) === 'DIGILOCKER_AADHAAR';
+        });
+
         $attemptRef = (string) $create->json('data.attempt_reference');
 
-        // Valid Decentro webhook signed with X-Decentro-Signature verifies customer cleanly
+        // Hex signature or invalid X-Signature must be rejected (Decentro sends Base64 HMAC on X-Signature)
         $webhookBody = json_encode([
+            'initialDecentroTxnId' => 'DC_TXN_9988',
             'decentroTxnId' => 'DC_TXN_9988',
-            'reference_id' => $attemptRef,
-            'status' => 'SUCCESS',
+            'referenceId' => $attemptRef,
+            'callback_transaction_id' => 'CB_TXN_001',
+            'uiStream' => 'DIGILOCKER_AADHAAR',
+            'stage' => 'DIGILOCKER_SESSION_COMPLETED',
+            'isTerminal' => true,
+            'consentGiven' => true,
+            'responseKey' => 'success_uistream_documents_fetch',
+            'documents' => [
+                [
+                    'docType' => 'ADHAR',
+                    'fetchStatus' => 'SUCCESS',
+                    'fetchedOn' => '2026-12-04T00:00:00Z',
+                ],
+            ],
             'data' => [
                 'name' => $user->name,
                 'aadhaar' => '123456789012',
                 'issuer' => 'UIDAI DigiLocker',
             ],
         ], JSON_THROW_ON_ERROR);
-        $decentroSig = hash_hmac('sha256', $webhookBody, 'whsec_test_decentro');
+        $hexSig = hash_hmac('sha256', $webhookBody, 'whsec_test_decentro');
+        $base64Sig = base64_encode(hash_hmac('sha256', $webhookBody, 'whsec_test_decentro', true));
 
         $this->call(
             'POST',
@@ -522,17 +552,89 @@ class CustomerKycTest extends TestCase
             [],
             [],
             [],
-            ['HTTP_X_DECENTRO_SIGNATURE' => $decentroSig, 'CONTENT_TYPE' => 'application/json'],
+            ['HTTP_X_SIGNATURE' => $hexSig, 'CONTENT_TYPE' => 'application/json'],
+            $webhookBody,
+        )->assertStatus(403);
+
+        // Valid Decentro webhook signed with Base64 X-Signature verifies customer with UIDAI XXXX-XXXX-last4 mask
+        $this->call(
+            'POST',
+            '/webhooks/identity-verification/decentro_digilocker',
+            [],
+            [],
+            [],
+            ['HTTP_X_SIGNATURE' => $base64Sig, 'CONTENT_TYPE' => 'application/json'],
             $webhookBody,
         )->assertOk()->assertJsonPath('status', 'processed');
 
         $verification = CustomerIdentityVerification::query()->where('user_id', $user->id)->firstOrFail();
         $this->assertSame(CustomerKycStatus::Verified, $verification->status);
-        $this->assertSame('XXXX-9012', $verification->masked_identifier);
+        $this->assertSame('XXXX-XXXX-9012', $verification->masked_identifier);
 
         // Ensure webhook metadata stored in DB NEVER kept raw Aadhaar 12-digit number
         $webhookRecord = CustomerKycWebhookEvent::query()->where('provider', 'decentro_digilocker')->firstOrFail();
         $this->assertStringNotContainsString('123456789012', json_encode($webhookRecord->sanitized_metadata, JSON_THROW_ON_ERROR));
+
+        // Partial document retrieval (fetchStatus != SUCCESS), consentGiven=false, isTerminal=false, incomplete evidence
+        $partialUser = $this->createCustomerUser(['name' => 'Partial Guest']);
+        $partialToken = $partialUser->createToken('mobile-partial')->plainTextToken;
+        $partialCreate = $this->withHeader('Authorization', 'Bearer '.$partialToken)
+            ->postJson('/api/v1/customer/kyc/sessions', [
+                'verification_method' => CustomerKycMethod::DigiLocker->value,
+                'document_type' => CustomerKycDocumentType::Aadhaar->value,
+                'consent_accepted' => true,
+            ])->assertCreated();
+        $partialRef = (string) $partialCreate->json('data.attempt_reference');
+
+        // 1) Non-terminal intermediate callback -> PendingVerification
+        $nonTerminalBody = json_encode([
+            'initialDecentroTxnId' => 'DC_TXN_9990',
+            'referenceId' => $partialRef,
+            'callback_transaction_id' => 'CB_TXN_NONTERM',
+            'stage' => 'DIGILOCKER_CONSENT_PENDING',
+            'isTerminal' => false,
+            'consentGiven' => true,
+        ], JSON_THROW_ON_ERROR);
+        $this->call(
+            'POST',
+            '/webhooks/identity-verification/decentro_digilocker',
+            [],
+            [],
+            [],
+            ['HTTP_X_SIGNATURE' => base64_encode(hash_hmac('sha256', $nonTerminalBody, 'whsec_test_decentro', true)), 'CONTENT_TYPE' => 'application/json'],
+            $nonTerminalBody,
+        )->assertOk()->assertJsonPath('status', 'processed');
+        $this->assertSame(
+            CustomerKycStatus::PendingVerification,
+            CustomerVerificationAttempt::query()->where('attempt_reference', $partialRef)->firstOrFail()->status,
+        );
+
+        // 2) Partial document fetch failure -> Failed with PARTIAL_DOCUMENT_RETRIEVAL
+        $partialFailBody = json_encode([
+            'initialDecentroTxnId' => 'DC_TXN_9990',
+            'referenceId' => $partialRef,
+            'callback_transaction_id' => 'CB_TXN_PARTIAL_FAIL',
+            'stage' => 'DIGILOCKER_SESSION_COMPLETED',
+            'isTerminal' => true,
+            'consentGiven' => true,
+            'responseKey' => 'success_uistream_documents_fetch',
+            'documents' => [
+                ['docType' => 'ADHAR', 'fetchStatus' => 'FAILED'],
+            ],
+            'data' => ['name' => $partialUser->name],
+        ], JSON_THROW_ON_ERROR);
+        $this->call(
+            'POST',
+            '/webhooks/identity-verification/decentro_digilocker',
+            [],
+            [],
+            [],
+            ['HTTP_X_SIGNATURE' => base64_encode(hash_hmac('sha256', $partialFailBody, 'whsec_test_decentro', true)), 'CONTENT_TYPE' => 'application/json'],
+            $partialFailBody,
+        )->assertOk()->assertJsonPath('status', 'processed');
+        $partialAttempt = CustomerVerificationAttempt::query()->where('attempt_reference', $partialRef)->firstOrFail();
+        $this->assertSame(CustomerKycStatus::Failed, $partialAttempt->status);
+        $this->assertSame('PARTIAL_DOCUMENT_RETRIEVAL', $partialAttempt->sanitized_error_code);
     }
 
     public function test_admin_roles_manual_review_revocation_audit_immutability_and_consent_withdrawal(): void
@@ -709,5 +811,238 @@ class CustomerKycTest extends TestCase
 
         $this->assertSame(CustomerKycStatus::Expired, $session['attempt']->fresh()->status);
         $this->assertSame(CustomerKycStatus::Expired, $vExpired->fresh()->status);
+    }
+
+    public function test_identity_matching_document_mismatch_and_non_blocking_duplicate_signal(): void
+    {
+        $this->enableSandboxKyc(true);
+
+        $matcher = app(CustomerKycIdentityMatcher::class);
+        $this->assertTrue($matcher->match('Dr. Priya R. Nair', 'PRIYA R NAIR')['matched']);
+        $this->assertTrue($matcher->match('Suresh Kumar', 'Suresh Kmr')['matched']);
+        $this->assertFalse($matcher->match('Priya Nair', 'Ramesh Verma')['matched']);
+
+        $orchestrator = app(CustomerKycOrchestrator::class);
+        $sandbox = app(SandboxTestIdentityVerificationProvider::class);
+
+        // 1) Material name mismatch routes cleanly to ManualReview rather than rejecting minor spelling or auto-verifying mismatch
+        $userMismatch = $this->createCustomerUser(['name' => 'Priya Nair']);
+        $mismatchSession = $orchestrator->initiateSession($userMismatch, [
+            'verification_method' => CustomerKycMethod::DigiLocker->value,
+            'document_type' => CustomerKycDocumentType::Aadhaar->value,
+            'consent_accepted' => true,
+        ]);
+        $mismatchBody = json_encode([
+            'event_id' => 'EVT-NAME-MISMATCH-1',
+            'event_type' => 'verification.completed',
+            'attempt_reference' => $mismatchSession['attempt']->attempt_reference,
+            'status' => CustomerKycStatus::Verified->value,
+            'document_type' => CustomerKycDocumentType::Aadhaar->value,
+            'verified_name' => 'Completely Different Stranger',
+            'identifier' => '123456788821',
+            'issuer_name' => 'UIDAI DigiLocker',
+            'evidence_reference' => 'EVD-MISMATCH-1',
+        ], JSON_THROW_ON_ERROR);
+        $this->call(
+            'POST',
+            '/webhooks/identity-verification/sandbox',
+            [],
+            [],
+            [],
+            ['HTTP_X_SANDBOX_KYC_SIGNATURE' => $sandbox->signWebhookBody($mismatchBody), 'CONTENT_TYPE' => 'application/json'],
+            $mismatchBody,
+        )->assertOk()->assertJsonPath('status', 'processed');
+
+        $mismatchVerif = CustomerIdentityVerification::query()->where('user_id', $userMismatch->id)->firstOrFail();
+        $this->assertSame(CustomerKycStatus::ManualReview, $mismatchVerif->status);
+        $this->assertSame('IDENTITY_NAME_MISMATCH', $mismatchVerif->last_sanitized_error_code);
+
+        // 2) Document type mismatch rejects outcome with DOCUMENT_TYPE_MISMATCH
+        $userDocMismatch = $this->createCustomerUser(['name' => 'Kiran Patel']);
+        $dlSession = $orchestrator->initiateSession($userDocMismatch, [
+            'verification_method' => CustomerKycMethod::DigiLocker->value,
+            'document_type' => CustomerKycDocumentType::DrivingLicence->value,
+            'consent_accepted' => true,
+        ]);
+        $wrongDocBody = json_encode([
+            'event_id' => 'EVT-DOC-MISMATCH-1',
+            'event_type' => 'verification.completed',
+            'attempt_reference' => $dlSession['attempt']->attempt_reference,
+            'status' => CustomerKycStatus::Verified->value,
+            'document_type' => CustomerKycDocumentType::Aadhaar->value,
+            'verified_name' => 'Kiran Patel',
+            'identifier' => '123456787733',
+            'issuer_name' => 'UIDAI DigiLocker',
+            'evidence_reference' => 'EVD-DOC-1',
+        ], JSON_THROW_ON_ERROR);
+        $this->call(
+            'POST',
+            '/webhooks/identity-verification/sandbox',
+            [],
+            [],
+            [],
+            ['HTTP_X_SANDBOX_KYC_SIGNATURE' => $sandbox->signWebhookBody($wrongDocBody), 'CONTENT_TYPE' => 'application/json'],
+            $wrongDocBody,
+        )->assertOk()->assertJsonPath('status', 'processed');
+
+        $wrongDocVerif = CustomerIdentityVerification::query()->where('user_id', $userDocMismatch->id)->firstOrFail();
+        $this->assertSame(CustomerKycStatus::Failed, $wrongDocVerif->status);
+        $this->assertSame('DOCUMENT_TYPE_MISMATCH', $wrongDocVerif->last_sanitized_error_code);
+
+        // 3) Aadhaar non-raw-UID hashing incorporates evidence reference; shared hash emits non-blocking duplicate_identity_signal
+        $masking = app(CustomerKycMaskingService::class);
+        $hashA = $masking->hashIdentifier('123456789012', CustomerKycDocumentType::Aadhaar, 'EVID-1');
+        $hashB = $masking->hashIdentifier('123456789012', CustomerKycDocumentType::Aadhaar, 'EVID-2');
+        $this->assertNotNull($hashA);
+        $this->assertNotSame($hashA, $hashB);
+        $this->assertSame('XXXX-XXXX-9012', $masking->maskIdentifier('123456789012', CustomerKycDocumentType::Aadhaar));
+
+        $cust1 = $this->createCustomerUser(['name' => 'Ananya Sharma']);
+        $cust2 = $this->createCustomerUser(['name' => 'Ananya Sharma']);
+        foreach ([[$cust1, 'EVT-DUP-1'], [$cust2, 'EVT-DUP-2']] as [$cust, $evt]) {
+            $s = $orchestrator->initiateSession($cust, [
+                'verification_method' => CustomerKycMethod::DigiLocker->value,
+                'document_type' => CustomerKycDocumentType::Aadhaar->value,
+                'consent_accepted' => true,
+            ]);
+            $dupBody = json_encode([
+                'event_id' => $evt,
+                'event_type' => 'verification.completed',
+                'attempt_reference' => $s['attempt']->attempt_reference,
+                'status' => CustomerKycStatus::Verified->value,
+                'document_type' => CustomerKycDocumentType::Aadhaar->value,
+                'verified_name' => 'Ananya Sharma',
+                'identifier' => 'XXXX-XXXX-5544',
+                'issuer_name' => 'UIDAI DigiLocker',
+                'evidence_reference' => 'SHARED-TXN-EVIDENCE',
+            ], JSON_THROW_ON_ERROR);
+            $this->call(
+                'POST',
+                '/webhooks/identity-verification/sandbox',
+                [],
+                [],
+                [],
+                ['HTTP_X_SANDBOX_KYC_SIGNATURE' => $sandbox->signWebhookBody($dupBody), 'CONTENT_TYPE' => 'application/json'],
+                $dupBody,
+            )->assertOk();
+        }
+
+        $verif2 = CustomerIdentityVerification::query()->where('user_id', $cust2->id)->firstOrFail();
+        $this->assertSame(CustomerKycStatus::Verified, $verif2->status);
+        $this->assertTrue(
+            CustomerKycEvent::query()
+                ->where('verification_id', $verif2->id)
+                ->where('event_type', 'duplicate_identity_signal')
+                ->exists(),
+        );
+    }
+
+    public function test_hmac_key_rotation_cross_account_callback_block_and_account_deletion_scrubs_webhook_metadata(): void
+    {
+        $this->enableSandboxKyc(true);
+
+        // Configure primary key plus rotated previous key
+        config([
+            'tijum.customer_kyc.hmac_key' => 'primary-hmac-secret-2026',
+            'tijum.customer_kyc.hmac_previous_keys' => ['legacy-hmac-secret-2025'],
+        ]);
+
+        $masking = app(CustomerKycMaskingService::class);
+        $rawState = 'state-token-rotation-abc123';
+        $legacyHash = hash_hmac('sha256', $rawState, 'legacy-hmac-secret-2025');
+        $this->assertTrue($masking->matchesCallbackStateHash($rawState, $legacyHash));
+
+        $customerA = $this->createCustomerUser(['name' => 'Owner Callback Customer']);
+        $customerB = $this->createCustomerUser(['name' => 'Other Signed In Customer']);
+
+        // Store attempt signed under previous rotated key
+        $orchestrator = app(CustomerKycOrchestrator::class);
+        $session = $orchestrator->initiateSession($customerA, [
+            'verification_method' => CustomerKycMethod::DigiLocker->value,
+            'document_type' => CustomerKycDocumentType::IndianPassport->value,
+            'consent_accepted' => true,
+        ]);
+        $attempt = $session['attempt'];
+        CustomerVerificationAttempt::query()
+            ->whereKey($attempt->id)
+            ->update(['callback_state_hash' => $legacyHash]);
+
+        $sandbox = app(SandboxTestIdentityVerificationProvider::class);
+        $validSig = $sandbox->signCallbackOutcome($attempt->attempt_reference, $rawState, 'verified');
+
+        // Cross-account logged-in customer visiting Customer A's callback URL must be rejected cleanly
+        $this->actingAs($customerB, 'web')
+            ->get(route('kyc.callback', [
+                'provider' => 'sandbox',
+                'state' => $rawState,
+                'outcome' => 'verified',
+                'sig' => $validSig,
+            ]))
+            ->assertRedirect(route('customer.kyc.index'));
+        $this->assertSame(CustomerKycStatus::InProgress, $attempt->fresh()->status);
+
+        // Original Customer A completing callback with legacy-key state succeeds seamlessly
+        $this->actingAs($customerA, 'web')
+            ->get(route('kyc.callback', [
+                'provider' => 'sandbox',
+                'state' => $rawState,
+                'outcome' => 'verified',
+                'sig' => $validSig,
+            ]))
+            ->assertRedirect(route('customer.kyc.index'));
+        $this->assertSame(CustomerKycStatus::Verified, $attempt->fresh()->status);
+
+        // Customer KYC Appeal support route & category are available on web and mobile API
+        $this->actingAs($customerA, 'web')
+            ->get('/support/tickets?category=kyc_verification_appeal&subject=Identity+Verification+Appeal')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('prefill.category', 'kyc_verification_appeal')
+                ->where('prefill.subject', 'Identity Verification Appeal'));
+
+        $tokenA = $customerA->createToken('mobile-appeal')->plainTextToken;
+        $this->withHeader('Authorization', 'Bearer '.$tokenA)
+            ->postJson('/api/v1/customer/support-tickets', [
+                'subject' => 'Request manual name check',
+                'category' => 'kyc_verification_appeal',
+                'priority' => 'standard',
+                'message' => 'My DigiLocker name uses an initial extension and needs Trust review.',
+            ])
+            ->assertCreated();
+
+        // Account deletion scrubs customer_kyc_webhook_events metadata cleanly
+        $deleteUser = $this->createCustomerUser(['name' => 'Delete Account Guest', 'password' => bcrypt('SecretPass#2026')]);
+        $deleteSession = $orchestrator->initiateSession($deleteUser, [
+            'verification_method' => CustomerKycMethod::DigiLocker->value,
+            'document_type' => CustomerKycDocumentType::Aadhaar->value,
+            'consent_accepted' => true,
+        ]);
+        $deleteWebhook = json_encode([
+            'event_id' => 'EVT-DELETE-SCRUB-1',
+            'event_type' => 'verification.completed',
+            'attempt_reference' => $deleteSession['attempt']->attempt_reference,
+            'status' => CustomerKycStatus::Verified->value,
+            'document_type' => CustomerKycDocumentType::Aadhaar->value,
+            'verified_name' => 'Delete Account Guest',
+            'identifier' => 'XXXX-XXXX-4411',
+            'issuer_name' => 'UIDAI DigiLocker',
+        ], JSON_THROW_ON_ERROR);
+        $this->call(
+            'POST',
+            '/webhooks/identity-verification/sandbox',
+            [],
+            [],
+            [],
+            ['HTTP_X_SANDBOX_KYC_SIGNATURE' => $sandbox->signWebhookBody($deleteWebhook), 'CONTENT_TYPE' => 'application/json'],
+            $deleteWebhook,
+        )->assertOk();
+
+        $this->actingAs($deleteUser, 'web')
+            ->delete('/settings/profile', ['password' => 'SecretPass#2026'])
+            ->assertRedirect('/');
+
+        $scrubbedEvent = CustomerKycWebhookEvent::query()->where('provider_event_id', 'EVT-DELETE-SCRUB-1')->firstOrFail();
+        $this->assertNull($scrubbedEvent->attempt_reference);
+        $this->assertSame(['redacted_on_account_deletion' => true], $scrubbedEvent->sanitized_metadata);
     }
 }

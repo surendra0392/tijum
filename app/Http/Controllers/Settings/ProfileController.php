@@ -98,8 +98,11 @@ class ProfileController extends Controller
     /**
      * Permanently delete the authenticated customer account without touching sibling portal guards.
      */
-    public function destroy(ProfileDeleteRequest $request, LogoutPortalGuard $logoutPortalGuard): RedirectResponse
-    {
+    public function destroy(
+        ProfileDeleteRequest $request,
+        LogoutPortalGuard $logoutPortalGuard,
+        CustomerKycOrchestrator $kycOrchestrator,
+    ): RedirectResponse {
         $user = $request->user('web');
 
         if (! $user instanceof User) {
@@ -112,6 +115,7 @@ class ProfileController extends Controller
             ]);
         }
 
+        $kycOrchestrator->handleAccountDeletion($user);
         $logoutPortalGuard->execute($request, 'web');
 
         $user->delete();

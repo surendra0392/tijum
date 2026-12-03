@@ -251,6 +251,7 @@ class CustomerSupportTicketController extends ApiController
             ['value' => 'checkin_arrival', 'label' => 'Check-in & Reception Help'],
             ['value' => 'cancellation_change', 'label' => 'Cancellation & Date Changes'],
             ['value' => 'rewards_coupons', 'label' => 'Rewards, Points & Promo Codes'],
+            ['value' => 'kyc_verification_appeal', 'label' => 'Identity Verification Appeal / Correction'],
             ['value' => 'account_security', 'label' => 'Account & Profile Security'],
             ['value' => 'general_inquiry', 'label' => 'General Inquiry & Feedback'],
         ];

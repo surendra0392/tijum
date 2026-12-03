@@ -405,6 +405,16 @@ export default function CustomerKycIndex({
                                             Withdraw Consent
                                         </Button>
                                     )}
+                                <Button variant="outline" size="sm" asChild>
+                                    <Link href="/support/tickets?category=kyc_verification_appeal&subject=Identity+Verification+Appeal">
+                                        <span>Appeal / Correction</span>
+                                    </Link>
+                                </Button>
+                                <Button variant="ghost" size="sm" asChild>
+                                    <Link href="/grievance-redressal">
+                                        <span>Privacy Grievance</span>
+                                    </Link>
+                                </Button>
                             </div>
                         </div>
                     </CardContent>

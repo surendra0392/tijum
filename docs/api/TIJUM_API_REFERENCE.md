@@ -407,5 +407,10 @@ Preserved rights: Existing pre-enforcement reservations, reservation cancellatio
 ### 6.8 Owner Minimized KYC Visibility
 `GET /owner/reservations` and `GET /owner/reservations/{reference}` include `customer_kyc` containing only `status`, `status_label`, `status_semantic`, `is_verified`, `verified_at`, and `verification_scope_note` — never masked numbers, raw document identifiers, addresses, dates of birth, or provider payloads.
 
+### 6.9 Decentro Webhook Signature & Verification Appeals (CG-01R)
+- **Webhook Signature Verification (`POST /webhooks/identity-verification/decentro_digilocker`):** Expects `X-Signature` containing a **Base64-encoded HMAC-SHA256** digest (`base64_encode(hash_hmac('sha256', $rawBody, $webhookSecret, true))`) over the exact raw JSON body and inspects per-document `documents[]` `fetchStatus`, `isTerminal`, `consentGiven`, and `callback_transaction_id`.
+- **Verification Appeals (`POST /customer/support-tickets`):** Customer support ticket categories include `kyc_verification_appeal` (`Identity Verification Appeal / Correction`) for reviewing name mismatches, document mismatches, or failed attempts.
+
+
 
 

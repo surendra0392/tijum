@@ -31,12 +31,17 @@ use Throwable;
 
 class CustomerKycOrchestrator
 {
+    private readonly CustomerKycIdentityMatcher $identityMatcher;
+
     public function __construct(
         private readonly IdentityVerificationProviderManager $providers,
         private readonly CustomerKycMaskingService $masking,
         private readonly CustomerKycEligibilityService $eligibility,
         private readonly NotificationDispatcher $notifications,
-    ) {}
+        ?CustomerKycIdentityMatcher $identityMatcher = null,
+    ) {
+        $this->identityMatcher = $identityMatcher ?? app(CustomerKycIdentityMatcher::class);
+    }
 
     /**
      * @param  array<string, mixed>  $input
@@ -358,15 +363,43 @@ class CustomerKycOrchestrator
             throw new InvalidCallbackStateException('Missing verification callback state token.');
         }
 
-        $stateHash = $this->masking->hashCallbackState($state);
         $attempt = CustomerVerificationAttempt::query()
             ->with(['verification', 'user'])
-            ->where('callback_state_hash', $stateHash)
+            ->where('callback_state_hash', $this->masking->hashCallbackState($state))
             ->where('provider', $providerIdentifier)
             ->first();
 
         if (! $attempt instanceof CustomerVerificationAttempt) {
+            $previousKeys = config('tijum.customer_kyc.hmac_previous_keys', []);
+            if (is_array($previousKeys) && $previousKeys !== []) {
+                $candidateHashes = [];
+                foreach ($previousKeys as $prevKey) {
+                    if (is_string($prevKey) && trim($prevKey) !== '') {
+                        $candidateHashes[] = hash_hmac('sha256', $state, trim($prevKey));
+                    }
+                }
+                if ($candidateHashes !== []) {
+                    $attempt = CustomerVerificationAttempt::query()
+                        ->with(['verification', 'user'])
+                        ->whereIn('callback_state_hash', $candidateHashes)
+                        ->where('provider', $providerIdentifier)
+                        ->first();
+                }
+            }
+        }
+
+        if (! $attempt instanceof CustomerVerificationAttempt) {
             throw new InvalidCallbackStateException('Unrecognized verification callback state token.');
+        }
+
+        if (! $this->masking->matchesCallbackStateHash($state, (string) $attempt->callback_state_hash)) {
+            throw new InvalidCallbackStateException('Verification callback state verification failed.');
+        }
+
+        // Cross-account callback hijack prevention when a customer session is present.
+        $authenticatedCustomer = $request->user('web');
+        if ($authenticatedCustomer instanceof User && $authenticatedCustomer->id !== $attempt->user_id) {
+            throw new InvalidCallbackStateException('Verification callback does not belong to the signed-in account.');
         }
 
         if ($attempt->isExpired() && ! $attempt->status->isTerminal()) {
@@ -633,6 +666,24 @@ class CustomerKycOrchestrator
 
             return $verification->fresh() ?? $verification;
         }, 3);
+    }
+
+    public function handleAccountDeletion(User $user): void
+    {
+        $attemptRefs = CustomerVerificationAttempt::query()
+            ->where('user_id', $user->id)
+            ->pluck('attempt_reference')
+            ->all();
+
+        if ($attemptRefs !== []) {
+            CustomerKycWebhookEvent::query()
+                ->whereIn('attempt_reference', $attemptRefs)
+                ->update([
+                    'attempt_reference' => null,
+                    'sanitized_metadata' => json_encode(['redacted_on_account_deletion' => true], JSON_THROW_ON_ERROR),
+                    'sanitized_error' => null,
+                ]);
+        }
     }
 
     public function handleProfileIdentityChange(User $user, string $reason): void
@@ -910,31 +961,78 @@ class CustomerKycOrchestrator
         }
 
         $now = CarbonImmutable::now();
+        $effectiveOutcome = $outcome;
+        $user = $attempt->user()->first() ?? User::query()->findOrFail($attempt->user_id);
+
+        if ($outcome->status === CustomerKycStatus::Verified) {
+            if ($outcome->documentType !== null && $outcome->documentType !== $attempt->document_type) {
+                $effectiveOutcome = new VerificationOutcomeResult(
+                    status: CustomerKycStatus::Failed,
+                    providerReference: $outcome->providerReference,
+                    documentType: $outcome->documentType,
+                    verifiedName: null,
+                    rawOrPartialIdentifier: null,
+                    issuerName: $outcome->issuerName,
+                    evidenceReference: $outcome->evidenceReference,
+                    sanitizedErrorCode: 'DOCUMENT_TYPE_MISMATCH',
+                    sanitizedErrorMessage: 'Provider returned a different identity document than requested.',
+                    sanitizedMetadata: $outcome->sanitizedMetadata,
+                );
+            } else {
+                $nameMatch = $this->identityMatcher->match($user->name, $outcome->verifiedName);
+                if (! $nameMatch['matched']) {
+                    $effectiveOutcome = new VerificationOutcomeResult(
+                        status: CustomerKycStatus::ManualReview,
+                        providerReference: $outcome->providerReference,
+                        documentType: $outcome->documentType ?? $attempt->document_type,
+                        verifiedName: $outcome->verifiedName,
+                        rawOrPartialIdentifier: $outcome->rawOrPartialIdentifier,
+                        issuerName: $outcome->issuerName,
+                        evidenceReference: $outcome->evidenceReference,
+                        sanitizedErrorCode: 'IDENTITY_NAME_MISMATCH',
+                        sanitizedErrorMessage: 'Verified document name differs materially from your profile name; queued for manual review.',
+                        sanitizedMetadata: array_merge($outcome->sanitizedMetadata, [
+                            'match_score' => $nameMatch['score'],
+                            'match_reason' => $nameMatch['reason'],
+                        ]),
+                    );
+                }
+            }
+        }
+
         $attempt->forceFill([
-            'status' => $outcome->status,
-            'provider_session_id' => $outcome->providerReference ?? $attempt->provider_session_id,
-            'completed_at' => $outcome->status->isTerminal() ? $now : null,
-            'sanitized_error_code' => $outcome->sanitizedErrorCode,
-            'sanitized_error_message' => $this->masking->redactText($outcome->sanitizedErrorMessage),
+            'status' => $effectiveOutcome->status,
+            'provider_session_id' => $effectiveOutcome->providerReference ?? $attempt->provider_session_id,
+            'completed_at' => $effectiveOutcome->status->isTerminal() ? $now : null,
+            'sanitized_error_code' => $effectiveOutcome->sanitizedErrorCode,
+            'sanitized_error_message' => $this->masking->redactText($effectiveOutcome->sanitizedErrorMessage),
         ])->save();
 
         $prevStatus = $verification->status;
 
-        if ($outcome->status === CustomerKycStatus::Verified) {
+        if ($effectiveOutcome->status === CustomerKycStatus::Verified) {
             $validityDays = max(30, (int) config('tijum.customer_kyc.verification_validity_days', 365));
+            $resolvedDocType = $effectiveOutcome->documentType ?? $attempt->document_type;
+            $evidenceRef = $effectiveOutcome->evidenceReference ?? $effectiveOutcome->providerReference ?? $attempt->attempt_reference;
+            $identifierHash = $this->masking->hashIdentifier(
+                $effectiveOutcome->rawOrPartialIdentifier,
+                $resolvedDocType,
+                $evidenceRef,
+            );
+
             $verification->forceFill([
                 'provider' => $attempt->provider,
                 'verification_method' => $attempt->verification_method,
-                'document_type' => $outcome->documentType ?? $attempt->document_type,
+                'document_type' => $resolvedDocType,
                 'status' => CustomerKycStatus::Verified,
-                'provider_reference' => $outcome->providerReference ?? $attempt->provider_session_id,
-                'verified_name_encrypted' => $outcome->verifiedName ?? $verification->verified_name_encrypted,
-                'masked_identifier' => $this->masking->maskIdentifier($outcome->rawOrPartialIdentifier),
-                'identifier_hash' => $this->masking->hashIdentifier($outcome->rawOrPartialIdentifier),
-                'issuer_name' => $outcome->issuerName ?? 'Issuer Verified',
-                'evidence_reference' => $outcome->evidenceReference ?? $outcome->providerReference ?? $attempt->attempt_reference,
-                'verified_at' => $outcome->verifiedAt ?? $now,
-                'expires_at' => $outcome->expiresAt ?? $now->addDays($validityDays),
+                'provider_reference' => $effectiveOutcome->providerReference ?? $attempt->provider_session_id,
+                'verified_name_encrypted' => $effectiveOutcome->verifiedName ?? $verification->verified_name_encrypted,
+                'masked_identifier' => $this->masking->maskIdentifier($effectiveOutcome->rawOrPartialIdentifier, $resolvedDocType),
+                'identifier_hash' => $identifierHash,
+                'issuer_name' => $effectiveOutcome->issuerName ?? 'Issuer Verified',
+                'evidence_reference' => $evidenceRef,
+                'verified_at' => $effectiveOutcome->verifiedAt ?? $now,
+                'expires_at' => $effectiveOutcome->expiresAt ?? $now->addDays($validityDays),
                 'reverification_required' => false,
                 'reverification_reason' => null,
                 'revoked_at' => null,
@@ -943,22 +1041,44 @@ class CustomerKycOrchestrator
                 'last_sanitized_error_code' => null,
                 'last_sanitized_error_message' => null,
             ])->save();
+
+            // Non-blocking duplicate identity signal: never auto-reject, flag for trust review.
+            if (is_string($identifierHash) && $identifierHash !== '') {
+                $otherVerifiedExists = CustomerIdentityVerification::query()
+                    ->where('identifier_hash', $identifierHash)
+                    ->where('user_id', '!=', $verification->user_id)
+                    ->where('status', CustomerKycStatus::Verified->value)
+                    ->exists();
+
+                if ($otherVerifiedExists) {
+                    CustomerKycEvent::record(
+                        verification: $verification,
+                        eventType: 'duplicate_identity_signal',
+                        previousStatus: CustomerKycStatus::Verified,
+                        newStatus: CustomerKycStatus::Verified,
+                        actorType: 'system',
+                        reason: 'Correlated verification hash matched another verified customer account; flagged for review without blocking.',
+                        metadata: ['attempt_reference' => $attempt->attempt_reference],
+                        attemptId: $attempt->id,
+                    );
+                }
+            }
         } elseif (! $verification->isCurrentlyValid()) {
-            // Never overwrite an already-valid verification record with a failed/expired attempt.
+            // Never overwrite an already-valid verification record with a failed/expired/mismatched attempt.
             $verification->forceFill([
-                'status' => $outcome->status,
-                'last_sanitized_error_code' => $outcome->sanitizedErrorCode,
-                'last_sanitized_error_message' => $this->masking->redactText($outcome->sanitizedErrorMessage),
+                'status' => $effectiveOutcome->status,
+                'last_sanitized_error_code' => $effectiveOutcome->sanitizedErrorCode,
+                'last_sanitized_error_message' => $this->masking->redactText($effectiveOutcome->sanitizedErrorMessage),
             ])->save();
         }
 
         CustomerKycEvent::record(
             verification: $verification,
-            eventType: "outcome_{$outcome->status->value}",
+            eventType: "outcome_{$effectiveOutcome->status->value}",
             previousStatus: $prevStatus,
             newStatus: $verification->status,
             actorType: $source,
-            metadata: array_merge($outcome->sanitizedMetadata, [
+            metadata: array_merge($effectiveOutcome->sanitizedMetadata, [
                 'attempt_reference' => $attempt->attempt_reference,
             ]),
             attemptId: $attempt->id,

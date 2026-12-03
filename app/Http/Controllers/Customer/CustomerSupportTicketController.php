@@ -83,10 +83,18 @@ class CustomerSupportTicketController extends Controller
         // Also fetch protection cases count
         $casesCount = CustomerProtectionCase::query()->where('user_id', $user->id)->count();
 
+        $requestedCategory = is_string($request->query('category')) ? trim((string) $request->query('category')) : '';
+        $requestedSubject = is_string($request->query('subject')) ? trim((string) $request->query('subject')) : '';
+        $validCategories = array_column($this->customerCategories(), 'value');
+
         return Inertia::render('support/tickets/index', [
             'tickets' => $tickets,
             'filters' => [
                 'status' => $status ?? 'all',
+            ],
+            'prefill' => [
+                'category' => in_array($requestedCategory, $validCategories, true) ? $requestedCategory : '',
+                'subject' => $requestedSubject !== '' ? mb_substr($requestedSubject, 0, 200) : '',
             ],
             'reservations' => $reservations,
             'categories' => $this->customerCategories(),
@@ -283,6 +291,7 @@ class CustomerSupportTicketController extends Controller
             ['value' => 'cancellation_change', 'label' => 'Cancellation & Date Changes'],
             ['value' => 'rewards_coupons', 'label' => 'Rewards, Points & Promo Codes'],
             ['value' => 'account_security', 'label' => 'Account & Profile Security'],
+            ['value' => 'kyc_verification_appeal', 'label' => 'Identity Verification Appeal / Correction'],
             ['value' => 'general_inquiry', 'label' => 'General Inquiry & Feedback'],
         ];
     }

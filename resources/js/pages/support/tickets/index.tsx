@@ -65,6 +65,10 @@ interface CustomerTicketsIndexProps {
     filters: {
         status: string;
     };
+    prefill?: {
+        category?: string;
+        subject?: string;
+    };
     reservations: Array<{
         id: number;
         booking_reference: string;
@@ -83,15 +87,18 @@ interface CustomerTicketsIndexProps {
 export default function CustomerTicketsIndex({
     tickets,
     filters,
+    prefill,
     reservations,
     categories,
     casesCount,
     grievanceOfficer,
 }: CustomerTicketsIndexProps) {
-    const [createModalOpen, setCreateModalOpen] = useState(false);
-    const [subject, setSubject] = useState('');
+    const [createModalOpen, setCreateModalOpen] = useState(
+        Boolean(prefill?.category || prefill?.subject),
+    );
+    const [subject, setSubject] = useState(prefill?.subject || '');
     const [category, setCategory] = useState(
-        categories[0]?.value || 'booking_assistance',
+        prefill?.category || categories[0]?.value || 'booking_assistance',
     );
     const [priority, setPriority] = useState('standard');
     const [bookingRef, setBookingRef] = useState<string>('none');

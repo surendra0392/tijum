@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\Kyc;
 
+use App\Enums\CustomerKycDocumentType;
+use App\Services\Kyc\Exceptions\InvalidProviderConfigurationException;
 use Illuminate\Support\Str;
 
 class CustomerKycMaskingService
@@ -41,7 +43,22 @@ class CustomerKycMaskingService
         'image',
     ];
 
-    public function maskIdentifier(?string $identifier): ?string
+    public function resolveHmacKey(): string
+    {
+        $dedicated = trim((string) config('tijum.customer_kyc.hmac_key', ''));
+        if ($dedicated !== '') {
+            return $dedicated;
+        }
+
+        if (app()->isProduction() && (bool) config('tijum.customer_kyc.enabled', false)) {
+            throw new InvalidProviderConfigurationException('CUSTOMER_KYC_HMAC_KEY must be configured independently of APP_KEY in production.');
+        }
+
+        // Non-production domain-separated fallback so HMAC and encryption keys never collide.
+        return hash('sha256', 'tijum-kyc-hmac-dev:'.(string) config('app.key', 'tijum-kyc-default-key'));
+    }
+
+    public function maskIdentifier(?string $identifier, ?CustomerKycDocumentType $documentType = null): ?string
     {
         if (! is_string($identifier)) {
             return null;
@@ -52,18 +69,26 @@ class CustomerKycMaskingService
             return null;
         }
 
-        $len = strlen($clean);
-        if ($len <= 4) {
-            return str_repeat('X', max(0, 4 - $len)).$clean;
-        }
+        $suffix = strlen($clean) <= 4
+            ? str_repeat('X', max(0, 4 - strlen($clean))).$clean
+            : substr($clean, -4);
 
-        $suffix = substr($clean, -4);
+        if ($documentType === CustomerKycDocumentType::Aadhaar) {
+            return 'XXXX-XXXX-'.$suffix;
+        }
 
         return 'XXXX-'.$suffix;
     }
 
-    public function hashIdentifier(?string $identifier): ?string
-    {
+    /**
+     * Never hash raw 12-digit Aadhaar numbers directly: Aadhaar correlation hashes use
+     * only the last 4 digits plus non-UID issuer evidence reference via a dedicated HMAC key.
+     */
+    public function hashIdentifier(
+        ?string $identifier,
+        ?CustomerKycDocumentType $documentType = null,
+        ?string $evidenceReference = null,
+    ): ?string {
         if (! is_string($identifier)) {
             return null;
         }
@@ -73,16 +98,49 @@ class CustomerKycMaskingService
             return null;
         }
 
-        $key = (string) config('app.key', 'tijum-kyc-default-key');
+        $key = $this->resolveHmacKey();
 
-        return hash_hmac('sha256', $clean, $key);
+        if ($documentType === CustomerKycDocumentType::Aadhaar) {
+            $last4 = substr($clean, -4);
+            $evidence = strtolower(trim((string) ($evidenceReference ?? '')));
+            if ($evidence === '') {
+                return null;
+            }
+
+            return hash_hmac('sha256', "aadhaar:{$last4}:{$evidence}", $key);
+        }
+
+        $prefix = $documentType instanceof CustomerKycDocumentType ? $documentType->value : 'document';
+
+        return hash_hmac('sha256', "{$prefix}:{$clean}", $key);
     }
 
     public function hashCallbackState(string $stateToken): string
     {
-        $key = (string) config('app.key', 'tijum-kyc-default-key');
+        return hash_hmac('sha256', $stateToken, $this->resolveHmacKey());
+    }
 
-        return hash_hmac('sha256', $stateToken, $key);
+    public function matchesCallbackStateHash(string $stateToken, string $storedHash): bool
+    {
+        if (hash_equals($storedHash, $this->hashCallbackState($stateToken))) {
+            return true;
+        }
+
+        $previousKeys = config('tijum.customer_kyc.hmac_previous_keys', []);
+        if (! is_array($previousKeys)) {
+            return false;
+        }
+
+        foreach ($previousKeys as $prevKey) {
+            if (! is_string($prevKey) || trim($prevKey) === '') {
+                continue;
+            }
+            if (hash_equals($storedHash, hash_hmac('sha256', $stateToken, trim($prevKey)))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

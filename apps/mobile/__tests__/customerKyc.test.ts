@@ -21,6 +21,12 @@ test('resolveDeepLinkPath maps KYC callback deep links safely without forwarding
         '/(customer)/profile/kyc?callback=1',
     );
     assert.equal(
+        resolveDeepLinkPath(
+            'https://tijum.com/identity-verification/decentro_digilocker/callback?attempt_reference=spoof&token=bad',
+        ),
+        '/(customer)/profile/kyc?callback=1',
+    );
+    assert.equal(
         resolveDeepLinkPath('https://tijum.com/identity-verification'),
         '/(customer)/profile/kyc',
     );

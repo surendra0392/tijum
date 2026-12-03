@@ -160,6 +160,7 @@ class InitiatePaymentOrder
         return DB::transaction(function () use ($reservation, $user, $idempotencyKey): array {
             $locked = Reservation::query()->whereKey($reservation->id)->lockForUpdate()->firstOrFail();
             $this->assertOwner($locked, $user);
+            $this->kycEligibility->assertEligibleForPaymentInitiationLocked($user, $locked);
             $this->assertCheckoutAvailable($locked);
 
             if ($locked->total_amount_minor < 100) {

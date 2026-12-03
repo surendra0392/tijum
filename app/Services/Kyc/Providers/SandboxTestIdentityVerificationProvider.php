@@ -114,7 +114,7 @@ class SandboxTestIdentityVerificationProvider implements IdentityVerificationPro
             throw new InvalidCallbackStateException('Missing or invalid verification callback state.');
         }
 
-        if (! hash_equals($attempt->callback_state_hash, $this->masking->hashCallbackState($state))) {
+        if (! $this->masking->matchesCallbackStateHash($state, $attempt->callback_state_hash)) {
             throw new InvalidCallbackStateException('Verification callback state mismatch.');
         }
 

@@ -295,6 +295,7 @@ export default function CustomerKycScreen() {
     };
 
     if (!isCustomer) {
+        const isExpired = authState === 'session_expired';
         return (
             <SafeAreaView style={styles.container} edges={['bottom']}>
                 <AppHeader
@@ -303,10 +304,14 @@ export default function CustomerKycScreen() {
                 fallbackRoute="/(customer)/profile"
             />
                 <ExceptionalState
-                    type="auth-required"
-                    title="Sign In Required"
-                    description="Sign in with your TIJUM customer account to verify your identity for bookings."
-                    actionLabel="Sign In"
+                    type={isExpired ? 'session-expired' : 'auth-required'}
+                    title={isExpired ? 'Session Expired' : 'Sign In Required'}
+                    description={
+                        isExpired
+                            ? 'Your session expired before verification completed. Sign in again to reload your authoritative verification status.'
+                            : 'Sign in with your TIJUM customer account to verify your identity for bookings.'
+                    }
+                    actionLabel={isExpired ? 'Sign In Again' : 'Sign In'}
                     onAction={() => router.push('/(auth)/customer-login')}
                 />
             </SafeAreaView>
@@ -709,6 +714,29 @@ export default function CustomerKycScreen() {
                             )}
                         </View>
                     ) : null}
+
+                    <View style={styles.card}>
+                        <Text style={styles.cardTitle}>
+                            Need a Correction or Review?
+                        </Text>
+                        <Text style={styles.cardSub}>
+                            If your verification failed, requires name review, or
+                            was rejected due to a document mismatch, submit an
+                            identity verification appeal to our Trust & Safety
+                            support team.
+                        </Text>
+                        <TouchableOpacity
+                            style={styles.inlineBtn}
+                            onPress={() =>
+                                router.push('/(customer)/support/tickets')
+                            }
+                        >
+                            <Text style={styles.inlineBtnText}>
+                                Appeal / Request Correction
+                            </Text>
+                            <ArrowRight size={15} color={Colors.deepPlum} />
+                        </TouchableOpacity>
+                    </View>
 
                     {attempts.length > 0 ? (
                         <View style={styles.card}>
