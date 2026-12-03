@@ -153,6 +153,8 @@ class AdminNotificationTemplateController extends Controller
             'admin_reference' => 'ops@tijum.com',
             'severity' => 'High',
             'reason' => 'Password changed from Security Settings',
+            'document_type' => 'Driving Licence',
+            'verification_reference' => 'KYC-2026-AB12CD34',
             'review_url' => 'https://tijum.com/reservations/TIJ-HYD-7829/reviews/create',
             'action_url' => 'https://tijum.com/reservations/TIJ-HYD-7829',
         ];

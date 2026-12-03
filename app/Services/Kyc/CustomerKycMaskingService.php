@@ -33,6 +33,23 @@ class CustomerKycMaskingService
         'token',
         'access_token',
         'password',
+        'name',
+        'verified_name',
+        'full_name',
+        'father_name',
+        'care_of',
+        'gender',
+        'mobile',
+        'phone',
+        'email',
+        'pincode',
+        'zip',
+        'pan',
+        'passport',
+        'epic',
+        'dl_number',
+        'licence_number',
+        'license_number',
         'dob',
         'date_of_birth',
         'address',
@@ -80,6 +97,25 @@ class CustomerKycMaskingService
         return 'XXXX-'.$suffix;
     }
 
+    public function sanitizeEvidenceReference(?string $reference): ?string
+    {
+        if (! is_string($reference)) {
+            return null;
+        }
+
+        $trimmed = trim($reference);
+        if ($trimmed === '') {
+            return null;
+        }
+
+        // Reject any 12-digit Aadhaar-like sequence so raw UIDs never enter evidence_reference or hashes.
+        if (preg_match('/\d{4}[\s\-]?\d{4}[\s\-]?\d{4}/', $trimmed) === 1) {
+            return null;
+        }
+
+        return mb_substr($trimmed, 0, 120);
+    }
+
     /**
      * Never hash raw 12-digit Aadhaar numbers directly: Aadhaar correlation hashes use
      * only the last 4 digits plus non-UID issuer evidence reference via a dedicated HMAC key.
@@ -102,10 +138,11 @@ class CustomerKycMaskingService
 
         if ($documentType === CustomerKycDocumentType::Aadhaar) {
             $last4 = substr($clean, -4);
-            $evidence = strtolower(trim((string) ($evidenceReference ?? '')));
-            if ($evidence === '') {
+            $safeEvidence = $this->sanitizeEvidenceReference($evidenceReference);
+            if ($safeEvidence === null) {
                 return null;
             }
+            $evidence = strtolower($safeEvidence);
 
             return hash_hmac('sha256', "aadhaar:{$last4}:{$evidence}", $key);
         }

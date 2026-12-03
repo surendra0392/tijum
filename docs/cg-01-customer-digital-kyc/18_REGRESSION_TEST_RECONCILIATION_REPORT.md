@@ -1,6 +1,6 @@
-# 18 — Regression Test Reconciliation Report (CG-01R)
+# 18 — Regression Test Reconciliation Report (CG-01 Final Acceptance)
 
-Forensic reconciliation between Phase 21 baseline (`476` tests), repository commit history (`56c59ca` -> `b36885d` -> `f32ea85` -> CG-01R), the **67** git-tracked CI test files, **100** untracked workspace legacy test files, and **MySQL 8.0.46** concurrency execution.
+Forensic reconciliation between Phase 21 baseline (`476` tests), repository commit history (`56c59ca` -> `b36885d` -> `f32ea85` -> `9deeaf9` -> CG-01 Final Acceptance), the **72** git-tracked permanent CI test files, the remaining untracked workspace legacy test files, and **MySQL 8.0.46** concurrency execution.
 
 ---
 
@@ -8,38 +8,41 @@ Forensic reconciliation between Phase 21 baseline (`476` tests), repository comm
 
 1. **Phase 21 Baseline (2026-11-13, `docs/phase-21/06_TEST_EXECUTION_AND_REGRESSION_REPORT.md`):** `476` tests (`472` passed, `4` MySQL concurrency tests skipped on SQLite `:memory:`, `4,221` assertions, `0` failures).
 2. **Pre-Purge Workspace Growth (up to `56c59ca^` on 2026-11-17):** Test coverage expanded to `143` `*Test.php` files prior to commit `56c59ca` (`chore: remove tests and CI test workflows from repository`), which removed `148` files under `tests/` and `.github/workflows/tests.yml` from git HEAD while untracked copies remained locally on disk.
-3. **Selective CI Re-Adoption (`b36885d` -> `3c0e8f1` -> `f32ea85` -> CG-01R):**
-   - Commit `b36885d` re-adopted `41` vetted CI regression suites; later commits and CG-01/CG-01R grew git-tracked `*Test.php` files to **67 files** (`50` restored from pre-`56c59ca` + `17` newly authored/adopted files).
-   - Git-tracked suite totaled `459` tests in CG-01 (`f32ea85`), growing by `+5` tests in CG-01R (`CustomerKycTest` `9 -> 11`, `MySqlCustomerKycConcurrencyTest` `2 -> 5`) to **464 tracked CI tests**.
-4. **Untracked Workspace Inventory (`73` collapsed `git status --short -- tests/` entries = `100` `*Test.php` files + `tests/Support/*` helpers):**
-   - **93 files** trace directly to pre-`56c59ca` suites omitted from `b36885d` selective tracking.
-   - **7 files** were created/left untracked post-`56c59ca` (`AuthForgotPasswordApiTest`, `CustomerPaymentLifecycleVerificationTest`, `CustomerSupportTicketApiTest`, `CompleteNotificationAuditAndIntegrationTest`, `OwnerPasswordUpdateTest`, `PwaManifestAndServiceWorkerTest`, `WebPushSubscriptionAndDeliveryTest`).
-   - All `100` untracked files were preserved (neither deleted nor weakened).
+3. **Why Untracked Inventory Appeared as 66 vs 100 Files:**
+   - Default `git status --short` collapses entire untracked subdirectories (e.g., `tests/Feature/Admin/Operations/`, `tests/Feature/Pwa/`) into single folder entries (**66** at `f32ea85`, **71** prior to final CI adoption), whereas `git status --short -uall` / filesystem recursive globbing enumerates all **100** individual `*Test.php` files on disk (`93` pre-`56c59ca` + `7` created locally post-`56c59ca`).
+4. **Selective CI Adoption (`b36885d` -> `f32ea85` -> `9deeaf9` -> Final Acceptance):**
+   - Commit `9deeaf9` held **67** tracked `*Test.php` files (`464` tests).
+   - Final Acceptance remediates all 5 previously failing legacy suites and permanently adopts **5 valid/remediated files** into git-tracked CI (**72** tracked files total), fixing a real CI gap (`MySqlInstantBookingConcurrencyTest.php` was already referenced by `phpunit.mysql.xml.dist` while untracked on disk):
+     1. `tests/Feature/Reservations/MySqlInstantBookingConcurrencyTest.php` (5 MySQL concurrency tests — required by `.github/workflows/tests.yml` -> `phpunit.mysql.xml.dist`)
+     2. `tests/Feature/Notifications/CompleteNotificationAuditAndIntegrationTest.php`
+     3. `tests/Feature/Api/V1/CustomerSupportTicketApiTest.php`
+     4. `tests/Feature/Admin/Operations/MarketplaceOperationsTest.php`
+     5. `tests/Feature/Customer/WishlistAndDiscoveryFeaturesTest.php`
+   - Confirmed `.github/workflows/tests.yml` and `phpunit.mysql.xml.dist` do **not** depend on any scratch file (`scratch/` is used only for local verification runs).
 
 ---
 
-## 2. Aggregate Execution Summary (Post-CG-01R Edits)
+## 2. Resolution of the 5 Legacy Test Failures
+
+| Test File | Root Cause & Pre-KYC Baseline Evidence | Final Acceptance Resolution | Result |
+|---|---|---|---|
+| `CompleteNotificationAuditAndIntegrationTest` | Expected hard-coded `46` events vs `52` after CG-01 added 6 `kyc.*` events; sample vars lacked `document_type` & `verification_reference` — which exposed a **real defect** in `AdminNotificationTemplateController::preview()` lacking those 2 keys. | Updated catalogue count assertion `46 -> 52` + explicit assertions for all 6 `kyc.*` events; added sample vars in test **and** fixed `AdminNotificationTemplateController::preview()`. | **PASS** |
+| `CustomerSupportTicketApiTest` | Expected hard-coded `7` categories vs `8` after CG-01R added `kyc_verification_appeal`. | Updated category count assertion `7 -> 8` + added explicit assertion verifying `kyc_verification_appeal` is present in `data.categories`. | **PASS** |
+| `MarketplaceOperationsTest` | Pre-existing UTC vs `Asia/Kolkata` timezone bug: `AdminCheckOutController::index()` filters overstays using `CarbonImmutable::now('Asia/Kolkata')->toDateString()`, whereas the test generated dates in UTC (causing an off-by-one overstay count during `00:00–05:30 IST`). | Aligned test date construction in `MarketplaceOperationsTest.php` to `Asia/Kolkata`. | **PASS** |
+| `WishlistAndDiscoveryFeaturesTest` | `createRoomTypeWithGender()` created `PropertyRoomType` without attaching an active `PropertyRoom` (`operational_status = Active`), failing bookable room-inventory discovery filtering (`PublicPropertyController` requires active rooms in both committed `HEAD` and current working tree). | Updated `createRoomTypeWithGender()` to attach an active `PropertyRoom`. | **PASS** |
+| `AdminProvisioningTest` | Mocked `env='production'` triggered Laravel's `ConfirmableTrait` confirmation prompt when calling `$this->seed(AdminSeeder::class)` non-interactively. | Replaced `$this->seed(AdminSeeder::class)` with non-interactive `$this->artisan('db:seed', ['--class' => AdminSeeder::class, '--force' => true])` (`5/5` passed in isolation). **Left untracked** on disk because committed `AdminSeeder.php` does not yet carry the unrelated working-tree `production` early-return guard. | **PASS** (Untracked) |
+
+---
+
+## 3. Aggregate Final Execution Summary (After Final Code Edits)
 
 | Suite Scope | Files | Total Tests | Passed | Skipped | Failed / Errors | Assertions | Outcome |
 |---|---:|---:|---:|---:|---:|---:|---|
-| **CG-01R KYC Feature (`CustomerKycTest`)** | 1 | 11 | 11 | 0 | 0 | 192 | PASS |
-| **MySQL 8 Concurrency (`phpunit.mysql.xml.dist` on `tijum_test`)** | 8 | 32 | 32 | 0 | 0 | 185 | PASS |
-| **Git-Tracked CI Suite (SQLite `:memory:`)** | 67 | 464 | 437 | 27 | 0 | 3,603 | PASS (all 27 skips pass in MySQL 8) |
-| **Untracked Legacy Suite (SQLite `:memory:`)** | 100 | 516 | 505 | 6 | 5 | 6,036 | 92 files 100% PASS; 2 MySQL-conditional; 1 placeholder; 5 isolated failures (0 KYC regressions) |
+| **Targeted 6-File Acceptance Run (`CustomerKycTest` + all 5 legacy suites)** | 6 | 45 | 45 | 0 | 0 | 1,856 | PASS |
+| **MySQL 8 Concurrency (`phpunit.mysql.xml.dist` on `tijum_test`, `--fail-on-skipped`)** | 8 | 32 | 32 | 0 | 0 | 185 | PASS (covers 100% of SQLite skips) |
+| **Permanent Tracked CI Suite (72 files via `scratch/phpunit.ci.xml` on SQLite `:memory:`)** | 72 | 498 | 466 | 32 | 0 | 5,248 | PASS (`466 + 32 MySQL = 498/498`) |
 
----
-
-## 3. Reconciliation of Skipped Tests & 5 Untracked Failures
-
-- **All 27 Tracked Skips + 5 Untracked MySQL Skips = 32 MySQL Tests Verified Passing:** Every `skipped` test in `MySqlFinancialLedgerConcurrencyTest` (4), `MySqlSettlementConcurrencyTest` (7), `MySqlCustomerKycConcurrencyTest` (5), `MySqlPaymentConcurrencyTest` (7), `MySqlRelocationConcurrencyTest` (1), `MySqlReservationLockingTest` (1), `MySqlCustomerRecoveryCodeConcurrencyTest` (2), plus untracked `MySqlInstantBookingConcurrencyTest` (5) skipped intentionally on SQLite `:memory:` and **ALL 32/32 PASSED** against MySQL 8.0.46 (`tijum_test`) with `--fail-on-skipped`.
-- **1 Manual Benchmark Skip (`DatabaseBenchmarkTest`):** Skips under SQLite due to MySQL `*_test` guard; manual performance harness rather than CI functional gate.
-- **2 Untracked Count Assertions Broken by Legitimate CG-01 / CG-01R Additions (No Product Regression):**
-  1. `CompleteNotificationAuditAndIntegrationTest` (11/12 passed): asserts exact size `46` events; actual size is `52` due to `6` new CG-01 `kyc.*` events in `NotificationEventCatalogue`. All `52` enabled templates still render with zero unresolved placeholders.
-  2. `CustomerSupportTicketApiTest` (1/2 passed): asserts `7` API support ticket categories; actual count is `8` after CG-01R added `kyc_verification_appeal`.
-- **3 Pre-Existing Unrelated Legacy Failures:**
-  1. `AdminProvisioningTest`: fails calling `AdminSeeder` under mocked `production` env without console confirmation expectation (`ConfirmableTrait`).
-  2. `MarketplaceOperationsTest`: `stats.overstays` `2` vs expected `1` (pre-existing admin-simplification drift, unrelated to KYC).
-  3. `WishlistAndDiscoveryFeaturesTest`: `gender_preference=male` discovery fixture assertion unrelated to KYC.
+> Note: Every single skipped test (`32/32`) in the SQLite `:memory:` permanent CI run corresponds 1-for-1 to the 8 MySQL InnoDB lock test files in `phpunit.mysql.xml.dist`, all of which passed (`32/32`, `0 skipped`, `0 failures`) on MySQL 8.0.46 `tijum_test`. Remaining non-adopted untracked test files (95 files after adopting 5) are preserved untouched on disk. The tables below record the baseline 67-file + 100-file inventory captured prior to tracking the 5 newly adopted files (`CompleteNotificationAuditAndIntegrationTest`, `CustomerSupportTicketApiTest`, `MarketplaceOperationsTest`, `WishlistAndDiscoveryFeaturesTest`, `MySqlInstantBookingConcurrencyTest`).
 
 ---
 

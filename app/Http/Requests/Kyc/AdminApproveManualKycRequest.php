@@ -8,6 +8,7 @@ use App\Enums\CustomerKycDocumentType;
 use App\Models\Admin;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Validator;
 
 class AdminApproveManualKycRequest extends FormRequest
 {
@@ -30,6 +31,23 @@ class AdminApproveManualKycRequest extends FormRequest
             'reason' => ['required', 'string', 'min:10', 'max:1000'],
             'masked_identifier' => ['nullable', 'string', 'max:32'],
             'issuer_name' => ['nullable', 'string', 'max:120'],
+        ];
+    }
+
+    /**
+     * @return list<callable(Validator): void>
+     */
+    public function after(): array
+    {
+        return [
+            function (Validator $validator): void {
+                foreach (['evidence_reference', 'reason'] as $field) {
+                    $val = $this->input($field);
+                    if (is_string($val) && preg_match('/\d{4}[\s\-]?\d{4}[\s\-]?\d{4}/', $val) === 1) {
+                        $validator->errors()->add($field, 'Full 12-digit Aadhaar numbers must never be entered into evidence references or notes.');
+                    }
+                }
+            },
         ];
     }
 }

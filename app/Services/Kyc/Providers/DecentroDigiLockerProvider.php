@@ -280,8 +280,6 @@ class DecentroDigiLockerProvider implements IdentityVerificationProvider
                 'AADHAAR' => CustomerKycDocumentType::Aadhaar,
                 'DRVLC' => CustomerKycDocumentType::DrivingLicence,
                 'DL' => CustomerKycDocumentType::DrivingLicence,
-                'VOTER' => CustomerKycDocumentType::VoterId,
-                'PASSP' => CustomerKycDocumentType::IndianPassport,
             ];
 
             $successfulDoc = null;

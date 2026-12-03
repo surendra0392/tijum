@@ -189,7 +189,7 @@ class CustomerKycOrchestrator
                     newStatus: $verification->status,
                     actorType: 'customer',
                     actorId: $user->id,
-                    actorName: $user->name,
+                    actorName: null,
                     reason: 'Customer requested assisted alternative document verification.',
                     metadata: [
                         'document_type' => $documentType->value,
@@ -244,7 +244,7 @@ class CustomerKycOrchestrator
                 newStatus: $verification->status,
                 actorType: 'customer',
                 actorId: $user->id,
-                actorName: $user->name,
+                actorName: null,
                 metadata: [
                     'provider' => $provider->identifier(),
                     'method' => $method->value,
@@ -606,7 +606,7 @@ class CustomerKycOrchestrator
                 newStatus: CustomerKycStatus::Cancelled,
                 actorType: 'customer',
                 actorId: $user->id,
-                actorName: $user->name,
+                actorName: null,
                 attemptId: $attempt->id,
             );
 
@@ -647,11 +647,36 @@ class CustomerKycOrchestrator
                 'status' => CustomerKycStatus::Revoked,
                 'revoked_at' => $now,
                 'revocation_reason' => 'Customer withdrew identity verification consent.',
+                'provider_reference' => null,
                 'verified_name_encrypted' => null,
                 'masked_identifier' => null,
                 'identifier_hash' => null,
                 'evidence_reference' => null,
+                'manual_review_notes' => null,
             ])->save();
+
+            $attemptRefs = CustomerVerificationAttempt::query()
+                ->where('user_id', $user->id)
+                ->pluck('attempt_reference')
+                ->all();
+
+            CustomerVerificationAttempt::query()
+                ->where('user_id', $user->id)
+                ->update([
+                    'hosted_url_encrypted' => null,
+                    'callback_state_hash' => null,
+                    'return_url' => null,
+                ]);
+
+            if ($attemptRefs !== []) {
+                CustomerKycWebhookEvent::query()
+                    ->whereIn('attempt_reference', $attemptRefs)
+                    ->update([
+                        'provider_session_id' => null,
+                        'sanitized_metadata' => json_encode(['redacted_on_consent_withdrawal' => true], JSON_THROW_ON_ERROR),
+                        'sanitized_error' => null,
+                    ]);
+            }
 
             CustomerKycEvent::record(
                 verification: $verification,
@@ -660,8 +685,8 @@ class CustomerKycOrchestrator
                 newStatus: CustomerKycStatus::Revoked,
                 actorType: 'customer',
                 actorId: $user->id,
-                actorName: $user->name,
-                reason: trim($reason),
+                actorName: null,
+                reason: $this->masking->redactText($reason),
             );
 
             return $verification->fresh() ?? $verification;
@@ -680,6 +705,7 @@ class CustomerKycOrchestrator
                 ->whereIn('attempt_reference', $attemptRefs)
                 ->update([
                     'attempt_reference' => null,
+                    'provider_session_id' => null,
                     'sanitized_metadata' => json_encode(['redacted_on_account_deletion' => true], JSON_THROW_ON_ERROR),
                     'sanitized_error' => null,
                 ]);
@@ -715,8 +741,8 @@ class CustomerKycOrchestrator
                 newStatus: CustomerKycStatus::Verified,
                 actorType: 'customer',
                 actorId: $user->id,
-                actorName: $user->name,
-                reason: $reason,
+                actorName: null,
+                reason: $this->masking->redactText($reason),
             );
         }, 3);
 
@@ -733,11 +759,11 @@ class CustomerKycOrchestrator
     public function approveManualReview(Admin $admin, CustomerIdentityVerification $verification, array $data): CustomerIdentityVerification
     {
         $documentType = CustomerKycDocumentType::from((string) $data['document_type']);
-        $evidenceReference = trim((string) $data['evidence_reference']);
+        $evidenceReference = $this->masking->sanitizeEvidenceReference((string) $data['evidence_reference']) ?? 'MANUAL-EVIDENCE';
         $reason = trim((string) $data['reason']);
         $verifiedName = trim((string) $data['verified_name']);
         $maskedId = is_string($data['masked_identifier'] ?? null) && trim($data['masked_identifier']) !== ''
-            ? $this->masking->maskIdentifier($data['masked_identifier'])
+            ? $this->masking->maskIdentifier($data['masked_identifier'], $documentType)
             : 'ALT-VERIFIED';
         $issuerName = is_string($data['issuer_name'] ?? null) && trim($data['issuer_name']) !== ''
             ? trim($data['issuer_name'])
@@ -1003,6 +1029,7 @@ class CustomerKycOrchestrator
         $attempt->forceFill([
             'status' => $effectiveOutcome->status,
             'provider_session_id' => $effectiveOutcome->providerReference ?? $attempt->provider_session_id,
+            'hosted_url_encrypted' => $effectiveOutcome->status->isTerminal() ? null : $attempt->hosted_url_encrypted,
             'completed_at' => $effectiveOutcome->status->isTerminal() ? $now : null,
             'sanitized_error_code' => $effectiveOutcome->sanitizedErrorCode,
             'sanitized_error_message' => $this->masking->redactText($effectiveOutcome->sanitizedErrorMessage),
@@ -1013,7 +1040,8 @@ class CustomerKycOrchestrator
         if ($effectiveOutcome->status === CustomerKycStatus::Verified) {
             $validityDays = max(30, (int) config('tijum.customer_kyc.verification_validity_days', 365));
             $resolvedDocType = $effectiveOutcome->documentType ?? $attempt->document_type;
-            $evidenceRef = $effectiveOutcome->evidenceReference ?? $effectiveOutcome->providerReference ?? $attempt->attempt_reference;
+            $rawEvidenceRef = $effectiveOutcome->evidenceReference ?? $effectiveOutcome->providerReference ?? $attempt->attempt_reference;
+            $evidenceRef = $this->masking->sanitizeEvidenceReference($rawEvidenceRef) ?? $attempt->attempt_reference;
             $identifierHash = $this->masking->hashIdentifier(
                 $effectiveOutcome->rawOrPartialIdentifier,
                 $resolvedDocType,
@@ -1072,15 +1100,20 @@ class CustomerKycOrchestrator
             ])->save();
         }
 
+        $auditMeta = ['attempt_reference' => $attempt->attempt_reference];
+        foreach (['stage', 'document_fetch', 'match_score', 'match_reason'] as $allowedMetaKey) {
+            if (array_key_exists($allowedMetaKey, $effectiveOutcome->sanitizedMetadata)) {
+                $auditMeta[$allowedMetaKey] = $effectiveOutcome->sanitizedMetadata[$allowedMetaKey];
+            }
+        }
+
         CustomerKycEvent::record(
             verification: $verification,
             eventType: "outcome_{$effectiveOutcome->status->value}",
             previousStatus: $prevStatus,
             newStatus: $verification->status,
             actorType: $source,
-            metadata: array_merge($effectiveOutcome->sanitizedMetadata, [
-                'attempt_reference' => $attempt->attempt_reference,
-            ]),
+            metadata: $auditMeta,
             attemptId: $attempt->id,
         );
 

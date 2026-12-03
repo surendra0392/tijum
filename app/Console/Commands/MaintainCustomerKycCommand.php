@@ -6,6 +6,7 @@ namespace App\Console\Commands;
 
 use App\Enums\CustomerKycStatus;
 use App\Models\CustomerIdentityVerification;
+use App\Models\CustomerKycConsent;
 use App\Models\CustomerKycEvent;
 use App\Models\CustomerKycWebhookEvent;
 use App\Models\CustomerVerificationAttempt;
@@ -102,17 +103,71 @@ class MaintainCustomerKycCommand extends Command
         $retentionDays = max(30, (int) config('tijum.customer_kyc.retention_days', 365));
         $cutoff = $now->subDays($retentionDays);
 
-        $clearedUrls = CustomerVerificationAttempt::query()
-            ->whereNotNull('hosted_url_encrypted')
+        $clearedAttempts = CustomerVerificationAttempt::query()
             ->whereNotNull('completed_at')
             ->where('completed_at', '<=', $now->subDay())
-            ->update(['hosted_url_encrypted' => null]);
+            ->where(function ($q): void {
+                $q->whereNotNull('hosted_url_encrypted')
+                    ->orWhereNotNull('callback_state_hash')
+                    ->orWhereNotNull('return_url');
+            })
+            ->update([
+                'hosted_url_encrypted' => null,
+                'callback_state_hash' => null,
+                'return_url' => null,
+            ]);
+
+        $scrubbedVerifications = CustomerIdentityVerification::query()
+            ->whereIn('status', [
+                CustomerKycStatus::Expired->value,
+                CustomerKycStatus::Revoked->value,
+                CustomerKycStatus::Failed->value,
+                CustomerKycStatus::Cancelled->value,
+            ])
+            ->where('updated_at', '<=', $cutoff)
+            ->where(function ($q): void {
+                $q->whereNotNull('verified_name_encrypted')
+                    ->orWhereNotNull('masked_identifier')
+                    ->orWhereNotNull('identifier_hash')
+                    ->orWhereNotNull('evidence_reference')
+                    ->orWhereNotNull('manual_review_notes');
+            })
+            ->update([
+                'verified_name_encrypted' => null,
+                'masked_identifier' => null,
+                'identifier_hash' => null,
+                'evidence_reference' => null,
+                'provider_reference' => null,
+                'manual_review_notes' => null,
+            ]);
+
+        $scrubbedConsents = CustomerKycConsent::query()
+            ->where('consented_at', '<=', $cutoff)
+            ->where(function ($q): void {
+                $q->whereNotNull('ip_address')
+                    ->orWhereNotNull('user_agent');
+            })
+            ->where(function ($q): void {
+                $q->whereNotNull('withdrawn_at')
+                    ->orWhereIn('user_id', CustomerIdentityVerification::query()
+                        ->select('user_id')
+                        ->whereIn('status', [
+                            CustomerKycStatus::Expired->value,
+                            CustomerKycStatus::Revoked->value,
+                            CustomerKycStatus::Failed->value,
+                            CustomerKycStatus::Cancelled->value,
+                        ]));
+            })
+            ->update([
+                'ip_address' => null,
+                'user_agent' => null,
+            ]);
 
         $prunedWebhooks = CustomerKycWebhookEvent::query()
             ->where('created_at', '<=', $cutoff)
             ->delete();
 
-        $this->info("KYC maintenance completed: expired_attempts={$expiredAttempts}, expired_verifications={$expiredVerifications}, cleared_urls={$clearedUrls}, pruned_webhooks={$prunedWebhooks}.");
+        $this->info("KYC maintenance completed: expired_attempts={$expiredAttempts}, expired_verifications={$expiredVerifications}, cleared_attempts={$clearedAttempts}, scrubbed_verifications={$scrubbedVerifications}, scrubbed_consents={$scrubbedConsents}, pruned_webhooks={$prunedWebhooks}.");
 
         return self::SUCCESS;
     }

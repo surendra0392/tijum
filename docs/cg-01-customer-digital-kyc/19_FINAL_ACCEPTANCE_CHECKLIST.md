@@ -1,56 +1,51 @@
-# 19 — Final Acceptance Checklist (CG-01R)
+# 19 — Final Acceptance Checklist (CG-01 Final Acceptance)
 
-All items audited against the current repository state on `main` after CG-01R remediations and post-edit verification runs.
+Distinguishes **Internal Implementation Acceptance** (completed & verified locally) from **External Live Provider & Release Verification** (blocked on external commercial, regulatory, and release signing dependencies).
 
 ---
 
-## 7-Part Classification Summary
+## 1. Internal Implementation Acceptance (COMPLETE & VERIFIED)
 
-### 1. Implemented & Verified Locally
-- Complete CG-01 modular backend (`CustomerIdentityVerification`, `CustomerVerificationAttempt`, `CustomerKycConsent`, `CustomerKycEvent`, `CustomerKycWebhookEvent`), Web Inertia UI, Owner minimized badge, Admin Trust queue/detail + RBAC, and Mobile Expo KYC screens.
-- Safe default rollout flags preserved in `.env.example`, `phpunit.xml`, and `phpunit.mysql.xml.dist`:
+### A. Automated Verification Results (Post-Final Edits)
+| Check | Scope | Result |
+|---|---|---|
+| **Targeted KYC & 5 Remediated Legacy Suites** | `CustomerKycTest`, `CompleteNotificationAuditAndIntegrationTest`, `CustomerSupportTicketApiTest`, `MarketplaceOperationsTest`, `WishlistAndDiscoveryFeaturesTest`, `AdminProvisioningTest` | **45/45 PASSED (1,856 assertions, 0 failures)** |
+| **Permanent Tracked CI Suite (SQLite `:memory:`)** | 72 tracked test files (`67` + `5` newly adopted) via `scratch/phpunit.ci.xml` | **498 tests: 466 passed, 32 MySQL-skipped, 5,248 assertions, 0 failures** |
+| **MySQL 8.0.46 Isolated Concurrency Suite** | `phpunit.mysql.xml.dist --fail-on-skipped` on isolated `tijum_test` (8 concurrency files including `MySqlCustomerKycConcurrencyTest` & `MySqlInstantBookingConcurrencyTest`) | **32/32 PASSED, 0 skipped, 0 failures, 185 assertions** (100% coverage of all SQLite-skipped concurrency tests) |
+| **Static Analysis (`phpstan analyse --no-progress`)** | Full PHP codebase | **PASSED — 0 errors** |
+| **Code Formatting (`composer run lint:check` / Pint)** | Full PHP codebase | **PASSED** |
+| **Composer Security Audit (`composer audit --no-interaction`)** | All Composer packages (`laravel/framework` `v13.45.0`, `symfony/*` `v8.2.0`, `web-auth/webauthn-lib` `5.3.17`) | **PASSED — 0 advisories** |
+| **Web Build & Type Checks** | `wayfinder:generate`, `vp lint resources/js` (334 files), `tsc --noEmit`, `vp build` (2,720 modules) | **PASSED — 0 errors, 0 warnings** |
+| **Mobile Checks (`apps/mobile`)** | `npm run lint`, `tsc --noEmit`, `npm test` (216 tests / 85 suites), `expo install --check`, `expo-doctor` (20/20) | **PASSED — 0 errors** |
+| **Core Regression Integrity** | Bookings, instant reservations, payments, refunds, partner settlements, financial ledger, relocation/protection, recovery codes, notifications | **All verified intact with zero unresolved regressions** |
+
+### B. Alternative Document Honesty & Privacy Hardening
+- Removed unverified `indian_passport` from `config('tijum.customer_kyc.providers.decentro')` and removed `VOTER`/`PASSP` from `DecentroDigiLockerProvider` (`DRVLC`/`DL` and `ADHAR`/`AADHAAR` only).
+- `AlternativeManualReview` cleanly covers non-Aadhaar assisted review (`DrivingLicence`, `VoterId`, `IndianPassport`, `ForeignPassport`) via admin evidence-backed workflow — distinct from customer support appeal tickets (`kyc_verification_appeal`).
+- `aadhaar:{last4}:{evidence}` enforces `CustomerKycMaskingService::sanitizeEvidenceReference()`, rejecting raw 12-digit Aadhaar strings (returns `null`); `AdminApproveManualKycRequest` rejects 12-digit Aadhaar sequences in `evidence_reference` and `reason`.
+- Expandable PII scrubbing across all 5 tables verified by `CustomerKycTest::test_privacy_retention_evidence_guard_audit_minimization_and_production_sandbox_isolation()`:
+  1. `customer_identity_verifications`: encrypted verified name, `XXXX-XXXX-last4` mask, dedicated-HMAC `identifier_hash`, wiped upon `withdrawConsent()` or past `retention_days` when non-valid.
+  2. `customer_verification_attempts`: terminal attempts clear `hosted_url_encrypted`, `callback_state_hash`, `return_url` on outcome, consent withdrawal, and scheduler maintenance (`tijum:kyc:maintain`).
+  3. `customer_kyc_consents`: old withdrawn or non-valid consent rows past `retention_days` clear `ip_address` and `user_agent`.
+  4. `customer_kyc_webhook_events`: `SENSITIVE_KEYS` strips PII (`name`, `email`, `phone`, `aadhaar`, `dob`, `address`, etc.); scrubbed on account deletion (`handleAccountDeletion()`) and consent withdrawal (`withdrawConsent()`); purged past `retention_days`.
+  5. `customer_kyc_events`: append-only (`LogicException` on update/delete), omits customer `actor_name`, redacts reason text, and restricts outcome metadata to allowlisted operational fields (`attempt_reference`, `stage`, `document_fetch`, `match_score`, `match_reason`).
+
+### C. Production Safety, Feature Flags & Deployment Audit
+- Production environment strictly forbids synthetic verification: `IdentityVerificationProviderManager::provider('sandbox')` throws `InvalidProviderConfigurationException`, and `SandboxTestIdentityVerificationProvider::isAvailable()` always returns `false` when `app()->isProduction()` regardless of `CUSTOMER_KYC_TEST_MODE`.
+- Safe defaults preserved in `.env.example`, `phpunit.xml`, and `phpunit.mysql.xml.dist`:
   - `CUSTOMER_KYC_ENABLED=false`
   - `CUSTOMER_KYC_REQUIRED_FOR_BOOKING=false`
   - `CUSTOMER_KYC_PROVIDER=disabled`
   - `CUSTOMER_KYC_TEST_MODE=false`
-- **PHPUnit KYC Feature Suite (`tests/Feature/Kyc/CustomerKycTest.php`):** **11/11 PASSED (192 assertions, 0 failures, 0 errors)**.
-- **Tracked CI PHPUnit Suite (67 files via `scratch/phpunit.ci.xml` on SQLite `:memory:`):** **464 tests (437 passed, 27 MySQL-skipped, 3,603 assertions, 0 failures)**.
-- **Static Analysis & Formatting:** `php vendor/bin/pint --dirty --format agent` (**PASSED**), `composer run lint:check` (**PASSED**), `php vendor/bin/phpstan analyse --no-progress` (**PASSED, 0 errors**).
+- **Deployment Automation Audit:** Only `.github/workflows/tests.yml` (backend CI, MySQL concurrency CI, and mobile CI) and `.github/dependabot.yml` exist in the repository; no GitHub Actions deployment workflow or Forge/Vapor/Docker auto-deploy configuration exists in git. External PaaS webhooks (e.g., Laravel Cloud / server git hooks) cannot be observed from local source control and must be confirmed by the operator before pushing `main`.
+- **Single Main Branch:** Active branch is `* main` (ahead of `origin/main` cleanly; zero additional branches created, not pushed or deployed).
 
-### 2. Remediated in CG-01R
-- **Dependency Vulnerabilities:** All 24 Composer advisories across 6 packages resolved via compatible updates (`laravel/framework` `v13.45.0`, `symfony/*` `v8.2.0`, `web-auth/webauthn-lib` `5.3.17`); `composer audit --no-interaction` returns **0 advisories**.
-- **Decentro UIStream Contract:** Updated to `X-Signature` Base64 HMAC-SHA256, `uistream_map`, `callback_transaction_id`, `documents[]` `fetchStatus` validation (`PARTIAL_DOCUMENT_RETRIEVAL`), `isTerminal`, `consentGiven`, `responseKey`, and incomplete-evidence `ManualReview` fallback.
-- **Cryptographic Key Isolation & Rotation:** Dedicated `CUSTOMER_KYC_HMAC_KEY` (required in production when KYC enabled) + `CUSTOMER_KYC_HMAC_PREVIOUS_KEYS` rotation across `CustomerKycMaskingService`, `CustomerKycOrchestrator`, `DecentroDigiLockerProvider`, and `SandboxTestIdentityVerificationProvider`.
-- **UIDAI Compliance Hardening:** `XXXX-XXXX-last4` Aadhaar masking and non-raw-UID `"aadhaar:{last4}:{evidence}"` correlation hashing.
-- **Identity Matching, Document Type Guard & Privacy:** `CustomerKycIdentityMatcher` (`IDENTITY_NAME_MISMATCH` -> `ManualReview`), `DOCUMENT_TYPE_MISMATCH` rejection, non-blocking `duplicate_identity_signal`, cross-account browser callback hijack rejection, and `ProfileController::destroy()` webhook metadata scrubbing.
-- **Booking/Payment Concurrency Locks & Customer Appeals:** `lockForUpdate()` eligibility assertions inside `CreateReservation` & `InitiatePaymentOrder`, `kyc_verification_appeal` web + API support ticket category with URL prefill, and mobile appeal & `session_expired` recovery UI.
+---
 
-### 3. Verified Against MySQL 8
-- **MySQL 8.0.46 Isolated Concurrency Suite (`phpunit.mysql.xml.dist --fail-on-skipped` against `tijum_test`):**
-  - **32/32 tests PASSED, 0 skipped, 0 failures, 0 errors, 185 assertions** across:
-    - `MySqlCustomerKycConcurrencyTest` (**5 tests**)
-    - `MySqlReservationLockingTest` (**1 test**)
-    - `MySqlInstantBookingConcurrencyTest` (**5 tests**)
-    - `MySqlPaymentConcurrencyTest` (**7 tests**)
-    - `MySqlSettlementConcurrencyTest` (**7 tests**)
-    - `MySqlFinancialLedgerConcurrencyTest` (**4 tests**)
-    - `MySqlCustomerRecoveryCodeConcurrencyTest` (**2 tests**)
-    - `MySqlRelocationConcurrencyTest` (**1 test**)
+## 2. Live Provider Verification & External Dependencies (EXTERNAL BLOCKERS)
 
-### 4. Verified on Web & Mobile
-- **Web Build & Checks:** `php artisan wayfinder:generate --with-form --no-interaction` (**PASSED**), `npx vp lint resources/js` (**0 warnings, 0 errors across 334 files**), `npm run types:check` (**0 errors**), `npm run build` (**2,720 modules built cleanly, 0 errors**).
-- **Live Headless Chrome QA (`qa_kyc_browser.mjs` on port `8097`):** **13/13 pages clean** (1440px Light/Dark & 390px mobile; 0 console errors, 0 HTTP 5xx, 0 horizontal overflow) and **4/4 end-to-end interactive flows passed** (`unverified_reserve_gate_visible`, `customer_kyc_ui_session_and_signed_callback`, `kyc_appeal_support_ticket_prefill`, `owner_minimized_kyc_badge_no_pii`).
-- **Mobile (`apps/mobile`) Checks:** `npm run lint` (**0 errors**), `npx tsc --noEmit` (**0 errors**), `npm test` (**216/216 tests passed across 85 suites**, including updated `customerKyc.test.ts`), `npx expo install --check` (**Dependencies are up to date**), `npx expo-doctor` (**20/20 checks passed**).
-
-### 5. Externally Dependent / Staging Blocker
-- Commercial Decentro tenant credentials (`DECENTRO_CLIENT_ID`, `DECENTRO_CLIENT_SECRET`, `DECENTRO_MODULE_SECRET`, `DECENTRO_WEBHOOK_SECRET`) and live Decentro DigiLocker staging/production sandbox handshake + signed webhook certification on `https://staging.tijum.com/webhooks/identity-verification/decentro_digilocker`.
-- UIDAI OVSE / DigiLocker Requester entity registration & legal privacy policy counsel sign-off for Aadhaar verification in production.
-- Signing certificates (Android SHA-256 keystore digest & Apple Team ID) for hosting `https://tijum.com/.well-known/assetlinks.json` and `apple-app-site-association`.
-- EAS native Android/iOS build & physical device test for external browser-tab redirect back into the installed mobile app.
-
-### 6. Intentionally Disabled by Default
-- Customer KYC rollout (`CUSTOMER_KYC_ENABLED=false`), booking enforcement (`CUSTOMER_KYC_REQUIRED_FOR_BOOKING=false`), external provider (`CUSTOMER_KYC_PROVIDER=disabled`), and sandbox test mode (`CUSTOMER_KYC_TEST_MODE=false`) remain disabled across `.env.example`, `phpunit.xml`, and `phpunit.mysql.xml.dist` until external blockers above are cleared.
-
-### 7. Not Authorized / Deferred
-- Pushing commits to remote `origin/main` or deploying to staging/production servers (kept strictly local on `main` pending operator authorization).
-- Adopting or deleting the 100 pre-existing untracked legacy test files in the working tree (preserved untouched; full reconciliation recorded in [`18_REGRESSION_TEST_RECONCILIATION_REPORT.md`](18_REGRESSION_TEST_RECONCILIATION_REPORT.md)).
+Live third-party verification has **not** occurred because commercial/regulatory/release prerequisites reside outside the repository (detailed in [`20_EXTERNAL_ACTIVATION_AND_ONBOARDING_CHECKLIST.md`](20_EXTERNAL_ACTIVATION_AND_ONBOARDING_CHECKLIST.md)):
+1. Decentro commercial contract, staging/production tenant credentials, and live DigiLocker UIStream handshake & webhook delivery verification.
+2. UIDAI OVSE / DigiLocker Requester registration and legal privacy notice approval prior to enabling Aadhaar or mandatory production KYC (`CUSTOMER_KYC_REQUIRED_FOR_BOOKING` must remain `false` until viable non-Aadhaar verification flows are live-certified).
+3. Hosting release `/.well-known/assetlinks.json` (Android keystore SHA-256) and `/.well-known/apple-app-site-association` (Apple Team ID) plus EAS physical device round-trip testing.
+4. Explicit operator authorization before pushing `main` to `origin/main` or enabling runtime feature flags.

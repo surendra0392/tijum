@@ -245,11 +245,10 @@ return [
                 'webhook_signature_header' => env('CUSTOMER_KYC_WEBHOOK_SIGNATURE_HEADER', 'X-Signature'),
                 'webhook_signature_encoding' => env('CUSTOMER_KYC_WEBHOOK_SIGNATURE_ENCODING', 'base64'),
                 'timeout_seconds' => 15,
-                'supported_documents' => ['aadhaar', 'driving_licence', 'indian_passport'],
+                'supported_documents' => ['aadhaar', 'driving_licence'],
                 'uistream_map' => [
                     'aadhaar' => 'DIGILOCKER_AADHAAR',
                     'driving_licence' => 'DIGILOCKER',
-                    'indian_passport' => 'DIGILOCKER',
                 ],
             ],
         ],

@@ -10,6 +10,7 @@ use App\Enums\CustomerKycMethod;
 use App\Enums\CustomerKycStatus;
 use App\Models\Admin;
 use App\Models\CustomerIdentityVerification;
+use App\Models\CustomerKycConsent;
 use App\Models\CustomerKycEvent;
 use App\Models\CustomerKycWebhookEvent;
 use App\Models\CustomerVerificationAttempt;
@@ -1044,5 +1045,141 @@ class CustomerKycTest extends TestCase
         $scrubbedEvent = CustomerKycWebhookEvent::query()->where('provider_event_id', 'EVT-DELETE-SCRUB-1')->firstOrFail();
         $this->assertNull($scrubbedEvent->attempt_reference);
         $this->assertSame(['redacted_on_account_deletion' => true], $scrubbedEvent->sanitized_metadata);
+    }
+
+    public function test_privacy_retention_evidence_guard_audit_minimization_and_production_sandbox_isolation(): void
+    {
+        $this->enableSandboxKyc(true);
+
+        /** @var CustomerKycMaskingService $masking */
+        $masking = app(CustomerKycMaskingService::class);
+
+        // 1) aadhaar:{last4}:{evidence} never accepts a raw 12-digit Aadhaar sequence inside evidenceReference
+        $this->assertNull($masking->sanitizeEvidenceReference('123456789012'));
+        $this->assertNull($masking->sanitizeEvidenceReference('UID-1234-5678-9012'));
+        $this->assertNull($masking->hashIdentifier('123456789012', CustomerKycDocumentType::Aadhaar, '1234-5678-9012'));
+        $this->assertNotNull($masking->hashIdentifier('123456789012', CustomerKycDocumentType::Aadhaar, 'DC_TXN_998877'));
+
+        // 2) Manual approval rejects 12-digit Aadhaar numbers entered into evidence_reference or reason
+        $admin = Admin::factory()->role(AdminRole::PropertyVerification)->withTwoFactor()->create();
+        $manualUser = $this->createCustomerUser(['name' => 'Manual Evidence User']);
+        $orchestrator = app(CustomerKycOrchestrator::class);
+        $manualSession = $orchestrator->initiateSession($manualUser, [
+            'verification_method' => CustomerKycMethod::AlternativeManualReview->value,
+            'document_type' => CustomerKycDocumentType::VoterId->value,
+            'consent_accepted' => true,
+        ]);
+
+        $manualVerification = CustomerIdentityVerification::query()->findOrFail($manualSession['attempt']->verification_id);
+
+        $this->actingAs($admin, 'admin')
+            ->post(route('admin.customer-kyc.approve-manual', $manualVerification), [
+                'document_type' => CustomerKycDocumentType::VoterId->value,
+                'verified_name' => 'Manual Evidence User',
+                'evidence_reference' => 'AADHAAR-123456789012',
+                'reason' => 'Checked card cleanly.',
+            ])
+            ->assertSessionHasErrors('evidence_reference');
+
+        // 3) Append-only audit events omit plaintext customer actor names & PII, and webhook metadata strips PII keys
+        $custEvent = CustomerKycEvent::query()->where('verification_id', $manualSession['attempt']->verification_id)->firstOrFail();
+        $this->assertNull($custEvent->actor_name);
+
+        $digitalUser = $this->createCustomerUser(['name' => 'Privacy Sensitive Guest', 'email' => 'privacy.guest@example.test', 'phone' => '9876500112']);
+        $digitalSession = $orchestrator->initiateSession($digitalUser, [
+            'verification_method' => CustomerKycMethod::DigiLocker->value,
+            'document_type' => CustomerKycDocumentType::Aadhaar->value,
+            'consent_accepted' => true,
+        ], '203.0.113.10', 'TIJUM-QA/1.0');
+
+        $sandbox = app(SandboxTestIdentityVerificationProvider::class);
+        $webhookPayload = json_encode([
+            'event_id' => 'EVT-PRIVACY-CHECK-1',
+            'event_type' => 'verification.completed',
+            'attempt_reference' => $digitalSession['attempt']->attempt_reference,
+            'status' => CustomerKycStatus::Verified->value,
+            'document_type' => CustomerKycDocumentType::Aadhaar->value,
+            'verified_name' => 'Privacy Sensitive Guest',
+            'name' => 'Privacy Sensitive Guest',
+            'email' => 'privacy.guest@example.test',
+            'phone' => '9876500112',
+            'identifier' => '998877665544',
+            'issuer_name' => 'UIDAI DigiLocker',
+            'evidence_reference' => 'EVT-REF-PRIVACY-1',
+        ], JSON_THROW_ON_ERROR);
+
+        $this->call(
+            'POST',
+            '/webhooks/identity-verification/sandbox',
+            [],
+            [],
+            [],
+            ['HTTP_X_SANDBOX_KYC_SIGNATURE' => $sandbox->signWebhookBody($webhookPayload), 'CONTENT_TYPE' => 'application/json'],
+            $webhookPayload,
+        )->assertOk();
+
+        $webhookRow = CustomerKycWebhookEvent::query()->where('provider_event_id', 'EVT-PRIVACY-CHECK-1')->firstOrFail();
+        $webhookJson = json_encode($webhookRow->sanitized_metadata, JSON_THROW_ON_ERROR);
+        $this->assertStringNotContainsString('Privacy Sensitive Guest', $webhookJson);
+        $this->assertStringNotContainsString('privacy.guest@example.test', $webhookJson);
+        $this->assertStringNotContainsString('9876500112', $webhookJson);
+        $this->assertStringNotContainsString('998877665544', $webhookJson);
+
+        $outcomeEvent = CustomerKycEvent::query()
+            ->where('verification_id', $digitalSession['attempt']->verification_id)
+            ->where('event_type', 'outcome_verified')
+            ->firstOrFail();
+        $outcomeJson = json_encode($outcomeEvent->metadata, JSON_THROW_ON_ERROR);
+        $this->assertStringNotContainsString('Privacy Sensitive Guest', $outcomeJson);
+        $this->assertArrayNotHasKey('verified_name', $outcomeEvent->metadata ?? []);
+
+        // 4) Consent withdrawal scrubs verifications, attempts, and webhook metadata across tables
+        $orchestrator->withdrawConsent($digitalUser, 'Customer wants identity records scrubbed cleanly');
+        $verif = CustomerIdentityVerification::query()->where('user_id', $digitalUser->id)->firstOrFail();
+        $attempt = CustomerVerificationAttempt::query()->where('user_id', $digitalUser->id)->firstOrFail();
+        $webhookAfterWithdraw = $webhookRow->fresh();
+
+        $this->assertNull($verif->verified_name_encrypted);
+        $this->assertNull($verif->masked_identifier);
+        $this->assertNull($verif->identifier_hash);
+        $this->assertNull($verif->evidence_reference);
+        $this->assertNull($verif->provider_reference);
+        $this->assertNull($attempt->hosted_url_encrypted);
+        $this->assertNull($attempt->callback_state_hash);
+        $this->assertNull($attempt->return_url);
+        $this->assertSame(['redacted_on_consent_withdrawal' => true], $webhookAfterWithdraw->sanitized_metadata);
+        $this->assertNull($webhookAfterWithdraw->provider_session_id);
+
+        // 5) Retention maintenance clears expired/revoked verification attributes and old withdrawn consent IP/UA
+        $oldCut = CarbonImmutable::now()->subDays(400);
+        CustomerIdentityVerification::query()->whereKey($verif->id)->update([
+            'manual_review_notes' => 'Old internal note',
+            'updated_at' => $oldCut,
+        ]);
+        CustomerKycConsent::query()->where('user_id', $digitalUser->id)->update([
+            'consented_at' => $oldCut,
+        ]);
+
+        $this->artisan('tijum:kyc:maintain')->assertExitCode(0);
+
+        $this->assertNull($verif->fresh()->manual_review_notes);
+        $consentRow = CustomerKycConsent::query()->where('user_id', $digitalUser->id)->firstOrFail();
+        $this->assertNull($consentRow->ip_address);
+        $this->assertNull($consentRow->user_agent);
+
+        // 6) Production environment strictly blocks synthetic sandbox & test_mode=true
+        $originalEnv = app()->environment();
+        $this->app->detectEnvironment(fn (): string => 'production');
+        try {
+            config([
+                'tijum.customer_kyc.enabled' => true,
+                'tijum.customer_kyc.test_mode' => true,
+                'tijum.customer_kyc.provider' => 'sandbox',
+            ]);
+            $this->assertFalse($sandbox->isAvailable());
+            $this->assertFalse(app(IdentityVerificationProviderManager::class)->isDigitalProviderAvailable());
+        } finally {
+            $this->app->detectEnvironment(fn (): string => $originalEnv);
+        }
     }
 }
