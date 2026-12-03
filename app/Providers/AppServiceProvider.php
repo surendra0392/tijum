@@ -6,6 +6,7 @@ namespace App\Providers;
 
 use App\Contracts\PaymentGateway;
 use App\Models\Amenity;
+use App\Models\CustomerIdentityVerification;
 use App\Models\OwnerBusinessProfile;
 use App\Models\OwnerVerificationApplication;
 use App\Models\OwnerVerificationDocument;
@@ -21,6 +22,7 @@ use App\Models\PropertyVerificationApplication;
 use App\Models\PropertyVerificationDocument;
 use App\Models\Reservation;
 use App\Policies\AmenityPolicy;
+use App\Policies\CustomerIdentityVerificationPolicy;
 use App\Policies\OwnerBusinessProfilePolicy;
 use App\Policies\OwnerVerificationApplicationPolicy;
 use App\Policies\OwnerVerificationDocumentPolicy;
@@ -113,6 +115,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(PropertyMedia::class, PropertyMediaPolicy::class);
         Gate::policy(PropertyVerificationApplication::class, PropertyVerificationApplicationPolicy::class);
         Gate::policy(PropertyVerificationDocument::class, PropertyVerificationDocumentPolicy::class);
+        Gate::policy(CustomerIdentityVerification::class, CustomerIdentityVerificationPolicy::class);
         Gate::policy(Reservation::class, ReservationPolicy::class);
     }
 
@@ -139,6 +142,13 @@ class AppServiceProvider extends ServiceProvider
 
         RateLimiter::for('api-search', function (Request $request): Limit {
             return Limit::perMinute(120)->by('api:search:'.$request->ip());
+        });
+
+        RateLimiter::for('kyc-initiate', function (Request $request): Limit {
+            $user = $request->user();
+            $key = $user !== null ? 'kyc:user:'.$user->getAuthIdentifier() : 'kyc:ip:'.$request->ip();
+
+            return Limit::perHour(10)->by($key);
         });
     }
 

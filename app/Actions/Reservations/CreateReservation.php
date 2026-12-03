@@ -14,6 +14,7 @@ use App\Models\PropertyRoomType;
 use App\Models\Reservation;
 use App\Models\User;
 use App\Services\Financial\CommissionCalculationService;
+use App\Services\Kyc\CustomerKycEligibilityService;
 use App\Services\Notifications\NotificationDispatcher;
 use App\Services\Promotions\CentralPromotionEngine;
 use App\Services\Promotions\CouponRedemptionService;
@@ -31,12 +32,16 @@ class CreateReservation
 {
     private readonly CancellationPolicyService $policyService;
 
+    private readonly CustomerKycEligibilityService $kycEligibility;
+
     public function __construct(
         private readonly ReservationPricingService $pricing,
         private readonly ReservationQuoteService $quotes,
         ?CancellationPolicyService $policyService = null,
+        ?CustomerKycEligibilityService $kycEligibility = null,
     ) {
         $this->policyService = $policyService ?? app(CancellationPolicyService::class);
+        $this->kycEligibility = $kycEligibility ?? app(CustomerKycEligibilityService::class);
     }
 
     /**
@@ -56,6 +61,22 @@ class CreateReservation
         if ($existing instanceof Reservation) {
             return $existing;
         }
+
+        $returnUrl = null;
+        if (isset($data['property_id'], $data['property_room_type_id'], $data['duration_type'], $data['duration_quantity'], $data['quantity'])) {
+            $slug = Property::query()->whereKey((int) $data['property_id'])->value('slug');
+            if (is_string($slug) && $slug !== '') {
+                $returnUrl = '/properties/'.$slug.'/reserve?'.http_build_query([
+                    'property_room_type_id' => (int) $data['property_room_type_id'],
+                    'check_in_date' => $checkIn,
+                    'duration_type' => (string) $data['duration_type'],
+                    'duration_quantity' => (int) $data['duration_quantity'],
+                    'quantity' => (int) $data['quantity'],
+                ]);
+            }
+        }
+
+        $this->kycEligibility->assertEligibleForNewReservation($user, $returnUrl);
 
         try {
             return DB::transaction(function () use ($user, $data, $token, $checkIn, $reference): Reservation {

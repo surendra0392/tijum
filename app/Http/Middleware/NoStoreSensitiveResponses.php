@@ -55,6 +55,8 @@ class NoStoreSensitiveResponses
             'rewards*',
             'wishlist*',
             'customer/*',
+            'identity-verification/*',
+            'webhooks/identity-verification/*',
             'reviews*',
             'relocations*',
             'properties/*/reserve',

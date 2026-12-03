@@ -12,6 +12,7 @@ use App\Models\Reservation;
 use App\Models\ReservationPayment;
 use App\Models\ReservationRefund;
 use App\Models\User;
+use App\Services\Kyc\CustomerKycEligibilityService;
 use App\Services\Reviews\ReviewEligibilityService;
 use App\Services\StayTimingPolicy;
 use Illuminate\Http\Request;
@@ -222,6 +223,9 @@ class ReservationResource extends JsonResource
             'review_eligibility' => $reviewEligibility,
             'timing' => $timing,
         ], $isOwner ? [
+            'customer_kyc' => $this->relationLoaded('user') && $this->user !== null
+                ? app(CustomerKycEligibilityService::class)->ownerSummary($this->user)
+                : null,
             'commission_amount_paise' => (int) ($this->commission_amount_minor ?? 0),
             'commission_tax_paise' => (int) ($this->commission_tax_amount_minor ?? 0),
             'owner_payable_paise' => (int) ($this->net_partner_payable_minor ?? 0),

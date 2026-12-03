@@ -7,6 +7,8 @@ namespace App\Http\Controllers\Api\V1\Customer;
 use App\Http\Controllers\Api\V1\ApiController;
 use App\Http\Resources\Api\V1\CustomerProfileResource;
 use App\Models\User;
+use App\Services\Kyc\CustomerKycOrchestrator;
+use App\Support\CustomerPhone;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -20,6 +22,7 @@ class CustomerProfileController extends ApiController
     {
         /** @var User $user */
         $user = $request->user();
+        $user->loadMissing('identityVerification');
 
         return $this->success(new CustomerProfileResource($user));
     }
@@ -33,6 +36,11 @@ class CustomerProfileController extends ApiController
             $request->merge(['email' => Str::lower(trim((string) $request->input('email')))]);
         }
 
+        $phone = $request->input('phone');
+        if (is_string($phone) && $phone !== '') {
+            $request->merge(['phone' => CustomerPhone::loginNumber($phone) ?? 'invalid']);
+        }
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => [
@@ -44,10 +52,11 @@ class CustomerProfileController extends ApiController
                 'max:255',
                 Rule::unique(User::class, 'email')->ignore($user->id),
             ],
-            'phone' => ['nullable', 'string', 'max:20'],
+            'phone' => ['nullable', 'string', 'regex:/^[0-9]{7,15}$/', Rule::unique(User::class, 'phone')->ignore($user->id)],
             'marketing_consent' => ['nullable', 'boolean'],
         ]);
 
+        $nameChanged = trim((string) $validated['name']) !== trim($user->name);
         $emailChanged = isset($validated['email']) && strtolower((string) $validated['email']) !== strtolower($user->email);
         $phoneChanged = array_key_exists('phone', $validated) && $validated['phone'] !== $user->phone;
 
@@ -63,9 +72,15 @@ class CustomerProfileController extends ApiController
 
         $user->save();
 
+        if ($nameChanged) {
+            app(CustomerKycOrchestrator::class)->handleProfileIdentityChange($user, 'Account holder name changed via mobile/API profile update.');
+        }
+
         if ($emailChanged) {
             $user->sendEmailVerificationNotification();
         }
+
+        $user->loadMissing('identityVerification');
 
         return $this->success(new CustomerProfileResource($user), 'Profile updated successfully');
     }

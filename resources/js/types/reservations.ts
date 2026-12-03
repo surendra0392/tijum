@@ -1,4 +1,5 @@
 import type { SemanticStatus } from '@/components/shared/status-badge';
+import type { ReservationCustomerKycSummary } from './kyc';
 import type { PaymentStatus, PaymentSummary, RefundSummary } from './payments';
 import type { StayTimingData } from './public-search';
 
@@ -60,6 +61,7 @@ export type ReservationSummary = {
     allocated_quantity?: number;
     allocated_rooms?: string[];
     room_history?: ReservationRoomHistoryEntry[];
+    customer_kyc?: ReservationCustomerKycSummary | null;
     created_at: string;
 };
 

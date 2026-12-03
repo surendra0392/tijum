@@ -37,6 +37,7 @@ import type {
     ReservationCustomerSnapshot,
     ReservationQuote,
 } from '@/types';
+import type { CustomerKycSummary } from '@/types/kyc';
 
 type AvailableCheckoutCoupon = {
     code: string;
@@ -49,6 +50,7 @@ type AvailableCheckoutCoupon = {
 type CreateReservationProps = {
     quote: ReservationQuote;
     customer: ReservationCustomerSnapshot;
+    kyc?: CustomerKycSummary;
     submissionToken: string;
     availableCoupons?: Array<AvailableCheckoutCoupon | CouponCode>;
     loyaltyBalance?: {
@@ -73,6 +75,7 @@ function getXsrfToken(): string | null {
 export default function CreateReservation({
     quote,
     customer,
+    kyc,
     submissionToken,
     availableCoupons = [],
     loyaltyBalance,
@@ -1465,6 +1468,36 @@ export default function CreateReservation({
                                         the booking automatically without owner
                                         approval.
                                     </div>
+                                    {(kyc?.kyc_required_for_booking && !kyc.can_book) ||
+                                    errors.kyc ? (
+                                        <div
+                                            role="alert"
+                                            className="space-y-2 rounded-xl border border-amber-300 bg-amber-50/80 p-3.5 text-xs text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200"
+                                        >
+                                            <p className="font-semibold">
+                                                {errors.kyc ||
+                                                    'Identity verification is required before creating a new reservation.'}
+                                            </p>
+                                            <p>
+                                                Complete verification once and you will return right back to this booking summary.
+                                            </p>
+                                            <Button
+                                                asChild
+                                                size="sm"
+                                                variant="plum"
+                                            >
+                                                <Link
+                                                    href={
+                                                        errors.kyc_action_url ||
+                                                        kyc?.verification_url ||
+                                                        '/customer/kyc'
+                                                    }
+                                                >
+                                                    Verify Identity &amp; Return
+                                                </Link>
+                                            </Button>
+                                        </div>
+                                    ) : null}
                                     <InputError
                                         message={
                                             errors.reservation ??

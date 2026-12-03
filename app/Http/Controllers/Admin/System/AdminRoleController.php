@@ -131,6 +131,9 @@ class AdminRoleController extends Controller
                 'description' => 'Guest disputes, redressal, review moderation, and SLA enforcement',
                 'permissions' => [
                     ['key' => 'customers.view', 'label' => 'View Customer Accounts'],
+                    ['key' => 'customer_kyc.view', 'label' => 'View Customer Digital KYC Register'],
+                    ['key' => 'customer_kyc.review', 'label' => 'Review & Approve Alternative Customer KYC'],
+                    ['key' => 'customer_kyc.revoke', 'label' => 'Revoke Customer Identity Verifications'],
                     ['key' => 'support.manage', 'label' => 'Manage Support Cases & Escalations'],
                     ['key' => 'reviews.view', 'label' => 'View Customer Reviews'],
                     ['key' => 'reviews.moderate', 'label' => 'Moderate & Publish Reviews'],

@@ -40,5 +40,9 @@
         <env name="TIJUM_PAYMENTS_LIVE_ENABLED" value="false" force="true"/>
         <env name="TIJUM_PARTNER_SETTLEMENTS_ENABLED" value="false" force="true"/>
         <env name="TIJUM_RAZORPAY_ROUTE_ENABLED" value="false" force="true"/>
+        <env name="CUSTOMER_KYC_ENABLED" value="false" force="true"/>
+        <env name="CUSTOMER_KYC_REQUIRED_FOR_BOOKING" value="false" force="true"/>
+        <env name="CUSTOMER_KYC_PROVIDER" value="disabled" force="true"/>
+        <env name="CUSTOMER_KYC_TEST_MODE" value="false" force="true"/>
     </php>
 </phpunit>

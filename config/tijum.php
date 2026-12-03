@@ -218,6 +218,35 @@ return [
         'address' => 'TIJUM Marketplace Pvt. Ltd., Level 4, Cyber Gateway, HITEC City, Hyderabad, Telangana 500081, India',
     ],
 
+    'customer_kyc' => [
+        'enabled' => (bool) env('CUSTOMER_KYC_ENABLED', false),
+        'required_for_booking' => (bool) env('CUSTOMER_KYC_REQUIRED_FOR_BOOKING', false),
+        'provider' => env('CUSTOMER_KYC_PROVIDER', 'disabled'),
+        'test_mode' => (bool) env('CUSTOMER_KYC_TEST_MODE', false),
+        'session_ttl_minutes' => max(5, (int) env('CUSTOMER_KYC_SESSION_TTL_MINUTES', 15)),
+        'verification_validity_days' => max(30, (int) env('CUSTOMER_KYC_VALIDITY_DAYS', 365)),
+        'retention_days' => max(30, (int) env('CUSTOMER_KYC_RETENTION_DAYS', 365)),
+        'max_attempts_per_day' => max(1, (int) env('CUSTOMER_KYC_MAX_ATTEMPTS_PER_DAY', 5)),
+        'consent_version' => '2026.1',
+        'privacy_notice_version' => '2026.1',
+        'callback_url' => env('CUSTOMER_KYC_CALLBACK_URL', ''),
+        'manual_review_enabled' => (bool) env('CUSTOMER_KYC_MANUAL_REVIEW_ENABLED', true),
+        'legacy_reservation_grace_enabled' => (bool) env('CUSTOMER_KYC_LEGACY_GRACE_ENABLED', true),
+        'enforcement_effective_at' => env('CUSTOMER_KYC_ENFORCEMENT_EFFECTIVE_AT'),
+        'providers' => [
+            'decentro' => [
+                'base_url' => env('CUSTOMER_KYC_PROVIDER_BASE_URL', ''),
+                'client_id' => env('CUSTOMER_KYC_CLIENT_ID', ''),
+                'client_secret' => env('CUSTOMER_KYC_CLIENT_SECRET', ''),
+                'module_secret' => env('CUSTOMER_KYC_MODULE_SECRET', ''),
+                'webhook_secret' => env('CUSTOMER_KYC_WEBHOOK_SECRET', ''),
+                'webhook_signature_header' => env('CUSTOMER_KYC_WEBHOOK_SIGNATURE_HEADER', 'X-Decentro-Signature'),
+                'timeout_seconds' => 15,
+                'supported_documents' => ['aadhaar', 'driving_licence', 'indian_passport'],
+            ],
+        ],
+    ],
+
     'social' => [
         'facebook' => [
             'username' => 'tijum.official',

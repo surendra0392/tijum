@@ -21,6 +21,7 @@ use App\Http\Controllers\Admin\Financial\AdminFinancialProfileController;
 use App\Http\Controllers\Admin\Financial\AdminFinancialReconciliationController;
 use App\Http\Controllers\Admin\Financial\AdminRelocationSubsidyController;
 use App\Http\Controllers\Admin\Financial\AdminSettlementController;
+use App\Http\Controllers\Admin\Kyc\AdminCustomerKycController;
 use App\Http\Controllers\Admin\Marketing\AdminMarketingBannerController;
 use App\Http\Controllers\Admin\Marketing\AdminMarketingCampaignController;
 use App\Http\Controllers\Admin\Marketing\AdminMarketingDashboardController;
@@ -133,8 +134,7 @@ Route::prefix('admin')
                     Route::get('{reservation}', [ReservationController::class, 'show'])->name('show');
                 });
 
-            Route::middleware('admin.role:super_admin,operations,customer_support')
-                ->prefix('payments')
+            Route::prefix('payments')
                 ->name('payments.')
                 ->group(function (): void {
                     Route::get('/', [AdminPaymentController::class, 'index'])->name('index');
@@ -164,6 +164,18 @@ Route::prefix('admin')
                     Route::get('search-alternatives', [AdminRelocationController::class, 'searchAlternatives'])->name('search-alternatives');
                     Route::post('/', [AdminRelocationController::class, 'store'])->name('store');
                     Route::post('{relocation}/cancel', [AdminRelocationController::class, 'cancel'])->name('cancel');
+                });
+
+            Route::middleware('admin.role:super_admin,operations,property_verification,customer_support')
+                ->prefix('customer-kyc')
+                ->name('customer-kyc.')
+                ->group(function (): void {
+                    Route::get('/', [AdminCustomerKycController::class, 'index'])->name('index');
+                    Route::get('{verification:verification_reference}', [AdminCustomerKycController::class, 'show'])->name('show');
+                    Route::post('{verification:verification_reference}/approve-manual', [AdminCustomerKycController::class, 'approveManual'])->name('approve-manual');
+                    Route::post('{verification:verification_reference}/reject', [AdminCustomerKycController::class, 'reject'])->name('reject');
+                    Route::post('{verification:verification_reference}/request-reverification', [AdminCustomerKycController::class, 'requestReverification'])->name('request-reverification');
+                    Route::post('{verification:verification_reference}/revoke', [AdminCustomerKycController::class, 'revoke'])->name('revoke');
                 });
 
             // Marketplace Operations

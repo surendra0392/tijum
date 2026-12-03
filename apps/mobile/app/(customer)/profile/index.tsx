@@ -270,6 +270,34 @@ export default function CustomerProfileScreen() {
                                 </Text>
                             </View>
                         ) : null}
+                        {profile?.kyc_status ? (
+                            <View
+                                style={[
+                                    styles.verifiedPill,
+                                    {
+                                        marginTop: 6,
+                                        backgroundColor: profile.kyc_verified
+                                            ? '#ECFDF5'
+                                            : '#FFFBEB',
+                                    },
+                                ]}
+                            >
+                                <Text
+                                    style={[
+                                        styles.verifiedPillText,
+                                        {
+                                            color: profile.kyc_verified
+                                                ? '#065F46'
+                                                : '#92400E',
+                                        },
+                                    ]}
+                                >
+                                    ID:{' '}
+                                    {profile.kyc_status_label ||
+                                        profile.kyc_status}
+                                </Text>
+                            </View>
+                        ) : null}
 
                         {loading ? (
                             <ActivityIndicator
@@ -312,6 +340,16 @@ export default function CustomerProfileScreen() {
                         icon={<User size={18} color={Colors.deepPlum} />}
                         label="Edit Profile"
                         onPress={() => router.push('/(customer)/profile/edit')}
+                    />
+                    <Divider />
+                    <MenuRow
+                        icon={<ShieldCheck size={18} color={Colors.deepPlum} />}
+                        label={
+                            profile?.kyc_status_label
+                                ? `Identity Verification (${profile.kyc_status_label})`
+                                : 'Identity Verification'
+                        }
+                        onPress={() => router.push('/(customer)/profile/kyc')}
                     />
                     <Divider />
                     <MenuRow

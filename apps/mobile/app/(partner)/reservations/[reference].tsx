@@ -19,6 +19,7 @@ import { Colors } from '../../../src/theme/colors';
 import { BorderRadius, Spacing } from '../../../src/theme/spacing';
 import { Typography } from '../../../src/theme/typography';
 import { filterAssignableRooms, formatPartnerBookingAmounts } from '../../../src/utils/reservationState';
+import { getSafeOwnerKycSummary } from '../../../src/utils/customerKyc';
 import { ReservationStatusBadge } from '../../../src/components/ReservationStatusBadge';
 import { StayTimingBadge } from '../../../src/components/StayTimingBadge';
 import { MealBadge } from '../../../src/components/MealBadge';
@@ -369,6 +370,70 @@ export default function PartnerReservationDetailScreen() {
                     <Text style={styles.propertyTitle}>
                         {reservation.property_name}
                     </Text>
+
+                    {(() => {
+                        const ownerKyc = getSafeOwnerKycSummary(
+                            reservation.customer_kyc,
+                        );
+                        return (
+                            <View
+                                style={{
+                                    marginTop: 8,
+                                    marginBottom: 8,
+                                    padding: 10,
+                                    borderRadius: 10,
+                                    borderWidth: 1,
+                                    borderColor: ownerKyc.verified
+                                        ? '#A7F3D0'
+                                        : '#E2E8F0',
+                                    backgroundColor: ownerKyc.verified
+                                        ? '#ECFDF5'
+                                        : '#F8FAFC',
+                                }}
+                            >
+                                <View
+                                    style={{
+                                        flexDirection: 'row',
+                                        alignItems: 'center',
+                                        gap: 6,
+                                    }}
+                                >
+                                    {ownerKyc.verified ? (
+                                        <CheckCircle2
+                                            size={15}
+                                            color={Colors.success}
+                                        />
+                                    ) : (
+                                        <AlertCircle
+                                            size={15}
+                                            color={Colors.warning}
+                                        />
+                                    )}
+                                    <Text
+                                        style={{
+                                            fontSize: 12,
+                                            fontWeight: '700',
+                                            color: ownerKyc.verified
+                                                ? '#065F46'
+                                                : '#334155',
+                                        }}
+                                    >
+                                        {ownerKyc.label}
+                                    </Text>
+                                </View>
+                                <Text
+                                    style={{
+                                        fontSize: 11,
+                                        color: '#475569',
+                                        marginTop: 4,
+                                        lineHeight: 16,
+                                    }}
+                                >
+                                    {ownerKyc.scopeNote}
+                                </Text>
+                            </View>
+                        );
+                    })()}
 
                     {/* Stay Timing Policy Notice */}
                     <StayTimingBadge

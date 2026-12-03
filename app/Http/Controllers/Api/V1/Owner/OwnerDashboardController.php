@@ -117,7 +117,7 @@ class OwnerDashboardController extends ApiController
 
         $recentReservations = Reservation::query()
             ->whereIn('property_id', $propertyIds)
-            ->with(['property.city', 'property.media', 'roomType', 'allocations.room'])
+            ->with(['property.city', 'property.media', 'roomType', 'user.identityVerification', 'allocations.room'])
             ->latest('created_at')
             ->take(5)
             ->get();

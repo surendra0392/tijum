@@ -25,7 +25,7 @@ class OwnerReservationController extends ApiController
 
         $query = Reservation::query()
             ->whereIn('property_id', $propertyIds)
-            ->with(['property.city', 'property.media', 'roomType', 'user', 'allocations.room', 'refunds'])
+            ->with(['property.city', 'property.media', 'roomType', 'user.identityVerification', 'allocations.room', 'refunds'])
             ->latest('created_at');
 
         $validated = $request->validate([
@@ -70,7 +70,7 @@ class OwnerReservationController extends ApiController
         $reservation = Reservation::query()
             ->where('booking_reference', $reference)
             ->whereHas('property', fn ($p) => $p->where('owner_id', $owner->id))
-            ->with(['property.city', 'property.media', 'roomType', 'user', 'payments', 'refunds', 'allocations.room'])
+            ->with(['property.city', 'property.media', 'roomType', 'user.identityVerification', 'payments', 'refunds', 'allocations.room'])
             ->first();
 
         if ($reservation === null) {
@@ -88,7 +88,7 @@ class OwnerReservationController extends ApiController
         $reservation = Reservation::query()
             ->where('booking_reference', $reference)
             ->whereHas('property', fn ($p) => $p->where('owner_id', $owner->id))
-            ->with(['property.city', 'property.media', 'roomType', 'user', 'payments', 'refunds', 'allocations.room'])
+            ->with(['property.city', 'property.media', 'roomType', 'user.identityVerification', 'payments', 'refunds', 'allocations.room'])
             ->first();
 
         if ($reservation === null) {
@@ -106,7 +106,7 @@ class OwnerReservationController extends ApiController
         $reservation->markCheckedIn('owner', $owner->id, $validated['notes'] ?? null);
 
         return $this->success(
-            new ReservationResource($reservation->fresh(['property.city', 'property.media', 'roomType', 'user', 'payments', 'refunds', 'allocations.room'])),
+            new ReservationResource($reservation->fresh(['property.city', 'property.media', 'roomType', 'user.identityVerification', 'payments', 'refunds', 'allocations.room'])),
             "Guest for booking {$reservation->booking_reference} marked as checked in."
         );
     }
@@ -119,7 +119,7 @@ class OwnerReservationController extends ApiController
         $reservation = Reservation::query()
             ->where('booking_reference', $reference)
             ->whereHas('property', fn ($p) => $p->where('owner_id', $owner->id))
-            ->with(['property.city', 'property.media', 'roomType', 'user', 'payments', 'refunds', 'allocations.room'])
+            ->with(['property.city', 'property.media', 'roomType', 'user.identityVerification', 'payments', 'refunds', 'allocations.room'])
             ->first();
 
         if ($reservation === null) {
@@ -141,7 +141,7 @@ class OwnerReservationController extends ApiController
         $reservation->markCheckedOut('owner', $owner->id, $validated['notes'] ?? null);
 
         return $this->success(
-            new ReservationResource($reservation->fresh(['property.city', 'property.media', 'roomType', 'user', 'payments', 'refunds', 'allocations.room'])),
+            new ReservationResource($reservation->fresh(['property.city', 'property.media', 'roomType', 'user.identityVerification', 'payments', 'refunds', 'allocations.room'])),
             "Guest for booking {$reservation->booking_reference} marked as checked out."
         );
     }

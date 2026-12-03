@@ -100,7 +100,7 @@ class ReservationController extends Controller
             ->sum('total_amount_minor');
 
         $query = (clone $scopedBaseQuery)
-            ->with(['property', 'roomType', 'successfulPayment', 'review', 'user', 'allocations.room']);
+            ->with(['property', 'roomType', 'successfulPayment', 'review', 'user.identityVerification', 'allocations.room']);
 
         if ($activeStayStage !== null) {
             match ($activeStayStage) {
@@ -232,6 +232,7 @@ class ReservationController extends Controller
     private function ownedReservation(Owner $owner, string $reference): Reservation
     {
         return Reservation::query()
+            ->with(['user.identityVerification'])
             ->where('booking_reference', $reference)
             ->whereHas('property', fn (Builder $property) => $property->where('owner_id', $owner->id))
             ->firstOrFail();

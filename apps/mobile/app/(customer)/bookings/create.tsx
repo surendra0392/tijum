@@ -25,6 +25,7 @@ import { AppHeader } from '../../../src/components/AppHeader';
 import { Input } from '../../../src/components/Input';
 import { Button } from '../../../src/components/Button';
 import { Badge } from '../../../src/components/Badge';
+import { shouldPromptCustomerKyc } from '../../../src/utils/customerKyc';
 import { createUuid } from '../../../src/utils/uuid';
 import {
     MapPin,
@@ -512,6 +513,28 @@ export default function CreateReservationScreen() {
             }
         } catch (e: any) {
             setSubmissionToken(createUuid());
+            if (shouldPromptCustomerKyc(e)) {
+                const returnTo = `/(customer)/bookings/create?property_slug=${encodeURIComponent(
+                    property?.slug || property_slug || '',
+                )}${selectedRoomId ? `&property_room_type_id=${selectedRoomId}` : ''}`;
+                Alert.alert(
+                    'Identity Verification Required',
+                    e.message ||
+                        'Complete identity verification before submitting a new reservation.',
+                    [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                            text: 'Verify Identity',
+                            onPress: () =>
+                                router.push({
+                                    pathname: '/(customer)/profile/kyc',
+                                    params: { return_to: returnTo },
+                                }),
+                        },
+                    ],
+                );
+                return;
+            }
             Alert.alert(
                 'Booking Error',
                 e.message || 'Failed to submit reservation request.',

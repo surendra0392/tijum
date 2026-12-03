@@ -20,6 +20,8 @@ use App\Models\PropertyRoomType;
 use App\Models\Reservation;
 use App\Models\RewardsSetting;
 use App\Models\User;
+use App\Services\Kyc\CustomerKycEligibilityService;
+use App\Services\Kyc\Exceptions\CustomerKycRequiredException;
 use App\Services\Promotions\CouponValidationService;
 use App\Services\PropertySearchCustomerData;
 use App\Services\ReservationData;
@@ -37,12 +39,17 @@ use Symfony\Component\HttpFoundation\RedirectResponse;
 
 class ReservationController extends Controller
 {
+    private readonly CustomerKycEligibilityService $kycEligibility;
+
     public function __construct(
         private readonly ReservationData $data,
         private readonly ReservationQuoteService $quotes,
         private readonly PropertySearchCustomerData $customerData,
         private readonly StayTimingPolicy $timing,
-    ) {}
+        ?CustomerKycEligibilityService $kycEligibility = null,
+    ) {
+        $this->kycEligibility = $kycEligibility ?? app(CustomerKycEligibilityService::class);
+    }
 
     public function index(ReservationFilterRequest $request): Response
     {
@@ -159,6 +166,22 @@ class ReservationController extends Controller
             }
         }
 
+        $returnUrl = $request->getRequestUri();
+        $kycSummary = $user instanceof User
+            ? array_merge($this->kycEligibility->customerSummary($user), [
+                'verification_url' => route('customer.kyc.index', ['return_url' => $returnUrl]),
+            ])
+            : [
+                'kyc_enabled' => $this->kycEligibility->isEnabled(),
+                'kyc_required_for_booking' => $this->kycEligibility->isRequiredForBooking(),
+                'can_book' => false,
+                'is_verified' => false,
+                'status' => 'not_started',
+                'status_label' => 'Not Started',
+                'status_semantic' => 'neutral',
+                'verification_url' => route('customer.kyc.index', ['return_url' => $returnUrl]),
+            ];
+
         return Inertia::render('reservations/create', [
             'quote' => [
                 'property_id' => $property->id,
@@ -206,6 +229,7 @@ class ReservationController extends Controller
                 'email' => $user instanceof User ? $user->email : '',
                 'phone' => $user instanceof User ? $user->phone : null,
             ],
+            'kyc' => $kycSummary,
             'availableCoupons' => $availableCoupons,
             'loyaltyBalance' => $loyaltyBalance,
             'submissionToken' => (string) Str::uuid(),
@@ -277,10 +301,19 @@ class ReservationController extends Controller
 
     public function store(StoreReservationRequest $request, CreateReservation $action): RedirectResponse
     {
-        $reservation = $action->execute(
-            $this->customer($request->user()),
-            $request->validated(),
-        );
+        try {
+            $reservation = $action->execute(
+                $this->customer($request->user()),
+                $request->validated(),
+            );
+        } catch (CustomerKycRequiredException $e) {
+            return back()
+                ->withInput()
+                ->withErrors([
+                    'kyc' => $e->getMessage(),
+                    'kyc_action_url' => $e->actionUrl,
+                ]);
+        }
 
         $message = $reservation->status === ReservationStatus::Confirmed
             ? 'Reservation confirmed.'

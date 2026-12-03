@@ -1,0 +1,472 @@
+openapi: 3.1.0
+info:
+  title: TIJUM Marketplace REST API v1
+  version: 1.1.0
+  description: >
+    Versioned REST API v1 powering the TIJUM customer and partner mobile applications,
+    including CG-01 Customer Digital KYC & Identity Verification workflows.
+servers:
+  - url: https://tijum.com/api/v1
+    description: Production API
+  - url: https://staging.tijum.com/api/v1
+    description: Staging API
+security:
+  - sanctumAuth: []
+tags:
+  - name: Customer KYC
+    description: Provider-independent customer digital identity verification and consent management
+  - name: Customer Reservations
+    description: Customer booking quote, creation, cancellation, and payment initiation
+  - name: Owner Reservations
+    description: Partner reservation management with minimized primary-guest KYC status visibility
+paths:
+  /customer/kyc/status:
+    get:
+      tags: [Customer KYC]
+      summary: Get customer identity verification status and recent attempts
+      operationId: getCustomerKycStatus
+      responses:
+        '200':
+          description: Current customer KYC summary and recent verification attempts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required: [summary, attempts]
+                    properties:
+                      summary:
+                        $ref: '#/components/schemas/CustomerKycSummary'
+                      attempts:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/CustomerKycAttempt'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+  /customer/kyc/methods:
+    get:
+      tags: [Customer KYC]
+      summary: List genuinely operational verification methods and supported document types
+      operationId: listCustomerKycMethods
+      responses:
+        '200':
+          description: Operational methods catalog and consent versions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    required: [kyc_enabled, kyc_required_for_booking, provider_available, consent_version, privacy_notice_version, methods]
+                    properties:
+                      kyc_enabled:
+                        type: boolean
+                      kyc_required_for_booking:
+                        type: boolean
+                      provider_available:
+                        type: boolean
+                      consent_version:
+                        type: string
+                      privacy_notice_version:
+                        type: string
+                      methods:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/CustomerKycCatalogMethod'
+  /customer/kyc/sessions:
+    post:
+      tags: [Customer KYC]
+      summary: Initiate or idempotently resume a customer identity verification session
+      operationId: createCustomerKycSession
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: false
+          schema:
+            type: string
+            maxLength: 100
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [verification_method, document_type, consent_accepted]
+              properties:
+                verification_method:
+                  type: string
+                  enum: [digilocker, provider_hosted, alternative_manual_review]
+                document_type:
+                  type: string
+                  enum: [aadhaar, driving_licence, voter_id, indian_passport, foreign_passport]
+                consent_accepted:
+                  type: boolean
+                  const: true
+                consent_version:
+                  type: string
+                privacy_notice_version:
+                  type: string
+                return_url:
+                  type: string
+                  maxLength: 480
+                manual_review_note:
+                  type: string
+                  maxLength: 1000
+                idempotency_key:
+                  type: string
+                  maxLength: 100
+      responses:
+        '200':
+          description: Idempotently replayed active verification session
+        '201':
+          description: Newly initialized verification session
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      attempt_reference:
+                        type: string
+                      provider:
+                        type: string
+                      verification_method:
+                        type: string
+                      document_type:
+                        type: string
+                      status:
+                        $ref: '#/components/schemas/CustomerKycStatus'
+                      status_label:
+                        type: string
+                      hosted_url:
+                        type: string
+                        nullable: true
+                      replayed:
+                        type: boolean
+                      expires_at:
+                        type: string
+                        format: date-time
+        '403':
+          description: Email verification required before initiating KYC
+        '422':
+          description: Validation error or method unavailable
+        '429':
+          description: Rate limit exceeded (10 attempts per hour)
+        '503':
+          description: Identity verification provider temporarily unavailable (KYC_PROVIDER_UNAVAILABLE)
+  /customer/kyc/sessions/{reference}:
+    get:
+      tags: [Customer KYC]
+      summary: Refresh and retrieve authoritative status of a verification attempt
+      operationId: getCustomerKycSession
+      parameters:
+        - in: path
+          name: reference
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Current verification attempt state
+        '404':
+          description: Verification attempt not found for customer
+  /customer/kyc/sessions/{reference}/cancel:
+    post:
+      tags: [Customer KYC]
+      summary: Cancel a non-terminal identity verification attempt
+      operationId: cancelCustomerKycSession
+      parameters:
+        - in: path
+          name: reference
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Session cancelled
+        '404':
+          description: Attempt not found
+  /customer/kyc/consent/withdraw:
+    post:
+      tags: [Customer KYC]
+      summary: Withdraw identity verification consent and revoke future booking eligibility
+      operationId: withdrawCustomerKycConsent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  minLength: 5
+                  maxLength: 500
+      responses:
+        '200':
+          description: Consent withdrawn and KYC revoked cleanly
+        '422':
+          description: Validation error
+  /customer/reservations:
+    post:
+      tags: [Customer Reservations]
+      summary: Create a new accommodation reservation (enforces Customer KYC when enabled)
+      operationId: createCustomerReservation
+      responses:
+        '201':
+          description: Reservation created
+        '422':
+          description: Validation error or CUSTOMER_KYC_REQUIRED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KycRequiredError'
+  /customer/reservations/{reference}/payment/initiate:
+    post:
+      tags: [Customer Reservations]
+      summary: Initiate Razorpay order for a reservation (enforces Customer KYC when required)
+      operationId: initiateCustomerPayment
+      parameters:
+        - in: path
+          name: reference
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Razorpay payment initiation payload
+        '422':
+          description: Payment ineligible or CUSTOMER_KYC_REQUIRED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KycRequiredError'
+  /owner/reservations/{reference}:
+    get:
+      tags: [Owner Reservations]
+      summary: Get reservation details including minimized primary-guest KYC badge
+      operationId: getOwnerReservation
+      parameters:
+        - in: path
+          name: reference
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Reservation detail including customer_kyc minimized summary
+components:
+  securitySchemes:
+    sanctumAuth:
+      type: http
+      scheme: bearer
+  responses:
+    Unauthenticated:
+      description: Missing or invalid Sanctum bearer token
+  schemas:
+    CustomerKycStatus:
+      type: string
+      enum:
+        - not_started
+        - initiated
+        - in_progress
+        - pending_verification
+        - manual_review
+        - verified
+        - failed
+        - expired
+        - cancelled
+        - revoked
+    CustomerKycSummary:
+      type: object
+      properties:
+        kyc_enabled:
+          type: boolean
+        kyc_required_for_booking:
+          type: boolean
+        provider_available:
+          type: boolean
+        status:
+          $ref: '#/components/schemas/CustomerKycStatus'
+        status_label:
+          type: string
+        status_semantic:
+          type: string
+        is_verified:
+          type: boolean
+        can_book:
+          type: boolean
+        document_type:
+          type: string
+          nullable: true
+        document_type_label:
+          type: string
+          nullable: true
+        verification_method:
+          type: string
+          nullable: true
+        verification_method_label:
+          type: string
+          nullable: true
+        is_issuer_backed:
+          type: boolean
+        masked_identifier:
+          type: string
+          nullable: true
+        verified_at:
+          type: string
+          format: date-time
+          nullable: true
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        reverification_required:
+          type: boolean
+        reverification_reason:
+          type: string
+          nullable: true
+        revoked_at:
+          type: string
+          format: date-time
+          nullable: true
+        revocation_reason:
+          type: string
+          nullable: true
+        last_error_code:
+          type: string
+          nullable: true
+        last_error_message:
+          type: string
+          nullable: true
+        consent_version:
+          type: string
+        privacy_notice_version:
+          type: string
+    CustomerKycCatalogMethod:
+      type: object
+      properties:
+        method:
+          type: string
+        label:
+          type: string
+        is_issuer_backed:
+          type: boolean
+        provider:
+          type: string
+        operational:
+          type: boolean
+        documents:
+          type: array
+          items:
+            type: object
+            properties:
+              value:
+                type: string
+              label:
+                type: string
+              description:
+                type: string
+    CustomerKycAttempt:
+      type: object
+      properties:
+        attempt_reference:
+          type: string
+        provider:
+          type: string
+        verification_method:
+          type: string
+        verification_method_label:
+          type: string
+        document_type:
+          type: string
+        document_type_label:
+          type: string
+        status:
+          $ref: '#/components/schemas/CustomerKycStatus'
+        status_label:
+          type: string
+        status_semantic:
+          type: string
+        hosted_url:
+          type: string
+          nullable: true
+        sanitized_error_code:
+          type: string
+          nullable: true
+        sanitized_error_message:
+          type: string
+          nullable: true
+        initiated_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+        expires_at:
+          type: string
+          format: date-time
+        is_expired:
+          type: boolean
+    ReservationCustomerKycSummary:
+      type: object
+      description: Strictly minimized owner-facing KYC visibility with zero document PII
+      properties:
+        status:
+          $ref: '#/components/schemas/CustomerKycStatus'
+        status_label:
+          type: string
+        status_semantic:
+          type: string
+        is_verified:
+          type: boolean
+        verified_at:
+          type: string
+          format: date-time
+          nullable: true
+        verification_scope_note:
+          type: string
+    KycRequiredError:
+      type: object
+      properties:
+        success:
+          type: boolean
+          const: false
+        message:
+          type: string
+        code:
+          type: string
+          const: CUSTOMER_KYC_REQUIRED
+        error_code:
+          type: string
+          const: CUSTOMER_KYC_REQUIRED
+        errors:
+          type: object
+          properties:
+            kyc:
+              type: array
+              items:
+                type: string
+            kyc_status:
+              type: array
+              items:
+                $ref: '#/components/schemas/CustomerKycStatus'
+            action_url:
+              type: array
+              items:
+                type: string

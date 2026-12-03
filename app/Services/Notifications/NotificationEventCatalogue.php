@@ -413,6 +413,58 @@ class NotificationEventCatalogue
                 'description' => 'Dispatched to finance administrators when a gateway refund fails.',
                 'requires_consent' => false,
             ],
+
+            // ==========================================
+            // Customer Identity Verification (CG-01)
+            // ==========================================
+            'kyc.initiated' => [
+                'name' => 'Identity Verification Initiated',
+                'recipient_role' => 'customer',
+                'category' => NotificationCategory::EssentialTransactional,
+                'channels' => [NotificationChannel::InApp, NotificationChannel::Email],
+                'description' => 'Dispatched when a customer initiates an identity verification session.',
+                'requires_consent' => false,
+            ],
+            'kyc.completed' => [
+                'name' => 'Identity Verification Completed',
+                'recipient_role' => 'customer',
+                'category' => NotificationCategory::EssentialTransactional,
+                'channels' => [NotificationChannel::InApp, NotificationChannel::Email, NotificationChannel::Push],
+                'description' => 'Dispatched when a customer identity verification completes successfully.',
+                'requires_consent' => false,
+            ],
+            'kyc.failed' => [
+                'name' => 'Identity Verification Unsuccessful',
+                'recipient_role' => 'customer',
+                'category' => NotificationCategory::EssentialTransactional,
+                'channels' => [NotificationChannel::InApp, NotificationChannel::Email, NotificationChannel::Push],
+                'description' => 'Dispatched when a customer verification attempt fails without exposing sensitive data.',
+                'requires_consent' => false,
+            ],
+            'kyc.manual_review_required' => [
+                'name' => 'Identity Verification Queued for Manual Review',
+                'recipient_role' => 'customer',
+                'category' => NotificationCategory::EssentialTransactional,
+                'channels' => [NotificationChannel::InApp, NotificationChannel::Email],
+                'description' => 'Dispatched when a customer requests alternative manual identity verification.',
+                'requires_consent' => false,
+            ],
+            'kyc.reverification_requested' => [
+                'name' => 'Identity Reverification Requested',
+                'recipient_role' => 'customer',
+                'category' => NotificationCategory::EssentialTransactional,
+                'channels' => [NotificationChannel::InApp, NotificationChannel::Email, NotificationChannel::Push],
+                'description' => 'Dispatched when identity changes or admin review require reverification.',
+                'requires_consent' => false,
+            ],
+            'kyc.revoked' => [
+                'name' => 'Identity Verification Revoked',
+                'recipient_role' => 'customer',
+                'category' => NotificationCategory::EssentialTransactional,
+                'channels' => [NotificationChannel::InApp, NotificationChannel::Email, NotificationChannel::Push],
+                'description' => 'Dispatched when customer identity verification is revoked or withdrawn.',
+                'requires_consent' => false,
+            ],
         ];
     }
 

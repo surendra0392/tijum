@@ -236,6 +236,30 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
         return $this->belongsTo(self::class, 'referred_by_user_id');
     }
 
+    /**
+     * @return HasOne<CustomerIdentityVerification, $this>
+     */
+    public function identityVerification(): HasOne
+    {
+        return $this->hasOne(CustomerIdentityVerification::class);
+    }
+
+    /**
+     * @return HasMany<CustomerVerificationAttempt, $this>
+     */
+    public function verificationAttempts(): HasMany
+    {
+        return $this->hasMany(CustomerVerificationAttempt::class)->orderByDesc('initiated_at');
+    }
+
+    /**
+     * @return HasMany<CustomerKycConsent, $this>
+     */
+    public function kycConsents(): HasMany
+    {
+        return $this->hasMany(CustomerKycConsent::class)->orderByDesc('consented_at');
+    }
+
     public function sendEmailVerificationNotification(): void
     {
         $this->notify(new VerifyEmailNotification);

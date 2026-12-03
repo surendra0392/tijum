@@ -11,7 +11,9 @@
             <file>tests/Feature/Financial/MySqlFinancialLedgerConcurrencyTest.php</file>
             <file>tests/Feature/Security/MySqlCustomerRecoveryCodeConcurrencyTest.php</file>
             <file>tests/Feature/Reservations/MySqlReservationLockingTest.php</file>
+            <file>tests/Feature/Reservations/MySqlInstantBookingConcurrencyTest.php</file>
             <file>tests/Feature/Protection/MySqlRelocationConcurrencyTest.php</file>
+            <file>tests/Feature/Kyc/MySqlCustomerKycConcurrencyTest.php</file>
         </testsuite>
     </testsuites>
     <php>
@@ -33,5 +35,9 @@
         <env name="TIJUM_PAYMENTS_LIVE_ENABLED" value="false" force="true"/>
         <env name="TIJUM_PARTNER_SETTLEMENTS_ENABLED" value="false" force="true"/>
         <env name="TIJUM_RAZORPAY_ROUTE_ENABLED" value="false" force="true"/>
+        <env name="CUSTOMER_KYC_ENABLED" value="false" force="true"/>
+        <env name="CUSTOMER_KYC_REQUIRED_FOR_BOOKING" value="false" force="true"/>
+        <env name="CUSTOMER_KYC_PROVIDER" value="disabled" force="true"/>
+        <env name="CUSTOMER_KYC_TEST_MODE" value="false" force="true"/>
     </php>
 </phpunit>

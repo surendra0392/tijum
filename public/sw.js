@@ -1,5 +1,5 @@
 /* eslint-disable no-restricted-globals */
-const CACHE_VERSION = '2026-11-27-v3';
+const CACHE_VERSION = '2026-12-04-v4';
 const STATIC_CACHE = `tijum-static-${CACHE_VERSION}`;
 const RUNTIME_STATIC_CACHE = `tijum-assets-${CACHE_VERSION}`;
 const ACTIVE_CACHES = [STATIC_CACHE, RUNTIME_STATIC_CACHE];
@@ -34,6 +34,7 @@ const SENSITIVE_PATH_PREFIXES = [
     '/rewards',
     '/wishlist',
     '/customer',
+    '/identity-verification',
     '/reviews',
     '/relocations',
     '/reservations',

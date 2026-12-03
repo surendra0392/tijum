@@ -15,6 +15,7 @@ use App\Models\Property;
 use App\Models\PropertyRoomType;
 use App\Models\Reservation;
 use App\Models\User;
+use App\Services\Kyc\Exceptions\CustomerKycRequiredException;
 use App\Services\ReservationQuoteService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -40,7 +41,7 @@ class CustomerReservationController extends ApiController
 
         $query = Reservation::query()
             ->where('user_id', $user->id)
-            ->with(['property.city', 'property.media', 'roomType', 'payments', 'refunds', 'review', 'user', 'allocations.room'])
+            ->with(['property.city', 'property.media', 'roomType', 'payments', 'refunds', 'review', 'user.identityVerification', 'allocations.room'])
             ->latest('created_at');
 
         $validated = $request->validate([
@@ -128,13 +129,29 @@ class CustomerReservationController extends ApiController
                 $request->validated()
             );
 
-            $reservation->loadMissing(['property.city', 'property.media', 'roomType', 'payments', 'refunds', 'review', 'user', 'allocations.room']);
+            $reservation->loadMissing(['property.city', 'property.media', 'roomType', 'payments', 'refunds', 'review', 'user.identityVerification', 'allocations.room']);
 
             return $this->success(
                 new ReservationResource($reservation),
                 'Reservation created successfully. Please complete payment within 15 minutes to confirm.',
                 201
             );
+        } catch (CustomerKycRequiredException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+                'code' => $e->errorCode,
+                'error_code' => $e->errorCode,
+                'errors' => [
+                    'kyc' => [$e->getMessage()],
+                    'kyc_status' => [$e->kycStatus->value],
+                    'action_url' => [$e->actionUrl],
+                ],
+                'meta' => [
+                    'request_id' => (string) ($request->header('X-Request-ID') ?: ''),
+                    'timestamp' => now()->toIso8601String(),
+                ],
+            ], 422);
         } catch (ValidationException $e) {
             return $this->error(
                 $e->getMessage(),
@@ -170,7 +187,7 @@ class CustomerReservationController extends ApiController
         $reservation = Reservation::query()
             ->where('booking_reference', $reference)
             ->where('user_id', $user->id)
-            ->with(['property.city', 'property.media', 'roomType', 'payments', 'refunds', 'review', 'user', 'allocations.room'])
+            ->with(['property.city', 'property.media', 'roomType', 'payments', 'refunds', 'review', 'user.identityVerification', 'allocations.room'])
             ->first();
 
         if ($reservation === null) {
@@ -202,7 +219,7 @@ class CustomerReservationController extends ApiController
         $this->lifecycle->cancel($user, $reservation, $reason);
 
         $reservation->refresh();
-        $reservation->loadMissing(['property.city', 'property.media', 'roomType', 'payments', 'refunds', 'review', 'user']);
+        $reservation->loadMissing(['property.city', 'property.media', 'roomType', 'payments', 'refunds', 'review', 'user.identityVerification']);
 
         return $this->success(new ReservationResource($reservation), 'Reservation cancelled successfully.');
     }

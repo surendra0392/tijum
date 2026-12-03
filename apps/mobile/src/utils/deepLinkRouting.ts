@@ -38,7 +38,7 @@ const ALLOWED_EXPLICIT_INTERNAL_ROUTES: RegExp[] = [
     /^\/help$/,
     /^\/legal\/[a-z0-9-]+$/i,
     /^\/\(auth\)\/(customer-login|customer-register|owner-login|owner-register)$/,
-    /^\/\(customer\)\/(explore|bookings|bookings\/create|wishlist|notifications|reviews|rewards|rewards\/points|rewards\/coupons|rewards\/referrals|support|support\/tickets|profile|profile\/edit|profile\/security)$/,
+    /^\/\(customer\)\/(explore|bookings|bookings\/create|wishlist|notifications|reviews|rewards|rewards\/points|rewards\/coupons|rewards\/referrals|support|support\/tickets|profile|profile\/edit|profile\/security|profile\/kyc)$/,
     /^\/\(customer\)\/explore\/property\/[^/]+$/,
     /^\/\(customer\)\/bookings\/[^/]+$/,
     /^\/\(customer\)\/support\/(ticket\/)?[^/]+$/,
@@ -131,6 +131,21 @@ export function resolveDeepLinkPath(path: string): string {
 
         if (pathname === '/rewards') {
             return `/(customer)/rewards${suffix}`;
+        }
+
+        if (
+            pathname === '/kyc/callback' ||
+            pathname === '/kyc/callback/' ||
+            /^\/identity-verification\/[^/]+\/callback\/?$/.test(pathname)
+        ) {
+            return '/(customer)/profile/kyc?callback=1';
+        }
+
+        if (
+            pathname === '/identity-verification' ||
+            pathname === '/identity-verification/'
+        ) {
+            return `/(customer)/profile/kyc${suffix}`;
         }
 
         if (pathname === '/customer' || pathname.startsWith('/customer/')) {

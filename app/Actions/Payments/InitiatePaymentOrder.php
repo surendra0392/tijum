@@ -10,6 +10,7 @@ use App\Enums\ReservationStatus;
 use App\Models\Reservation;
 use App\Models\ReservationPayment;
 use App\Models\User;
+use App\Services\Kyc\CustomerKycEligibilityService;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\DB;
@@ -20,7 +21,14 @@ use RuntimeException;
 
 class InitiatePaymentOrder
 {
-    public function __construct(private readonly PaymentGateway $gateway) {}
+    private readonly CustomerKycEligibilityService $kycEligibility;
+
+    public function __construct(
+        private readonly PaymentGateway $gateway,
+        ?CustomerKycEligibilityService $kycEligibility = null,
+    ) {
+        $this->kycEligibility = $kycEligibility ?? app(CustomerKycEligibilityService::class);
+    }
 
     /**
      * @return array{
@@ -43,6 +51,7 @@ class InitiatePaymentOrder
     public function execute(Reservation $reservation, User $user, ?string $idempotencyKey = null): array
     {
         $this->assertOwner($reservation, $user);
+        $this->kycEligibility->assertEligibleForPaymentInitiation($user, $reservation);
 
         if ($reservation->total_amount_minor < 100) {
             throw new InvalidArgumentException('Minimum Razorpay order amount is 100 paise.');

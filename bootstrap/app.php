@@ -35,6 +35,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'webhooks/razorpay',
             'webhooks/whatsapp',
             'webhooks/sms',
+            'webhooks/identity-verification/*',
             'unsubscribe/*',
             'api/marketing/track',
         ]);

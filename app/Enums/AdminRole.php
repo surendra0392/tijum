@@ -62,11 +62,14 @@ enum AdminRole: string
                 'amenities.reject',
                 'pricing.view',
                 'pricing.review',
+                'customer_kyc.view',
+                'customer_kyc.review',
             ],
             self::Operations => [
                 'dashboard.view',
                 'owners.view',
                 'bookings.manage',
+                'payments.view',
                 'operations.manage',
                 'partners.view',
                 'properties.view',
@@ -88,6 +91,9 @@ enum AdminRole: string
                 'marketing.view',
                 'marketing.manage',
                 'marketing.campaigns.send',
+                'customer_kyc.view',
+                'customer_kyc.review',
+                'customer_kyc.revoke',
             ],
             self::Finance => [
                 'dashboard.view',
@@ -95,6 +101,7 @@ enum AdminRole: string
                 'settlements.manage',
                 'settlements.release',
                 'refunds.manage',
+                'payments.view',
                 'partners.financial.view',
                 'partners.financial.manage',
                 'commissions.view',
@@ -108,6 +115,7 @@ enum AdminRole: string
                 'dashboard.view',
                 'customers.view',
                 'bookings.view',
+                'payments.view',
                 'support.manage',
                 'amenities.view',
                 'pricing.view',
@@ -118,6 +126,7 @@ enum AdminRole: string
                 'review_reports.manage',
                 'content.view',
                 'marketing.view',
+                'customer_kyc.view',
             ],
         };
     }

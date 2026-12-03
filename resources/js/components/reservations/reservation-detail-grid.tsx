@@ -7,6 +7,7 @@ import {
     Mail,
     MapPin,
     Phone,
+    ShieldCheck,
     User,
     Users,
     Utensils,
@@ -207,6 +208,36 @@ export function ReservationDetailGrid({
                                     </span>
                                 </div>
                             </div>
+
+                            {reservation.customer_kyc && (
+                                <div className="space-y-1.5 rounded-lg border border-tijum-surface/70 bg-tijum-cream/35 px-3 py-2.5 text-xs dark:border-border dark:bg-muted/30">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <span className="inline-flex items-center gap-1.5 font-medium text-tijum-plum dark:text-foreground">
+                                            <ShieldCheck
+                                                className="size-3.5 shrink-0 text-tijum-coral"
+                                                aria-hidden="true"
+                                            />
+                                            <span>Account Identity</span>
+                                        </span>
+                                        <StatusBadge
+                                            status={
+                                                reservation.customer_kyc
+                                                    .status_semantic
+                                            }
+                                            label={
+                                                reservation.customer_kyc
+                                                    .status_label
+                                            }
+                                        />
+                                    </div>
+                                    <p className="text-[11px] leading-relaxed text-muted-foreground">
+                                        {
+                                            reservation.customer_kyc
+                                                .verification_scope_note
+                                        }
+                                    </p>
+                                </div>
+                            )}
 
                             {reservation.allocations &&
                                 reservation.allocations.length > 0 && (

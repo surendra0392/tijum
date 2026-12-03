@@ -9,6 +9,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Reservation;
 use App\Models\RewardsSetting;
 use App\Models\User;
+use App\Services\Kyc\CustomerKycEligibilityService;
 use App\Services\ReservationData;
 use App\Services\Rewards\LoyaltyPointsService;
 use App\Services\Rewards\ReferralService;
@@ -24,13 +25,16 @@ class DashboardController extends Controller
         Request $request,
         ReservationData $reservationData,
         ReferralService $referralService,
-        LoyaltyPointsService $pointsService
+        LoyaltyPointsService $pointsService,
+        CustomerKycEligibilityService $kycEligibility,
     ): Response {
         $user = $request->user('web');
 
         if (! $user instanceof User) {
             abort(403);
         }
+
+        $user->loadMissing('identityVerification');
 
         $emailVerified = $user->hasVerifiedEmail();
         $phoneAdded = $user->phone !== null && $user->phone !== '';
@@ -72,6 +76,7 @@ class DashboardController extends Controller
 
         return Inertia::render('dashboard', [
             'customer' => $user->toCustomerAccountArray(),
+            'kycSummary' => $kycEligibility->customerSummary($user),
             'activeStay' => $activeStay,
             'accountOverview' => [
                 'emailVerified' => $emailVerified,

@@ -12,6 +12,7 @@ use App\Models\MarketingSubscriber;
 use App\Models\User;
 use App\Services\Rewards\LoyaltyPointsService;
 use App\Services\Rewards\ReferralService;
+use App\Support\CustomerPhone;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -36,13 +37,9 @@ class CustomerAuthController extends ApiController
 
     public function register(Request $request): JsonResponse
     {
-        $rawPhone = (string) $request->input('phone', '');
-        $normalizedPhone = preg_replace('/[^0-9]/', '', $rawPhone);
-        if (is_string($normalizedPhone) && strlen($normalizedPhone) === 12 && str_starts_with($normalizedPhone, '91')) {
-            $normalizedPhone = substr($normalizedPhone, 2);
-        }
-        if (is_string($normalizedPhone) && $normalizedPhone !== '') {
-            $request->merge(['phone' => $normalizedPhone]);
+        $phone = $request->input('phone');
+        if (is_string($phone)) {
+            $request->merge(['phone' => CustomerPhone::loginNumber($phone)]);
         }
 
         if (! $request->has('terms') && $request->has('terms_accepted')) {
@@ -100,7 +97,7 @@ class CustomerAuthController extends ApiController
             'token' => $token->plainTextToken,
             'token_type' => 'Bearer',
             'expires_at' => now()->addDays(30)->toIso8601String(),
-            'user' => new CustomerProfileResource($user),
+            'user' => new CustomerProfileResource($user->loadMissing('identityVerification')),
         ], 'Registration successful', 201);
     }
 
@@ -129,20 +126,12 @@ class CustomerAuthController extends ApiController
             )->header('Retry-After', (string) $seconds);
         }
 
-        $phoneDigits = (string) preg_replace('/[^0-9]/', '', $login);
-        if (strlen($phoneDigits) === 12 && str_starts_with($phoneDigits, '91')) {
-            $phoneDigits = substr($phoneDigits, 2);
-        }
+        $phoneDigits = CustomerPhone::loginNumber($login);
 
         /** @var User|null $user */
         $user = User::query()
             ->where('email', strtolower($login))
-            ->orWhere(function ($query) use ($login, $phoneDigits): void {
-                $query->where('phone', $login);
-                if ($phoneDigits !== '') {
-                    $query->orWhere('phone', $phoneDigits);
-                }
-            })
+            ->when(filled($phoneDigits), fn ($query) => $query->orWhere('phone', $phoneDigits))
             ->first();
 
         if ($user === null || ! Hash::check($validated['password'], $user->password)) {
@@ -210,7 +199,7 @@ class CustomerAuthController extends ApiController
             'token' => $token->plainTextToken,
             'token_type' => 'Bearer',
             'expires_at' => now()->addDays(30)->toIso8601String(),
-            'user' => new CustomerProfileResource($user),
+            'user' => new CustomerProfileResource($user->loadMissing('identityVerification')),
         ], 'Login successful');
     }
 

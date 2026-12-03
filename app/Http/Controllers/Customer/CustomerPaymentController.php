@@ -10,6 +10,7 @@ use App\Enums\ReservationStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Payments\VerifyPaymentRequest;
 use App\Models\Reservation;
+use App\Services\Kyc\Exceptions\CustomerKycRequiredException;
 use App\Services\ReservationData;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -49,6 +50,14 @@ class CustomerPaymentController extends Controller
             $orderPayload = $action->execute($reservation, $user, $idempotencyKey);
 
             return response()->json($orderPayload);
+        } catch (CustomerKycRequiredException $e) {
+            return response()->json([
+                'message' => $e->getMessage(),
+                'code' => $e->errorCode,
+                'error_code' => $e->errorCode,
+                'kyc_status' => $e->kycStatus->value,
+                'action_url' => $e->actionUrl,
+            ], 422);
         } catch (InvalidArgumentException $e) {
             return response()->json([
                 'message' => $e->getMessage(),

@@ -165,6 +165,13 @@ export const ADMIN_WORKSPACES: readonly AdminWorkspaceDefinition[] = [
                 roles: OPS_AND_SUPPORT,
                 matchPrefix: '/admin/relocations',
             },
+            {
+                label: 'Customer KYC',
+                href: '/admin/customer-kyc',
+                icon: UserCheck,
+                roles: ['super_admin', 'operations', 'property_verification', 'customer_support'],
+                matchPrefix: '/admin/customer-kyc',
+            },
         ],
     },
     {
@@ -216,6 +223,13 @@ export const ADMIN_WORKSPACES: readonly AdminWorkspaceDefinition[] = [
         icon: Wallet,
         sidebarRoles: FINANCE_SIDEBAR_ROLES,
         tabs: [
+            {
+                label: 'Payments',
+                href: '/admin/payments',
+                icon: CreditCard,
+                roles: ['finance'],
+                matchPrefix: '/admin/payments',
+            },
             {
                 label: 'Settlements',
                 href: '/admin/settlements',
@@ -655,7 +669,10 @@ export function deriveFallbackAdminBreadcrumbs(
     if (currentPath.startsWith('/admin/security/two-factor')) {
         return [
             { title: 'Admin Console', href: '/admin/dashboard' },
-            { title: 'Two-Factor Security', href: '/admin/security/two-factor' },
+            {
+                title: 'Two-Factor Security',
+                href: '/admin/security/two-factor',
+            },
         ];
     }
 

@@ -187,6 +187,14 @@ export default function CustomerTabsLayout() {
                 }}
             />
             <Tabs.Screen
+                name="profile/kyc"
+                options={{
+                    href: null,
+                    headerShown: false,
+                    tabBarStyle: HIDDEN_TAB_STYLE,
+                }}
+            />
+            <Tabs.Screen
                 name="reviews/index"
                 options={{
                     href: null,

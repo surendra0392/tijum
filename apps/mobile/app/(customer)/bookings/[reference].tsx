@@ -57,6 +57,7 @@ import {
     resolveRefundNotice,
     shouldShowRefundSection,
 } from '../../../src/utils/reservationState';
+import { shouldPromptCustomerKyc } from '../../../src/utils/customerKyc';
 
 export default function ReservationDetailScreen() {
     const { reference } = useLocalSearchParams<{ reference: string }>();
@@ -290,6 +291,28 @@ export default function ReservationDetailScreen() {
                 Alert.alert(alertCopy.title, alertCopy.message);
             }
         } catch (e: any) {
+            if (shouldPromptCustomerKyc(e)) {
+                const returnTo = `/(customer)/bookings/${encodeURIComponent(
+                    String(activeReservationRef || ''),
+                )}`;
+                Alert.alert(
+                    'Identity Verification Required',
+                    e.message ||
+                        'Complete customer identity verification before initiating payment for this reservation.',
+                    [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                            text: 'Verify Identity',
+                            onPress: () =>
+                                router.push({
+                                    pathname: '/(customer)/profile/kyc',
+                                    params: { return_to: returnTo },
+                                }),
+                        },
+                    ],
+                );
+                return;
+            }
             const classified = classifyRazorpayError(e, Platform.OS);
             if (classified.cancelled) {
                 return;

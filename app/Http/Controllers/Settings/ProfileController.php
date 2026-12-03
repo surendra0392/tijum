@@ -9,6 +9,8 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Settings\ProfileDeleteRequest;
 use App\Http\Requests\Settings\ProfileUpdateRequest;
 use App\Models\User;
+use App\Services\Kyc\CustomerKycEligibilityService;
+use App\Services\Kyc\CustomerKycOrchestrator;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -21,7 +23,7 @@ class ProfileController extends Controller
     /**
      * Show the customer's profile settings page.
      */
-    public function edit(Request $request): Response
+    public function edit(Request $request, CustomerKycEligibilityService $kycEligibility): Response
     {
         $user = $request->user('web');
 
@@ -31,6 +33,7 @@ class ProfileController extends Controller
 
         return Inertia::render('settings/profile', [
             'customer' => $user->toCustomerAccountArray(),
+            'kycSummary' => $kycEligibility->customerSummary($user),
             'mustVerifyEmail' => Features::enabled(Features::emailVerification()),
             'status' => $request->session()->get('status'),
         ]);
@@ -39,7 +42,7 @@ class ProfileController extends Controller
     /**
      * Update the customer's profile information.
      */
-    public function update(ProfileUpdateRequest $request): RedirectResponse
+    public function update(ProfileUpdateRequest $request, CustomerKycOrchestrator $kycOrchestrator): RedirectResponse
     {
         $user = $request->user('web');
 
@@ -50,6 +53,7 @@ class ProfileController extends Controller
         /** @var array{name: string, email: string, phone?: string} $validated */
         $validated = $request->validated();
 
+        $nameChanged = trim($validated['name']) !== trim($user->name);
         $emailChanged = $validated['email'] !== $user->email;
         $phoneProvided = array_key_exists('phone', $validated);
         $phoneChanged = $phoneProvided && $validated['phone'] !== $user->phone;
@@ -69,6 +73,10 @@ class ProfileController extends Controller
         }
 
         $user->save();
+
+        if ($nameChanged) {
+            $kycOrchestrator->handleProfileIdentityChange($user, 'Account holder name changed on customer profile.');
+        }
 
         if ($emailChanged) {
             $user->sendEmailVerificationNotification();

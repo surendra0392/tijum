@@ -49,6 +49,7 @@ import {
 import { edit as securityEdit } from '@/routes/security';
 import { send } from '@/routes/verification';
 import type { CustomerAccount, ReservationSummary } from '@/types';
+import type { CustomerKycSummary } from '@/types/kyc';
 
 type ReferralData = {
     referral_code: string;
@@ -67,6 +68,7 @@ type WalletData = {
 
 type DashboardProps = {
     customer: CustomerAccount;
+    kycSummary?: CustomerKycSummary;
     activeStay?: ReservationSummary | null;
     accountOverview: {
         emailVerified: boolean;
@@ -113,6 +115,7 @@ function formatDateLabel(isoDate: string | null): string {
 
 export default function Dashboard({
     customer,
+    kycSummary,
     activeStay,
     accountOverview,
     securitySummary,
@@ -616,6 +619,25 @@ export default function Dashboard({
                                             }
                                         />
                                     </li>
+
+                                    {kycSummary && (
+                                        <li className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-tijum-surface/80 bg-tijum-cream/50 px-3.5 py-2.5 dark:border-border dark:bg-muted/40">
+                                            <Link
+                                                href="/customer/kyc"
+                                                className="inline-flex items-center gap-1.5 font-medium text-foreground underline-offset-2 hover:underline"
+                                            >
+                                                <ShieldCheck
+                                                    className="size-3.5 text-tijum-coral"
+                                                    aria-hidden="true"
+                                                />
+                                                <span>Identity Verification</span>
+                                            </Link>
+                                            <StatusBadge
+                                                status={kycSummary.status_semantic}
+                                                label={kycSummary.status_label}
+                                            />
+                                        </li>
+                                    )}
                                 </ul>
 
                                 {!accountOverview.profileComplete && (

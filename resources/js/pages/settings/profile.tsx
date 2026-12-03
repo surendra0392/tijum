@@ -1,5 +1,5 @@
-import { Form, Head, useForm } from '@inertiajs/react';
-import { CheckCircle2, Clock, MailCheck, Phone } from 'lucide-react';
+import { Form, Head, Link, useForm } from '@inertiajs/react';
+import { CheckCircle2, Clock, MailCheck, Phone, ShieldCheck } from 'lucide-react';
 import { useEffect } from 'react';
 import ProfileController from '@/actions/App/Http/Controllers/Settings/ProfileController';
 import DeleteUser from '@/components/delete-user';
@@ -19,9 +19,11 @@ import { Input } from '@/components/ui/input';
 import { edit } from '@/routes/profile';
 import { send } from '@/routes/verification';
 import type { CustomerAccount } from '@/types';
+import type { CustomerKycSummary } from '@/types/kyc';
 
 type ProfilePageProps = {
     customer: CustomerAccount;
+    kycSummary?: CustomerKycSummary;
     mustVerifyEmail: boolean;
     status?: string;
 };
@@ -44,6 +46,7 @@ function formatDateTime(isoDate: string | null): string {
 
 export default function Profile({
     customer,
+    kycSummary,
     mustVerifyEmail,
     status,
 }: ProfilePageProps) {
@@ -337,6 +340,38 @@ export default function Profile({
                                 </p>
                             </div>
                         </div>
+
+                        {kycSummary && (
+                            <div className="flex flex-col justify-between gap-3 rounded-xl border border-tijum-surface bg-tijum-cream/40 p-4 sm:flex-row sm:items-center dark:border-border dark:bg-muted/30">
+                                <div className="space-y-1">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <ShieldCheck
+                                            className="size-4 text-tijum-coral"
+                                            aria-hidden="true"
+                                        />
+                                        <p className="font-heading text-sm font-semibold text-tijum-plum dark:text-foreground">
+                                            Identity Verification (Digital KYC)
+                                        </p>
+                                        <StatusBadge
+                                            status={kycSummary.status_semantic}
+                                            label={kycSummary.status_label}
+                                        />
+                                    </div>
+                                    <p className="text-xs text-tijum-plum-muted dark:text-muted-foreground">
+                                        {kycSummary.is_verified
+                                            ? `Verified via ${kycSummary.verification_method_label || 'supported document'}. Account holder status only.`
+                                            : 'Verify your identity using DigiLocker or an alternative government-issued ID for verified booking eligibility.'}
+                                    </p>
+                                </div>
+                                <Button variant="outline" size="sm" asChild>
+                                    <Link href="/customer/kyc">
+                                        {kycSummary.is_verified
+                                            ? 'View KYC Status'
+                                            : 'Manage KYC'}
+                                    </Link>
+                                </Button>
+                            </div>
+                        )}
                     </CardContent>
                 </Card>
 

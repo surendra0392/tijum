@@ -401,7 +401,100 @@ export interface Reservation {
         checkout_time?: string;
         earliest_arrival_time?: string;
     };
+    customer_kyc?: ReservationCustomerKycSummary | null;
     refunds?: RefundItem[];
+}
+
+export type CustomerKycStatus =
+    | 'not_started'
+    | 'initiated'
+    | 'in_progress'
+    | 'pending_verification'
+    | 'manual_review'
+    | 'verified'
+    | 'failed'
+    | 'expired'
+    | 'cancelled'
+    | 'revoked';
+
+export interface CustomerKycSummary {
+    kyc_enabled: boolean;
+    kyc_required_for_booking: boolean;
+    provider_available: boolean;
+    status: CustomerKycStatus;
+    status_label: string;
+    status_semantic: string;
+    is_verified: boolean;
+    can_book: boolean;
+    document_type?: string | null;
+    document_type_label?: string | null;
+    verification_method?: string | null;
+    verification_method_label?: string | null;
+    is_issuer_backed?: boolean;
+    masked_identifier?: string | null;
+    verified_at?: string | null;
+    expires_at?: string | null;
+    reverification_required?: boolean;
+    reverification_reason?: string | null;
+    revoked_at?: string | null;
+    revocation_reason?: string | null;
+    last_error_code?: string | null;
+    last_error_message?: string | null;
+    consent_version: string;
+    privacy_notice_version: string;
+    verification_url?: string;
+}
+
+export interface CustomerKycCatalogDocument {
+    value: string;
+    label: string;
+    description: string;
+}
+
+export interface CustomerKycCatalogMethod {
+    method: string;
+    label: string;
+    is_issuer_backed: boolean;
+    provider: string;
+    operational: boolean;
+    documents: CustomerKycCatalogDocument[];
+}
+
+export interface CustomerKycAttempt {
+    attempt_reference: string;
+    provider: string;
+    verification_method: string;
+    verification_method_label: string;
+    document_type: string;
+    document_type_label: string;
+    status: CustomerKycStatus;
+    status_label: string;
+    status_semantic: string;
+    hosted_url?: string | null;
+    sanitized_error_code?: string | null;
+    sanitized_error_message?: string | null;
+    initiated_at: string;
+    completed_at?: string | null;
+    expires_at: string;
+    is_expired: boolean;
+}
+
+export interface CustomerKycMethodsPayload {
+    kyc_enabled: boolean;
+    kyc_required_for_booking: boolean;
+    provider_available: boolean;
+    consent_version: string;
+    privacy_notice_version: string;
+    methods: CustomerKycCatalogMethod[];
+}
+
+export interface ReservationCustomerKycSummary {
+    status: CustomerKycStatus;
+    status_label: string;
+    status_semantic: string;
+    is_verified: boolean;
+    verified_at?: string | null;
+    verification_scope_note: string;
 }
 
 export interface RefundItem {
@@ -523,6 +616,9 @@ export interface CustomerProfile {
     terms_accepted?: boolean;
     marketing_consent: boolean;
     account_type: 'customer';
+    kyc_status?: CustomerKycStatus;
+    kyc_status_label?: string;
+    kyc_verified?: boolean;
     created_at: string;
 }
 
@@ -581,6 +677,7 @@ export interface OwnerProfile {
     status: string;
     status_label: string;
     is_verified: boolean;
+    can_publish_properties: boolean;
     can_sign_in: boolean;
     account_type: 'partner';
     created_at: string;

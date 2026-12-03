@@ -332,7 +332,7 @@ class OwnerRoomController extends ApiController
             return $this->error($e->getMessage(), 'VALIDATION_ERROR', 422, $e->errors());
         }
 
-        $reservation->load(['allocations.room', 'property.city', 'roomType', 'user']);
+        $reservation->load(['allocations.room', 'property.city', 'roomType', 'user.identityVerification']);
 
         return $this->success(
             new ReservationResource($reservation),

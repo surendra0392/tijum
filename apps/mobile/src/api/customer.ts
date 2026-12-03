@@ -166,6 +166,8 @@ export const CustomerApi = {
         ApiClient.get<ApiResponse<CustomerCaseSummary[]>>('customer/cases', {
             page,
         }),
+    decideRelocation: (id: number, decision: 'accepted' | 'declined') =>
+        ApiClient.post<ApiResponse<{ status: string; booking_reference: string | null }>>(`customer/relocations/${id}/decision`, { decision }),
     getCase: (reference: string) =>
         ApiClient.get<ApiResponse<any>>(`customer/cases/${reference}`),
     createCase: (data: {
@@ -276,4 +278,66 @@ export const CustomerApi = {
         ApiClient.delete<ApiResponse<null>>('customer/devices/unregister', {
             device_installation_id: deviceInstallationId,
         }),
+
+    // Digital Identity Verification (CG-01)
+    getKycStatus: () =>
+        ApiClient.get<
+            ApiResponse<{
+                summary: import('./types').CustomerKycSummary;
+                attempts: import('./types').CustomerKycAttempt[];
+            }>
+        >('customer/kyc/status'),
+    getKycMethods: () =>
+        ApiClient.get<ApiResponse<import('./types').CustomerKycMethodsPayload>>(
+            'customer/kyc/methods',
+        ),
+    createKycSession: (
+        data: {
+            verification_method: string;
+            document_type: string;
+            consent_accepted: boolean;
+            consent_version?: string;
+            privacy_notice_version?: string;
+            return_url?: string;
+            manual_review_note?: string;
+        },
+        idempotencyKey?: string,
+    ) =>
+        ApiClient.post<
+            ApiResponse<{
+                attempt_reference: string;
+                provider: string;
+                verification_method: string;
+                document_type: string;
+                status: import('./types').CustomerKycStatus;
+                status_label: string;
+                hosted_url: string | null;
+                replayed: boolean;
+                expires_at: string;
+            }>
+        >(
+            'customer/kyc/sessions',
+            data,
+            idempotencyKey ? { idempotencyKey } : undefined,
+        ),
+    getKycSession: (reference: string) =>
+        ApiClient.get<ApiResponse<import('./types').CustomerKycAttempt>>(
+            `customer/kyc/sessions/${encodeURIComponent(reference)}`,
+        ),
+    cancelKycSession: (reference: string) =>
+        ApiClient.post<
+            ApiResponse<{
+                attempt_reference: string;
+                status: import('./types').CustomerKycStatus;
+                status_label: string;
+            }>
+        >(`customer/kyc/sessions/${encodeURIComponent(reference)}/cancel`),
+    withdrawKycConsent: (reason: string) =>
+        ApiClient.post<
+            ApiResponse<{
+                verification_reference: string;
+                status: import('./types').CustomerKycStatus;
+                status_label: string;
+            }>
+        >('customer/kyc/consent/withdraw', { reason }),
 };

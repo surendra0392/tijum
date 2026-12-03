@@ -67,6 +67,11 @@ const accountNavItems: NavItem[] = [
         icon: UserRound,
     },
     {
+        title: 'Identity Verification',
+        href: '/customer/kyc',
+        icon: ShieldCheck,
+    },
+    {
         title: 'Saved Stays',
         href: '/wishlist',
         icon: Heart,

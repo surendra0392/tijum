@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Auth\CustomerPasswordResetLinkController;
+use App\Http\Controllers\Customer\CustomerKycController;
 use App\Http\Controllers\Customer\CustomerPaymentController;
 use App\Http\Controllers\Customer\CustomerProtectionCaseController;
 use App\Http\Controllers\Customer\CustomerRelocationController;
@@ -18,6 +19,7 @@ use App\Http\Controllers\Public\BlogController;
 use App\Http\Controllers\Public\CategoryRedirectController;
 use App\Http\Controllers\Public\CityLandingPageController;
 use App\Http\Controllers\Public\CmsPageController;
+use App\Http\Controllers\Public\IdentityVerificationCallbackController;
 use App\Http\Controllers\Public\MarketingTrackingController;
 use App\Http\Controllers\Public\NewsletterSubscriptionController;
 use App\Http\Controllers\Public\PropertyDetailController;
@@ -113,9 +115,20 @@ Route::post('webhooks/whatsapp', [WhatsAppWebhookController::class, 'handle'])
     ->name('webhooks.whatsapp.handle');
 Route::post('webhooks/sms', SmsWebhookController::class)
     ->name('webhooks.sms');
+Route::get('identity-verification/{provider}/callback', [IdentityVerificationCallbackController::class, 'callback'])
+    ->name('kyc.callback');
+Route::post('webhooks/identity-verification/{provider}', [IdentityVerificationCallbackController::class, 'webhook'])
+    ->name('kyc.webhook');
 
 Route::middleware(['auth:web', 'verified'])->group(function () {
     Route::get('dashboard', DashboardController::class)->name('dashboard');
+    Route::get('customer/kyc', [CustomerKycController::class, 'index'])->name('customer.kyc.index');
+    Route::post('customer/kyc/sessions', [CustomerKycController::class, 'storeSession'])
+        ->middleware('throttle:kyc-initiate')
+        ->name('customer.kyc.sessions.store');
+    Route::get('customer/kyc/sessions/{reference}', [CustomerKycController::class, 'showSession'])->name('customer.kyc.sessions.show');
+    Route::post('customer/kyc/sessions/{reference}/cancel', [CustomerKycController::class, 'cancelSession'])->name('customer.kyc.sessions.cancel');
+    Route::post('customer/kyc/consent/withdraw', [CustomerKycController::class, 'withdrawConsent'])->name('customer.kyc.consent.withdraw');
     Route::get('reservations', [ReservationController::class, 'index'])->name('reservations.index');
     Route::post('reservations', [ReservationController::class, 'store'])->name('reservations.store');
     Route::post('checkout/quote-promotions', [ReservationController::class, 'quotePromotions'])->name('reservations.quote-promotions');

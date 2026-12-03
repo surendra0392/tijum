@@ -61,6 +61,11 @@
                         {
                             "scheme": "https",
                             "host": "tijum.com",
+                            "pathPrefix": "/identity-verification"
+                        },
+                        {
+                            "scheme": "https",
+                            "host": "tijum.com",
                             "pathPrefix": "/help"
                         },
                         {

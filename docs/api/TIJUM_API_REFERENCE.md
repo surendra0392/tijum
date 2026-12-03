@@ -342,4 +342,70 @@ All API V1 endpoints return standard response envelopes:
 }
 ```
 
+---
+
+## 6. Customer Digital KYC & Identity Verification (CG-01)
+
+Machine-readable OpenAPI 3.1 contract: [openapi-v1.yaml](openapi-v1.yaml).
+
+### 6.1 Get Customer KYC Status
+- **Endpoint:** `GET /customer/kyc/status`
+- **Auth:** Sanctum (`role:customer`)
+- **Response:** `{ summary: CustomerKycSummary, attempts: CustomerKycAttempt[] }`
+
+### 6.2 List Operational Verification Methods
+- **Endpoint:** `GET /customer/kyc/methods`
+- **Auth:** Sanctum (`role:customer`)
+- **Behavior:** Returns only genuinely operational verification methods and documents (`digilocker` when configured provider is active, plus `alternative_manual_review` fallback).
+
+### 6.3 Initiate Verification Session
+- **Endpoint:** `POST /customer/kyc/sessions`
+- **Auth:** Sanctum (`role:customer`, `verified`), rate-limited (`throttle:kyc-initiate`)
+- **Payload:**
+```json
+{
+  "verification_method": "digilocker",
+  "document_type": "aadhaar",
+  "consent_accepted": true,
+  "consent_version": "2026.1",
+  "privacy_notice_version": "2026.1",
+  "return_url": "/properties/example-hostel/reserve",
+  "manual_review_note": null
+}
+```
+
+### 6.4 Poll / Refresh Session Status
+- **Endpoint:** `GET /customer/kyc/sessions/{reference}`
+- **Auth:** Sanctum (`role:customer`)
+
+### 6.5 Cancel Verification Session
+- **Endpoint:** `POST /customer/kyc/sessions/{reference}/cancel`
+- **Auth:** Sanctum (`role:customer`)
+
+### 6.6 Withdraw Consent
+- **Endpoint:** `POST /customer/kyc/consent/withdraw`
+- **Auth:** Sanctum (`role:customer`)
+- **Payload:** `{ "reason": "No longer wish to keep identity verification active" }`
+
+### 6.7 Booking & Payment Enforcement (`CUSTOMER_KYC_REQUIRED`)
+When `CUSTOMER_KYC_ENABLED=true` and `CUSTOMER_KYC_REQUIRED_FOR_BOOKING=true`, unverified `POST /customer/reservations` and `POST /customer/reservations/{reference}/payment/initiate` return HTTP `422` with:
+```json
+{
+  "success": false,
+  "message": "Complete customer identity verification before submitting a new reservation.",
+  "code": "CUSTOMER_KYC_REQUIRED",
+  "error_code": "CUSTOMER_KYC_REQUIRED",
+  "errors": {
+    "kyc": ["Complete customer identity verification before submitting a new reservation."],
+    "kyc_status": ["not_started"],
+    "action_url": ["/identity-verification"]
+  }
+}
+```
+Preserved rights: Existing pre-enforcement reservations, reservation cancellation, refunds, customer protection cases, and eligible review submissions are never blocked by KYC enforcement.
+
+### 6.8 Owner Minimized KYC Visibility
+`GET /owner/reservations` and `GET /owner/reservations/{reference}` include `customer_kyc` containing only `status`, `status_label`, `status_semantic`, `is_verified`, `verified_at`, and `verification_scope_note` — never masked numbers, raw document identifiers, addresses, dates of birth, or provider payloads.
+
+
 

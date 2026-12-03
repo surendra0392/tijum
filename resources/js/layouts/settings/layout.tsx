@@ -22,6 +22,11 @@ const sidebarNavItems: NavItem[] = [
         icon: UserRound,
     },
     {
+        title: 'Identity & KYC',
+        href: '/customer/kyc',
+        icon: ShieldCheck,
+    },
+    {
         title: 'Security',
         href: editSecurity(),
         icon: ShieldCheck,

@@ -12,6 +12,7 @@ use App\Http\Requests\Payments\VerifyPaymentRequest;
 use App\Http\Resources\Api\V1\ReservationResource;
 use App\Models\Reservation;
 use App\Models\User;
+use App\Services\Kyc\Exceptions\CustomerKycRequiredException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -53,6 +54,22 @@ class CustomerPaymentController extends ApiController
             $orderPayload = $action->execute($reservation, $user, $idempotencyKey);
 
             return $this->success($orderPayload, 'Payment order initiated successfully.');
+        } catch (CustomerKycRequiredException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+                'code' => $e->errorCode,
+                'error_code' => $e->errorCode,
+                'errors' => [
+                    'kyc' => [$e->getMessage()],
+                    'kyc_status' => [$e->kycStatus->value],
+                    'action_url' => [$e->actionUrl],
+                ],
+                'meta' => [
+                    'request_id' => (string) ($request->header('X-Request-ID') ?: ''),
+                    'timestamp' => now()->toIso8601String(),
+                ],
+            ], 422);
         } catch (ValidationException $e) {
             return $this->error($e->getMessage(), 'PAYMENT_INITIATION_FAILED', 422, $e->errors());
         } catch (InvalidArgumentException|RuntimeException $e) {

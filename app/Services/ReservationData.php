@@ -13,6 +13,7 @@ use App\Models\PropertyRoom;
 use App\Models\PropertyRoomType;
 use App\Models\Reservation;
 use App\Models\ReservationRoomAllocation;
+use App\Services\Kyc\CustomerKycEligibilityService;
 use App\Services\Protection\CancellationPolicyService;
 use App\Services\Reviews\ReviewEligibilityService;
 use Illuminate\Database\Eloquent\Builder;
@@ -39,7 +40,7 @@ class ReservationData
             'roomType',
             'successfulPayment',
             'review',
-            'user',
+            'user.identityVerification',
         ];
 
         if ($viewer === 'owner' || $viewer === 'admin') {
@@ -47,6 +48,11 @@ class ReservationData
         }
 
         $reservation->loadMissing($relations);
+
+        $kycEligibility = app(CustomerKycEligibilityService::class);
+        $customerKycSummary = $reservation->user !== null
+            ? $kycEligibility->ownerSummary($reservation->user)
+            : null;
 
         $summary = [
             'booking_reference' => $reservation->booking_reference,
@@ -83,6 +89,7 @@ class ReservationData
             'checked_out_at' => $reservation->checked_out_at?->toISOString(),
             'checkout_notes' => $reservation->checkout_notes,
             'created_at' => $reservation->created_at?->toISOString(),
+            'customer_kyc' => $customerKycSummary,
         ];
 
         if ($viewer === 'owner' || $viewer === 'admin') {
@@ -107,7 +114,7 @@ class ReservationData
             'property.owner',
             'roomType',
             'allocations.room',
-            'user',
+            'user.identityVerification',
             'cancelledByUser',
             'cancelledByOwner',
             'payments.refunds',

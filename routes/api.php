@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\V1\Auth\CustomerAuthController;
 use App\Http\Controllers\Api\V1\Auth\ForgotPasswordController;
 use App\Http\Controllers\Api\V1\Auth\OwnerAuthController;
 use App\Http\Controllers\Api\V1\Customer\CustomerDeviceController;
+use App\Http\Controllers\Api\V1\Customer\CustomerKycController;
 use App\Http\Controllers\Api\V1\Customer\CustomerNotificationController;
 use App\Http\Controllers\Api\V1\Customer\CustomerPaymentController;
 use App\Http\Controllers\Api\V1\Customer\CustomerProfileController;
@@ -41,6 +42,8 @@ use App\Http\Controllers\Api\V1\Public\PublicPropertyController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function (): void {
+    Route::get('owner/case-downloads/{reference}/{message}', [OwnerCaseController::class, 'downloadAttachment'])->whereNumber('message')->middleware(['signed', 'throttle:60,1'])->name('api.v1.owner.case-downloads.show');
+    Route::get('customer/case-downloads/{reference}/{message}', [CustomerProtectionController::class, 'downloadAttachment'])->whereNumber('message')->middleware(['signed', 'throttle:60,1'])->name('api.v1.customer.case-downloads.show');
     // 1. Public Marketplace Endpoints (Search & Catalog Rate-Limited to 120/min)
     Route::prefix('public')->middleware('throttle:api-search')->group(function (): void {
         Route::get('config', PublicConfigController::class)->name('api.v1.public.config');
@@ -109,16 +112,26 @@ Route::prefix('v1')->group(function (): void {
             ->middleware('throttle:6,1')
             ->name('api.v1.customer.verification.send');
 
+        // Digital Identity Verification (CG-01)
+        Route::get('kyc/status', [CustomerKycController::class, 'status'])->name('api.v1.customer.kyc.status');
+        Route::get('kyc/methods', [CustomerKycController::class, 'methods'])->name('api.v1.customer.kyc.methods');
+        Route::post('kyc/sessions', [CustomerKycController::class, 'createSession'])
+            ->middleware(['verified', 'throttle:kyc-initiate'])
+            ->name('api.v1.customer.kyc.sessions.store');
+        Route::get('kyc/sessions/{reference}', [CustomerKycController::class, 'showSession'])->name('api.v1.customer.kyc.sessions.show');
+        Route::post('kyc/sessions/{reference}/cancel', [CustomerKycController::class, 'cancelSession'])->name('api.v1.customer.kyc.sessions.cancel');
+        Route::post('kyc/consent/withdraw', [CustomerKycController::class, 'withdrawConsent'])->name('api.v1.customer.kyc.consent.withdraw');
+
         // Reservations
         Route::get('reservations', [CustomerReservationController::class, 'index'])->name('api.v1.customer.reservations.index');
         Route::post('reservations/quote/{property}', [CustomerReservationController::class, 'quote'])->name('api.v1.customer.reservations.quote');
-        Route::post('reservations', [CustomerReservationController::class, 'store'])->name('api.v1.customer.reservations.store');
+        Route::post('reservations', [CustomerReservationController::class, 'store'])->middleware('verified')->name('api.v1.customer.reservations.store');
         Route::get('reservations/{reference}', [CustomerReservationController::class, 'show'])->name('api.v1.customer.reservations.show');
         Route::post('reservations/{reference}/cancel', [CustomerReservationController::class, 'cancel'])->name('api.v1.customer.reservations.cancel');
 
         // Payments (Authoritative backend verification)
-        Route::post('reservations/{reference}/payment/initiate', [CustomerPaymentController::class, 'initiate'])->name('api.v1.customer.payment.initiate');
-        Route::post('reservations/{reference}/payment/verify', [CustomerPaymentController::class, 'verify'])->name('api.v1.customer.payment.verify');
+        Route::post('reservations/{reference}/payment/initiate', [CustomerPaymentController::class, 'initiate'])->middleware('verified')->name('api.v1.customer.payment.initiate');
+        Route::post('reservations/{reference}/payment/verify', [CustomerPaymentController::class, 'verify'])->middleware('verified')->name('api.v1.customer.payment.verify');
         Route::get('reservations/{reference}/payment/status', [CustomerPaymentController::class, 'status'])->name('api.v1.customer.payment.status');
 
         // Reviews
@@ -127,9 +140,11 @@ Route::prefix('v1')->group(function (): void {
         Route::post('reviews/{reference}', [CustomerReviewController::class, 'store'])->name('api.v1.customer.reviews.store');
 
         // Customer Protection Cases
+        Route::post('relocations/{relocation}/decision', [CustomerProtectionController::class, 'decideRelocation'])->whereNumber('relocation')->middleware('verified')->name('api.v1.customer.relocations.decision');
         Route::get('cases', [CustomerProtectionController::class, 'index'])->name('api.v1.customer.cases.index');
         Route::post('cases', [CustomerProtectionController::class, 'store'])->name('api.v1.customer.cases.store');
         Route::get('cases/{reference}', [CustomerProtectionController::class, 'show'])->name('api.v1.customer.cases.show');
+        Route::get('cases/{reference}/messages/{message}/attachment', [CustomerProtectionController::class, 'downloadAttachment'])->whereNumber('message')->name('api.v1.customer.cases.messages.attachment');
         Route::post('cases/{reference}/messages', [CustomerProtectionController::class, 'addMessage'])->name('api.v1.customer.cases.messages.store');
 
         // General Customer Helpdesk Tickets
@@ -250,6 +265,7 @@ Route::prefix('v1')->group(function (): void {
         // Customer Protection & Support Cases
         Route::get('cases', [OwnerCaseController::class, 'index'])->name('api.v1.owner.cases.index');
         Route::get('cases/{reference}', [OwnerCaseController::class, 'show'])->name('api.v1.owner.cases.show');
+        Route::get('cases/{reference}/messages/{message}/attachment', [OwnerCaseController::class, 'downloadAttachment'])->whereNumber('message')->name('api.v1.owner.cases.messages.attachment');
         Route::post('cases/{reference}/messages', [OwnerCaseController::class, 'addMessage'])->name('api.v1.owner.cases.messages.store');
 
         // In-App Notifications

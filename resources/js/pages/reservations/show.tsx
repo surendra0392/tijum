@@ -287,6 +287,11 @@ export default function ReservationShow({
 
             if (!response.ok) {
                 const errorData = await response.json().catch(() => ({}));
+                if (errorData.code === 'CUSTOMER_KYC_REQUIRED') {
+                    throw new Error(
+                        `${errorData.message || 'Identity verification is required before initiating payment.'} Visit /customer/kyc to complete verification.`,
+                    );
+                }
                 throw new Error(
                     errorData.message ||
                         'Failed to initialize payment order. Please refresh and try again.',
