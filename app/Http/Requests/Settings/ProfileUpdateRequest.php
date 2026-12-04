@@ -6,9 +6,11 @@ namespace App\Http\Requests\Settings;
 
 use App\Concerns\ProfileValidationRules;
 use App\Models\User;
+use App\Support\CustomerPhone;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 class ProfileUpdateRequest extends FormRequest
 {
@@ -42,7 +44,7 @@ class ProfileUpdateRequest extends FormRequest
         }
 
         if ($this->has('phone')) {
-            $payload['phone'] = is_string($phone) ? trim($phone) : '';
+            $payload['phone'] = is_string($phone) ? CustomerPhone::loginNumber($phone) : null;
         }
 
         $this->merge($payload);
@@ -63,7 +65,7 @@ class ProfileUpdateRequest extends FormRequest
         ];
 
         if ($this->has('phone')) {
-            $rules['phone'] = $this->phoneRules();
+            $rules['phone'] = [...$this->phoneRules(), Rule::unique(User::class, 'phone')->ignore($user->id)];
         }
 
         return $rules;

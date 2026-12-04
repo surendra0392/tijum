@@ -7,6 +7,7 @@ use App\Actions\Fortify\ResetUserPassword;
 use App\Http\Responses\CustomerLoginResponse;
 use App\Http\Responses\CustomerRegisterResponse;
 use App\Models\User;
+use App\Support\CustomerPhone;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -58,19 +59,11 @@ class FortifyServiceProvider extends ServiceProvider
                 return null;
             }
 
-            $phoneDigits = preg_replace('/[^0-9]/', '', $login);
-            if (strlen($phoneDigits) === 12 && str_starts_with($phoneDigits, '91')) {
-                $phoneDigits = substr($phoneDigits, 2);
-            }
+            $phoneDigits = CustomerPhone::loginNumber($login);
 
             $user = User::query()
                 ->where('email', strtolower($login))
-                ->orWhere(function ($query) use ($login, $phoneDigits): void {
-                    $query->where('phone', $login);
-                    if ($phoneDigits !== '') {
-                        $query->orWhere('phone', $phoneDigits);
-                    }
-                })
+                ->when(filled($phoneDigits), fn ($query) => $query->orWhere('phone', $phoneDigits))
                 ->first();
 
             if ($user instanceof User && Hash::check((string) $request->input('password'), $user->password)) {

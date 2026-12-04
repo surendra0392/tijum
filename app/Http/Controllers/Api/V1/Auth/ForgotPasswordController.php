@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Api\V1\Auth;
 use App\Http\Controllers\Api\V1\ApiController;
 use App\Models\Owner;
 use App\Models\User;
+use App\Support\CustomerPhone;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Password;
@@ -29,19 +30,11 @@ class ForgotPasswordController extends ApiController
         if (filter_var($input, FILTER_VALIDATE_EMAIL)) {
             $targetEmail = Str::lower($input);
         } else {
-            $phoneDigits = preg_replace('/[^0-9]/', '', $input);
-            if (is_string($phoneDigits) && strlen($phoneDigits) === 12 && str_starts_with($phoneDigits, '91')) {
-                $phoneDigits = substr($phoneDigits, 2);
-            }
+            $phoneDigits = CustomerPhone::loginNumber($input);
 
             $user = User::query()
                 ->where('email', Str::lower($input))
-                ->orWhere(function ($query) use ($input, $phoneDigits): void {
-                    $query->where('phone', $input);
-                    if (is_string($phoneDigits) && $phoneDigits !== '') {
-                        $query->orWhere('phone', $phoneDigits);
-                    }
-                })
+                ->when(filled($phoneDigits), fn ($query) => $query->orWhere('phone', $phoneDigits))
                 ->first();
 
             if ($user instanceof User && $user->email) {

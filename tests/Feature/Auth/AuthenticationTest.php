@@ -35,7 +35,7 @@ class AuthenticationTest extends TestCase
     public function test_users_can_authenticate_using_their_phone_number()
     {
         $user = User::factory()->create([
-            'phone' => '+919876543210',
+            'phone' => '9876543210',
             'password' => bcrypt('password'),
         ]);
 

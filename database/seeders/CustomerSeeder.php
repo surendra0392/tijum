@@ -10,6 +10,7 @@ use App\Models\CustomerPointsLedger;
 use App\Models\CustomerPointsWallet;
 use App\Models\CustomerReferralProfile;
 use App\Models\User;
+use App\Support\CustomerPhone;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
 
@@ -64,16 +65,17 @@ class CustomerSeeder extends Seeder
         ];
 
         foreach ($customers as $data) {
+            $phone = CustomerPhone::normalize($data['phone']);
             /** @var User $user */
             $user = User::query()
                 ->where('email', $data['email'])
-                ->orWhere('phone', $data['phone'])
+                ->orWhereIn('phone', [$phone, $data['phone']])
                 ->first();
 
             $userAttributes = [
                 'name' => $data['name'],
                 'email' => $data['email'],
-                'phone' => $data['phone'],
+                'phone' => $phone,
                 'password' => Hash::make($data['password']),
                 'email_verified_at' => now(),
                 'phone_verified_at' => now(),

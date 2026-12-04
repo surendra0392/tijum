@@ -9,6 +9,7 @@ use App\Concerns\ProfileValidationRules;
 use App\Models\User;
 use App\Services\Rewards\LoyaltyPointsService;
 use App\Services\Rewards\ReferralService;
+use App\Support\CustomerPhone;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Laravel\Fortify\Contracts\CreatesNewUsers;
@@ -24,13 +25,17 @@ class CreateNewUser implements CreatesNewUsers
      */
     public function create(array $input): User
     {
+        if (is_string($input['phone'] ?? null)) {
+            $input['phone'] = CustomerPhone::loginNumber($input['phone']);
+        }
+
         Validator::make($input, [
             ...$this->profileRules(),
             'phone' => [
                 'required',
                 'string',
                 'max:20',
-                'regex:/^[+0-9\s\-()]{10,20}$/',
+                'regex:/^[0-9]{10}$/',
                 Rule::unique(User::class, 'phone'),
             ],
             'password' => $this->passwordRules(),
@@ -42,16 +47,11 @@ class CreateNewUser implements CreatesNewUsers
             'terms.accepted' => 'You must accept the Terms and Conditions to register.',
         ])->validate();
 
-        $phone = preg_replace('/[^0-9]/', '', (string) ($input['phone'] ?? ''));
-        if (strlen($phone) === 12 && str_starts_with($phone, '91')) {
-            $phone = substr($phone, 2);
-        }
-
         /** @var User $user */
         $user = User::create([
             'name' => $input['name'],
             'email' => $input['email'],
-            'phone' => $phone ?: $input['phone'],
+            'phone' => $input['phone'],
             'password' => $input['password'],
             'terms_accepted_at' => now(),
         ]);
