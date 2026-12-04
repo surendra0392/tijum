@@ -32,9 +32,15 @@ Production environments continue to forbid `sandbox` provider resolution (`Inval
 ## 3. Dependency Vulnerability & Secrets Audit
 
 - **Composer (`composer audit --no-interaction`):** `No security vulnerability advisories found.` (**`0` advisories**).
-- **Secrets Scan:** Audited the `4` newly tracked support/migration/config files (`CustomerPhone.php`, `WebPushEndpoint.php`, `metro.config.cjs`, phone migration) and full diff — `0` embedded credentials, tokens, API keys, or PII detected.
-- **Root Web `npm audit --omit=dev` (Informational — Lockfiles Unchanged per Dependency Policy):**
-  - Reported `1` high transitive advisory in `ws` (`8.0.0 - 8.22.2`, `GHSA-37g9-w4hg-h9qr`) via dev/Vite tooling runtime graph.
-- **Mobile `apps/mobile` `npm audit --omit=dev` (Informational — Lockfiles Unchanged per Dependency Policy):**
-  - Reported `9` advisories (`1` low, `4` moderate, `3` high, `1` critical) inside transitive Expo CLI / tooling packages (`cross-spawn`, `glob`, `minimatch`, `node-forge`, `terser`, `zod`, requiring `expo` upgrade if `--force` applied).
-  - *Note:* Per strict dependency preservation rules, `package-lock.json` and `apps/mobile/package-lock.json` were intentionally not mutated without user approval. Evaluate patching `ws` / mobile CLI transitive packages in a separate maintenance dependency-update pass.
+- **Secrets Scan:** Audited the `4` newly tracked support/migration/config files (`CustomerPhone.php`, `WebPushEndpoint.php`, `metro.config.cjs`, phone migration) and full diff (`b3557c2..d0d4c3e`) — `0` embedded credentials, tokens, API keys, or PII detected.
+- **JavaScript Security Advisory Classification (`npm audit --omit=dev` — Lockfiles Preserved Unchanged):**
+
+| Scope & Package | Severity & Range | Dependency Chain (`npm ls`) | Production Runtime Exposure |
+|---|---|---|---|
+| Root Web `ws` (`8.22.2`) | **High** (`GHSA-37g9-w4hg-h9qr`) | `vite-plus@1.4.0` -> `@vitest/browser@5.0.5` -> `ws@8.22.2` | **None** — Vitest browser runner dev/test tooling only; absent from built Vite assets and Laravel runtime. |
+| Mobile `cross-spawn` (`7.0.6`) | **Critical** (`GHSA-ghv9-86vm-4v8m`) | `expo@55.0.32`/`expo-updates@55.0.33` -> `@expo/cli` / `@expo/spawn-async` -> `cross-spawn` | **None** — Developer/build CLI subprocess helper on host machine only; not bundled into Android/iOS JS runtime. |
+| Mobile `zod`, `@expo/cli`, `expo` | **High** (`GHSA-mrhx-c7xc-m3w5`) | `expo@55.0.32` -> `@expo/cli@55.0.37` -> `zod@3.25.76` | **None** — CLI manifest/config validation tooling only (`fixAvailable` would downgrade `expo` to `52.0.49`, rejected to preserve Expo SDK 55). |
+| Mobile `glob`, `minimatch`, `@expo/fingerprint`, `terser` | **Moderate** (`4`) | `@expo/*` CLI / `@react-native/codegen` / `metro-minify-terser@0.83.8` -> `terser@5.51.2` | **None** — Build-time bundling, fingerprinting, and minification tooling only. |
+| Mobile `node-forge` (`1.4.3`) | **Low** (`GHSA-w73w-hhm4-q25p`) | `@expo/code-signing-certificates@0.0.6` -> `node-forge@1.4.3` | **None** — Offline EAS Update code-signing certificate CLI helper only. |
+
+  *Disposition:* Zero production runtime exposure in either web or mobile artifacts; `package-lock.json` and `apps/mobile/package-lock.json` were preserved unchanged per dependency policy. Patch in a dedicated maintenance dependency-update pass when upstream Expo SDK 55 patch releases land.

@@ -32,7 +32,31 @@
 
 ---
 
-## 2. Worktree Cleanup & Documentation-Only Final Commit Guarantee
+## 2. Exact `649` Local vs `646` Clean-Checkout Route Discrepancy
+
+Comparing `php artisan route:list --json` under `APP_ENV=local` (`649` routes) against `APP_ENV=testing` (`646` routes) confirms the `3`-route difference consists exclusively of local-development diagnostic endpoints:
+
+| Method | URI | Controller / Action |
+|---|---|---|
+| `GET\|HEAD` | `_inertia/devtools/entries` | `Inertia\DevTools\Http\EntriesController@index` |
+| `GET\|HEAD` | `_inertia/devtools/entries/{id}` | `Inertia\DevTools\Http\EntriesController@show` |
+| `POST` | `_boost/browser-logs` (`boost.browser-logs`) | Closure (Laravel Boost local browser log collector) |
+
+All **`646`** application web, admin, owner, API v1, webhook, and KYC routes compile cleanly with **`0` missing routes**.
+
+## 3. Remote GitHub Actions CI Verification (`d0d4c3e`)
+
+- **Trigger Push:** `b3557c2..d0d4c3e main -> main` (`d0d4c3e39f32b446c40d8840cf293f24c97ff0a0`)
+- **Workflow Run:** `#47254370091` (`https://github.com/surendra0392/tijum/actions/runs/47254370091`)
+- **Overall Conclusion:** **`success`** (`0` GitHub deployments triggered)
+
+| GitHub Actions Job | Job ID | Status | Conclusion |
+|---|---|---|---|
+| **`backend-and-web`** | `144777819807` | `completed` | **`success`** |
+| **`mysql-concurrency`** | `144777819324` | `completed` | **`success`** |
+| **`mobile`** | `144777819772` | `completed` | **`success`** |
+
+## 4. Worktree Cleanup & Documentation-Only Final Commit Guarantee
 
 - Temporary worktree `D:\tijum-ci-verify` and temporary verification outputs (`ci_verify.sqlite`, `.expo-verify-web`) were completely removed (`git worktree list` reports only `D:/Herd/tijum`).
-- Commit 4 (reconciliation documentation) alters **only Markdown files** under `docs/repository-reconciliation/` and `docs/cg-01-customer-digital-kyc/19_FINAL_ACCEPTANCE_CHECKLIST.md`, preserving zero application code, test, config, or lockfile changes past verified commit `341b4f4`.
+- Commit 4 (`d0d4c3e`) and any subsequent acceptance documentation updates alter **only Markdown files** under `docs/repository-reconciliation/` and `docs/cg-01-customer-digital-kyc/19_FINAL_ACCEPTANCE_CHECKLIST.md`, preserving `100%` code/test parity with verified candidate commit `341b4f4`.

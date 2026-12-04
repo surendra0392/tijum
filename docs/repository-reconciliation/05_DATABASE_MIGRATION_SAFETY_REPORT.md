@@ -43,7 +43,18 @@
 
 ---
 
-## 3. Production Pre-Flight Duplicate Check (Mandatory Operator SQL)
+## 3. MySQL Transaction & DDL Behavior Analysis
+
+- **Duplicate Detection Ordering:** All canonical collisions are detected inside `DB::transaction()` via `lazyById()` **before any `UPDATE` runs** — throwing `RuntimeException` immediately aborts with `0` modified rows.
+- **MySQL Implicit DDL Commit Isolation:** In MySQL 8, `ALTER TABLE ... ADD UNIQUE INDEX` triggers an implicit commit. Because `Schema::table('users', fn (Blueprint $table) => $table->unique('phone'))` executes **strictly after** `DB::transaction()` closes, MySQL never splits an active DML transaction mid-normalization. In the unlikely event a concurrent live write inserts a duplicate phone between transaction commit and `ALTER TABLE`, MySQL rejects `ADD UNIQUE INDEX` cleanly without corrupting data, and re-running the idempotent migration after deduplicating completes cleanly. Executing during a brief write-quiet window plus running the SQL pre-flight query prevents that race.
+
+## 4. Customer Authentication Impact of Clearing Invalid Historical Phones
+
+- Rows whose `users.phone` contains non-phone text or empty punctuation are set to `phone = NULL` and `phone_verified_at = NULL`.
+- Because `CustomerPhone::loginNumber()` already returned `null` for such inputs across `FortifyServiceProvider`, `CustomerAuthController`, and password-reset endpoints, those accounts **could not log in or reset passwords via that invalid phone string previously**.
+- All affected accounts retain intact **`email` + `password` authentication** and can register a valid canonical phone number at any time via profile settings.
+
+## 5. Production Pre-Flight Duplicate Check (Mandatory Operator SQL)
 
 Before running `php artisan migrate` in staging or production, run this read-only duplicate detection query against production MySQL 8+:
 
