@@ -6,10 +6,13 @@ namespace Tests\Feature\Reservations;
 
 use App\Actions\Financial\CreatePartnerSettlement;
 use App\Actions\Reservations\ReservationLifecycle;
+use App\Actions\Reservations\SaveReservationAllocations;
 use App\Enums\AdminRole;
 use App\Enums\FinancialOnboardingStatus;
 use App\Enums\LinkedAccountStatus;
+use App\Enums\PropertyRoomTypeMode;
 use App\Enums\ReservationFulfillmentStatus;
+use App\Enums\ReservationQuantityBasis;
 use App\Enums\ReservationStatus;
 use App\Models\Admin;
 use App\Models\Owner;
@@ -151,12 +154,46 @@ class MySqlReservationFulfillmentConcurrencyTest extends TestCase
         $future = CarbonImmutable::now($tz)->addDays(2)->toDateString();
         ['owner' => $owner, 'reservation' => $reservation] = $this->createPaidAllocatedStay($past, $future);
 
+        $reservation->roomType()->update([
+            'accommodation_mode' => PropertyRoomTypeMode::Private->value,
+            'sharing_capacity' => 1,
+            'max_guests_per_room' => 1,
+        ]);
+        $reservation->forceFill([
+            'quantity_basis' => ReservationQuantityBasis::PrivateRooms->value,
+            'snapshot_max_capacity' => 1,
+            'snapshot_sharing_mode' => 'private',
+        ])->save();
+
         $service = app(ReservationFulfillmentService::class);
         $this->travelTo(CarbonImmutable::now($tz)->setTime(11, 0));
 
-        // 1. Report no-show first -> subsequent check-in must fail cleanly
-        $noShow = $service->reportNoShow($reservation, 'owner', $owner->id, 'Guest did not arrive at property.', 'mysql-noshow-1')['reservation'];
+        // 1. Report no-show first -> subsequent check-in must fail cleanly AND physical room allocation must stay protected
+        $noShow = $service->reportNoShow($reservation->fresh(), 'owner', $owner->id, 'Guest did not arrive at property.', 'mysql-noshow-1')['reservation'];
         $this->assertSame(ReservationFulfillmentStatus::NoShow, $noShow->fulfillment_status);
+        $this->assertSame(1, ReservationRoomAllocation::query()->where('reservation_id', $noShow->id)->count());
+
+        $competingReservation = Reservation::factory()->confirmed()->create([
+            'property_id' => $noShow->property_id,
+            'property_room_type_id' => $noShow->property_room_type_id,
+            'user_id' => $this->createCustomerUser()->id,
+            'status' => ReservationStatus::Confirmed,
+            'check_in_date' => $past,
+            'checkout_date' => $future,
+            'total_amount_minor' => 250000,
+            'original_amount_minor' => 250000,
+            'quantity' => 1,
+            'quantity_basis' => ReservationQuantityBasis::PrivateRooms->value,
+        ]);
+        $allocationBlocked = false;
+        try {
+            app(SaveReservationAllocations::class)->execute($owner, $competingReservation, [
+                'allocations' => [['property_room_id' => $noShow->property->rooms()->firstOrFail()->id, 'allocated_quantity' => 1]],
+            ]);
+        } catch (ValidationException) {
+            $allocationBlocked = true;
+        }
+        $this->assertTrue($allocationBlocked);
 
         $checkInBlocked = false;
         try {
@@ -166,14 +203,10 @@ class MySqlReservationFulfillmentConcurrencyTest extends TestCase
         }
         $this->assertTrue($checkInBlocked);
 
-        // 2. Reverse via admin & check in + check out idempotently
+        // 2. Overturn via admin -> original allocation remains intact -> check in + check out idempotently
         $opsAdmin = Admin::factory()->role(AdminRole::Operations)->withTwoFactor()->create();
         $overturned = $service->adminCorrectFulfillment($noShow->fresh(), $opsAdmin, 'overturn_no_show', 'Guest presented reception slip.');
-        ReservationRoomAllocation::query()->create([
-            'reservation_id' => $overturned->id,
-            'property_room_id' => $reservation->property->rooms()->firstOrFail()->id,
-            'allocated_quantity' => 1,
-        ]);
+        $this->assertSame(1, ReservationRoomAllocation::query()->where('reservation_id', $overturned->id)->count());
 
         $checkedIn = $service->confirmCheckIn($overturned->fresh(), 'owner', $owner->id)['reservation'];
         $out1 = $service->confirmCheckOut($checkedIn, 'owner', $owner->id, 'Checked out', 'Normal', idempotencyKey: 'mysql-out-1');
@@ -233,5 +266,50 @@ class MySqlReservationFulfillmentConcurrencyTest extends TestCase
             'reverse_check_out',
             'Testing MySQL reversal guard after settlement item creation.',
         );
+    }
+
+    public function test_mysql_admin_confirm_no_show_releases_room_allocation_and_preserves_history(): void
+    {
+        $tz = 'Asia/Kolkata';
+        $past = CarbonImmutable::now($tz)->subDays(2)->toDateString();
+        $future = CarbonImmutable::now($tz)->addDays(2)->toDateString();
+        ['owner' => $owner, 'reservation' => $reservation] = $this->createPaidAllocatedStay($past, $future);
+
+        $room = $reservation->property->rooms()->firstOrFail();
+        $reservation->forceFill([
+            'room_allocation_history' => [[
+                'property_room_id' => $room->id,
+                'room_number' => $room->room_number,
+                'floor_number' => $room->floor_number,
+                'allocated_quantity' => 1,
+                'status' => 'active',
+                'action' => 'initial_allocation',
+                'previous_rooms' => [],
+                'replaced_by_rooms' => [],
+                'allocated_at' => now()->subDays(3)->toISOString(),
+                'released_at' => null,
+            ]],
+        ])->save();
+
+        $service = app(ReservationFulfillmentService::class);
+        $this->travelTo(CarbonImmutable::now($tz)->setTime(11, 0));
+
+        $reported = $service->reportNoShow($reservation->fresh(), 'owner', $owner->id, 'Guest absent past scheduled arrival window.', 'mysql-noshow-confirm-1')['reservation'];
+        $this->assertSame(1, ReservationRoomAllocation::query()->where('reservation_id', $reported->id)->count());
+
+        $opsAdmin = Admin::factory()->role(AdminRole::Operations)->withTwoFactor()->create();
+        $confirmed = $service->adminCorrectFulfillment(
+            $reported->fresh(),
+            $opsAdmin,
+            'confirm_no_show',
+            'Verified non-arrival with reception and guest phone log.',
+        );
+
+        $this->assertNotNull($confirmed->no_show_confirmed_at);
+        $this->assertSame(0, ReservationRoomAllocation::query()->where('reservation_id', $confirmed->id)->count());
+        $history = $confirmed->resolvedRoomStayHistory();
+        $this->assertNotEmpty($history);
+        $this->assertSame('released', $history[0]['status']);
+        $this->assertNotNull($history[0]['released_at']);
     }
 }

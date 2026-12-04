@@ -265,7 +265,7 @@ export default function PartnerReservationDetailScreen() {
             setNoShowReason('');
             Alert.alert(
                 'No-Show Reported',
-                'No-show recorded and allocated room(s) released.',
+                'No-show report submitted for TIJUM operations review. Allocated room(s) remain protected pending review.',
             );
         } catch (e: any) {
             Alert.alert(
@@ -1146,7 +1146,8 @@ export default function PartnerReservationDetailScreen() {
                                 </Text>
                                 <Text style={styles.modalSubtitle}>
                                     Provide a clear reason (min. 10 characters).
-                                    Rooms will be released automatically.
+                                    Allocated rooms remain protected until TIJUM
+                                    operations confirms the report.
                                 </Text>
                             </View>
                             <TouchableOpacity
@@ -1163,7 +1164,7 @@ export default function PartnerReservationDetailScreen() {
                             multiline
                         />
                         <Button
-                            title="Confirm No-Show"
+                            title="Submit No-Show Report"
                             loading={actionLoading}
                             disabled={noShowReason.trim().length < 10}
                             onPress={() => void executeReportNoShow()}

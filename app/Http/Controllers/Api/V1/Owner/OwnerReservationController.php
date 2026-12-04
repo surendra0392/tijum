@@ -280,7 +280,7 @@ class OwnerReservationController extends ApiController
 
         return $this->success(
             new ReservationResource($this->reloadForResource($updated)),
-            "Booking {$updated->booking_reference} recorded as no-show."
+            "Booking {$updated->booking_reference} no-show report submitted for operations review."
         );
     }
 

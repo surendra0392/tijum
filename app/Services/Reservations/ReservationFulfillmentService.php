@@ -538,17 +538,6 @@ class ReservationFulfillmentService
 
             $prevStatus = $locked->effectiveFulfillmentStatus();
 
-            $locked->loadMissing('allocations.room');
-            $history = $locked->resolvedRoomStayHistory();
-            $releasedIso = $now->toISOString();
-            foreach ($history as $idx => $entry) {
-                if ($entry['released_at'] === null && $entry['status'] !== 'changed') {
-                    $history[$idx]['status'] = 'released';
-                    $history[$idx]['status_label'] = 'Released';
-                    $history[$idx]['released_at'] = $releasedIso;
-                }
-            }
-
             $locked->forceFill([
                 'fulfillment_status' => ReservationFulfillmentStatus::NoShow->value,
                 'no_show_reported_at' => $now,
@@ -557,10 +546,8 @@ class ReservationFulfillmentService
                 'no_show_reason' => $cleanReason,
                 'no_show_confirmed_at' => null,
                 'no_show_confirmed_by_admin_id' => null,
-                'room_allocation_history' => $history !== [] ? $history : $locked->room_allocation_history,
+                'fulfillment_review_reason' => 'Partner-reported no-show awaiting administrative review. Physical room allocation remains protected until operations review completes.',
             ])->save();
-
-            $locked->allocations()->delete();
 
             $event = ReservationFulfillmentEvent::record(
                 reservation: $locked,
@@ -693,11 +680,29 @@ class ReservationFulfillmentService
                     if ($locked->no_show_reported_at === null) {
                         throw ValidationException::withMessages(['reservation' => 'Report no-show before confirming it.']);
                     }
+                    if ($locked->no_show_confirmed_at !== null) {
+                        throw ValidationException::withMessages(['reservation' => 'No-show has already been confirmed for this reservation.']);
+                    }
+
+                    $locked->loadMissing('allocations.room');
+                    $history = $locked->resolvedRoomStayHistory();
+                    $releasedIso = $now->toISOString();
+                    foreach ($history as $idx => $entry) {
+                        if ($entry['released_at'] === null && $entry['status'] !== 'changed') {
+                            $history[$idx]['status'] = 'released';
+                            $history[$idx]['status_label'] = 'Released';
+                            $history[$idx]['released_at'] = $releasedIso;
+                        }
+                    }
+
                     $locked->forceFill([
                         'fulfillment_status' => ReservationFulfillmentStatus::NoShow->value,
                         'no_show_confirmed_at' => $now,
                         'no_show_confirmed_by_admin_id' => $admin->id,
+                        'fulfillment_review_reason' => null,
+                        'room_allocation_history' => $history !== [] ? $history : $locked->room_allocation_history,
                     ]);
+                    $locked->allocations()->delete();
                     $newStatus = ReservationFulfillmentStatus::NoShow;
                     $summaryLabel = 'No-show report confirmed after operations review';
                     break;
@@ -714,6 +719,7 @@ class ReservationFulfillmentService
                         'no_show_reason' => null,
                         'no_show_confirmed_at' => null,
                         'no_show_confirmed_by_admin_id' => null,
+                        'fulfillment_review_reason' => null,
                     ]);
                     $newStatus = ReservationFulfillmentStatus::AwaitingArrival;
                     $summaryLabel = 'No-show classification overturned by operations review';

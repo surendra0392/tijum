@@ -522,6 +522,13 @@ class Reservation extends Model
         return $this->fulfillment_status === ReservationFulfillmentStatus::ReviewRequired;
     }
 
+    public function isCheckedInPendingCheckOut(): bool
+    {
+        return ($this->fulfillment_status === ReservationFulfillmentStatus::CheckedIn
+            || $this->checked_in_at !== null)
+            && $this->checked_out_at === null;
+    }
+
     public function effectiveFulfillmentStatus(): ?ReservationFulfillmentStatus
     {
         if ($this->fulfillment_status instanceof ReservationFulfillmentStatus) {

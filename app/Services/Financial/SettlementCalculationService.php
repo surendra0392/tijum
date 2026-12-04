@@ -50,9 +50,14 @@ class SettlementCalculationService
             ->where(function (Builder $query): void {
                 $query->whereNull('fulfillment_status')
                     ->orWhereNotIn('fulfillment_status', [
+                        ReservationFulfillmentStatus::CheckedIn->value,
                         ReservationFulfillmentStatus::NoShow->value,
                         ReservationFulfillmentStatus::ReviewRequired->value,
                     ]);
+            })
+            ->where(function (Builder $query): void {
+                $query->whereNull('checked_in_at')
+                    ->orWhereNotNull('checked_out_at');
             })
             ->where(function (Builder $query): void {
                 $query->whereHas('payments', function (Builder $payQuery): void {

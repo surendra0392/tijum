@@ -1326,8 +1326,10 @@ export default function OwnerReservationShow({
                             <DialogTitle>Report Guest No-Show</DialogTitle>
                             <DialogDescription>
                                 Record that the guest did not arrive for #
-                                {reservation.booking_reference}. Allocated rooms
-                                will be released and support will be notified.
+                                {reservation.booking_reference}. This queues an
+                                administrative review; allocated rooms remain
+                                protected until TIJUM operations confirms the
+                                report.
                             </DialogDescription>
                         </DialogHeader>
                         <div className="space-y-2 py-4">
@@ -1368,7 +1370,7 @@ export default function OwnerReservationShow({
                             >
                                 {frontDeskSubmitting
                                     ? 'Submitting…'
-                                    : 'Confirm No-Show'}
+                                    : 'Submit No-Show Report'}
                             </Button>
                         </DialogFooter>
                     </form>

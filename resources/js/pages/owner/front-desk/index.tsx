@@ -1366,8 +1366,9 @@ export default function OwnerFrontDeskIndex({
                                 </DialogTitle>
                                 <DialogDescription>
                                     Record that guest #{noShowModalRes.booking_reference}{' '}
-                                    did not arrive. Allocated rooms will be
-                                    released and support review will be flagged.
+                                    did not arrive. This queues an administrative
+                                    review; allocated rooms remain protected until
+                                    TIJUM operations confirms the report.
                                 </DialogDescription>
                             </DialogHeader>
 
@@ -1420,7 +1421,7 @@ export default function OwnerFrontDeskIndex({
                                 >
                                     {noShowForm.processing
                                         ? 'Submitting...'
-                                        : 'Confirm No-Show'}
+                                        : 'Submit No-Show Report'}
                                 </Button>
                             </DialogFooter>
                         </form>

@@ -215,6 +215,7 @@ class ReleasePartnerSettlement
                 if ($reservation === null
                     || $reservation->status !== ReservationStatus::Confirmed
                     || $reservation->requires_refund_review
+                    || $reservation->isCheckedInPendingCheckOut()
                     || $reservation->isNoShow()
                     || $reservation->isFulfillmentReviewRequired()
                     || $reservation->cases()
@@ -237,7 +238,7 @@ class ReleasePartnerSettlement
                         ->lockForUpdate()
                         ->exists()) {
                     throw ValidationException::withMessages([
-                        'settlement' => "Payout blocked: reservation {$item->reservation_id} has an unresolved customer protection grievance, pending refund review, or non-confirmed status.",
+                        'settlement' => "Payout blocked: reservation {$item->reservation_id} has an unresolved fulfillment state (pending check-out, no-show, or review hold), customer protection grievance, pending refund review, or non-confirmed status.",
                     ]);
                 }
 

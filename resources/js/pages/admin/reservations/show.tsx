@@ -1,4 +1,4 @@
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import {
     AlertTriangle,
     ArrowLeft,
@@ -47,9 +47,22 @@ import type { ReservationDetail } from '@/types';
 
 export default function AdminReservationShow({
     reservation,
+    canManageFulfillment = false,
+    status,
 }: {
     reservation: ReservationDetail;
+    canManageFulfillment?: boolean;
+    status?: string;
 }) {
+    const page = usePage();
+    const pageErrors = (page.props.errors ?? {}) as Record<string, string>;
+    const correctionError =
+        pageErrors.settlement ||
+        pageErrors.reservation ||
+        pageErrors.reason ||
+        pageErrors.action ||
+        pageErrors.authorization ||
+        null;
     const allocations = reservation.allocations ?? [];
     const fulfillment = reservation.fulfillment;
     const [correctionAction, setCorrectionAction] = useState(
@@ -120,6 +133,15 @@ export default function AdminReservationShow({
                     </Button>
                 }
             />
+
+            {status && (
+                <div
+                    role="status"
+                    className="rounded-xl border border-status-success-border bg-status-success-bg px-4 py-3 text-sm font-medium text-status-success-fg"
+                >
+                    {status}
+                </div>
+            )}
 
             <div className="grid gap-5 sm:grid-cols-2">
                 <OversightCard
@@ -457,107 +479,129 @@ export default function AdminReservationShow({
                             </div>
                         )}
 
-                        <form
-                            onSubmit={handleCorrectionSubmit}
-                            className="space-y-4 rounded-xl border border-tijum-surface/80 bg-tijum-cream/30 p-4 dark:border-border dark:bg-muted/25"
-                        >
-                            <div className="flex items-center gap-2">
-                                <AlertTriangle
-                                    className="size-4 text-tijum-coral"
-                                    aria-hidden="true"
-                                />
-                                <p className="text-sm font-semibold text-tijum-plum dark:text-foreground">
-                                    Audited Fulfillment Correction
-                                </p>
+                        {correctionError && (
+                            <div
+                                role="alert"
+                                className="rounded-xl border border-status-error-border bg-status-error-bg px-4 py-3 text-sm font-medium text-status-error-fg"
+                            >
+                                {correctionError}
                             </div>
+                        )}
 
-                            <div className="grid gap-4 sm:grid-cols-2">
-                                <div className="space-y-1.5">
-                                    <Label htmlFor="admin_correction_action">
-                                        Correction Action
-                                    </Label>
-                                    <Select
-                                        value={correctionAction}
-                                        onValueChange={setCorrectionAction}
-                                    >
-                                        <SelectTrigger id="admin_correction_action">
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="reverse_check_in">
-                                                Reverse Check-In
-                                            </SelectItem>
-                                            <SelectItem value="reverse_check_out">
-                                                Reverse Check-Out
-                                            </SelectItem>
-                                            <SelectItem value="confirm_no_show">
-                                                Confirm No-Show
-                                            </SelectItem>
-                                            <SelectItem value="overturn_no_show">
-                                                Overturn No-Show
-                                            </SelectItem>
-                                            <SelectItem value="flag_review_required">
-                                                Flag Fulfillment Review
-                                            </SelectItem>
-                                            <SelectItem value="clear_review_required">
-                                                Clear Fulfillment Review
-                                            </SelectItem>
-                                            <SelectItem value="override_check_in">
-                                                Admin Override Check-In
-                                            </SelectItem>
-                                            <SelectItem value="override_check_out">
-                                                Admin Override Check-Out
-                                            </SelectItem>
-                                        </SelectContent>
-                                    </Select>
+                        {canManageFulfillment ? (
+                            <form
+                                onSubmit={handleCorrectionSubmit}
+                                className="space-y-4 rounded-xl border border-tijum-surface/80 bg-tijum-cream/30 p-4 dark:border-border dark:bg-muted/25"
+                            >
+                                <div className="flex items-center gap-2">
+                                    <AlertTriangle
+                                        className="size-4 text-tijum-coral"
+                                        aria-hidden="true"
+                                    />
+                                    <p className="text-sm font-semibold text-tijum-plum dark:text-foreground">
+                                        Audited Fulfillment Correction
+                                    </p>
+                                </div>
+
+                                <div className="grid gap-4 sm:grid-cols-2">
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="admin_correction_action">
+                                            Correction Action
+                                        </Label>
+                                        <Select
+                                            value={correctionAction}
+                                            onValueChange={setCorrectionAction}
+                                        >
+                                            <SelectTrigger id="admin_correction_action">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="reverse_check_in">
+                                                    Reverse Check-In
+                                                </SelectItem>
+                                                <SelectItem value="reverse_check_out">
+                                                    Reverse Check-Out
+                                                </SelectItem>
+                                                <SelectItem value="confirm_no_show">
+                                                    Confirm No-Show
+                                                </SelectItem>
+                                                <SelectItem value="overturn_no_show">
+                                                    Overturn No-Show
+                                                </SelectItem>
+                                                <SelectItem value="flag_review_required">
+                                                    Flag Fulfillment Review
+                                                </SelectItem>
+                                                <SelectItem value="clear_review_required">
+                                                    Clear Fulfillment Review
+                                                </SelectItem>
+                                                <SelectItem value="override_check_in">
+                                                    Admin Override Check-In
+                                                </SelectItem>
+                                                <SelectItem value="override_check_out">
+                                                    Admin Override Check-Out
+                                                </SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="admin_correction_notes">
+                                            Operational Notes (Optional)
+                                        </Label>
+                                        <Textarea
+                                            id="admin_correction_notes"
+                                            rows={2}
+                                            value={correctionNotes}
+                                            onChange={(e) =>
+                                                setCorrectionNotes(
+                                                    e.target.value,
+                                                )
+                                            }
+                                            placeholder="Optional operational note..."
+                                        />
+                                    </div>
                                 </div>
 
                                 <div className="space-y-1.5">
-                                    <Label htmlFor="admin_correction_notes">
-                                        Operational Notes (Optional)
+                                    <Label htmlFor="admin_correction_reason">
+                                        Mandatory Audit Reason (min. 10
+                                        characters)
                                     </Label>
                                     <Textarea
-                                        id="admin_correction_notes"
+                                        id="admin_correction_reason"
                                         rows={2}
-                                        value={correctionNotes}
+                                        required
+                                        minLength={10}
+                                        value={correctionReason}
                                         onChange={(e) =>
-                                            setCorrectionNotes(e.target.value)
+                                            setCorrectionReason(e.target.value)
                                         }
-                                        placeholder="Optional operational note..."
+                                        placeholder="Document verified evidence and dispute reference..."
                                     />
                                 </div>
-                            </div>
 
-                            <div className="space-y-1.5">
-                                <Label htmlFor="admin_correction_reason">
-                                    Mandatory Audit Reason (min. 10 characters)
-                                </Label>
-                                <Textarea
-                                    id="admin_correction_reason"
-                                    rows={2}
-                                    required
-                                    minLength={10}
-                                    value={correctionReason}
-                                    onChange={(e) =>
-                                        setCorrectionReason(e.target.value)
+                                <Button
+                                    type="submit"
+                                    size="sm"
+                                    disabled={
+                                        submittingCorrection ||
+                                        correctionReason.trim().length < 10
                                     }
-                                    placeholder="Document verified evidence and dispute reference..."
-                                />
+                                >
+                                    {submittingCorrection
+                                        ? 'Applying Correction…'
+                                        : 'Apply Audited Correction'}
+                                </Button>
+                            </form>
+                        ) : (
+                            <div className="rounded-xl border border-tijum-surface/80 bg-tijum-cream/30 px-4 py-3 text-xs text-tijum-plum-muted dark:border-border dark:bg-muted/25 dark:text-muted-foreground">
+                                Read-only view: administrator{' '}
+                                <code>operations.manage</code> or{' '}
+                                <code>bookings.manage</code> permission is
+                                required to apply audited fulfillment
+                                corrections.
                             </div>
-
-                            <Button
-                                type="submit"
-                                size="sm"
-                                disabled={
-                                    submittingCorrection ||
-                                    correctionReason.trim().length < 10
-                                }
-                            >
-                                {submittingCorrection
-                                    ? 'Applying Correction…'
-                                    : 'Apply Audited Correction'}
-                            </Button>
-                        </form>
+                        )}
 
                         {reservation.fulfillment_events &&
                             reservation.fulfillment_events.length > 0 && (

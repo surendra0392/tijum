@@ -86,6 +86,7 @@ class ApprovePartnerSettlement
                 if ($reservation === null
                     || $reservation->status !== ReservationStatus::Confirmed
                     || $reservation->requires_refund_review
+                    || $reservation->isCheckedInPendingCheckOut()
                     || $reservation->isNoShow()
                     || $reservation->isFulfillmentReviewRequired()
                     || $reservation->cases()
@@ -108,7 +109,7 @@ class ApprovePartnerSettlement
                         ->lockForUpdate()
                         ->exists()) {
                     throw ValidationException::withMessages([
-                        'settlement' => "Reservation {$item->reservation_id} has an unresolved customer protection case, refund review, or non-confirmed status and cannot be approved for payout.",
+                        'settlement' => "Reservation {$item->reservation_id} has an unresolved fulfillment state (pending check-out, no-show, or review hold), customer protection case, refund review, or non-confirmed status and cannot be approved for payout.",
                     ]);
                 }
 

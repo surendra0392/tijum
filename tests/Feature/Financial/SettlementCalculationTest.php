@@ -24,7 +24,9 @@ use App\Enums\LedgerEntryCategory;
 use App\Enums\LinkedAccountStatus;
 use App\Enums\PaymentStatus;
 use App\Enums\RefundStatus;
+use App\Enums\ReservationFulfillmentStatus;
 use App\Enums\ReservationStatus;
+use App\Enums\SettlementItemType;
 use App\Enums\SettlementStatus;
 use App\Models\Admin;
 use App\Models\CouponCode;
@@ -934,5 +936,105 @@ class SettlementCalculationTest extends TestCase
         $this->assertSame(SettlementStatus::Settled, $settledZero->status);
         $this->assertSame(0, ProviderTransfer::query()->where('partner_settlement_id', $settledZero->id)->count());
         Http::assertNothingSent();
+    }
+
+    public function test_checked_in_overdue_checkout_is_held_from_settlement_approval_and_release_until_checked_out(): void
+    {
+        config([
+            'tijum.settlements.enabled' => true,
+            'tijum.settlements.route_enabled' => true,
+            'tijum.payments.razorpay.mode' => 'test',
+            'tijum.payments.razorpay.key_id' => 'rzp_test_setl',
+            'tijum.payments.razorpay.key_secret' => 'secret_test_setl',
+        ]);
+
+        Http::fake([
+            'https://api.razorpay.com/v1/payments/*/transfers' => Http::response([
+                'items' => [['id' => 'trf_overdue_ok', 'status' => 'processed']],
+            ], 200),
+        ]);
+
+        [$owner, $profile] = $this->setupEligibleOwnerAndProfile();
+        $admin = $this->createFinanceAdmin();
+        $property = $this->createBookableProperty($owner);
+        $roomType = $this->createBookableRoomType($property);
+        $this->createActiveRoom($property, $roomType, 'S-201');
+        $customer = $this->createCustomerUser();
+
+        $checkIn = CarbonImmutable::now('Asia/Kolkata')->subDays(5)->toDateString();
+        $checkout = CarbonImmutable::now('Asia/Kolkata')->subDays(2)->toDateString();
+
+        $reservation = Reservation::factory()->confirmed()->create([
+            'property_id' => $property->id,
+            'property_room_type_id' => $roomType->id,
+            'user_id' => $customer->id,
+            'status' => ReservationStatus::Confirmed,
+            'check_in_date' => $checkIn,
+            'checkout_date' => $checkout,
+            'total_amount_minor' => 100000,
+            'original_amount_minor' => 100000,
+            'fulfillment_status' => ReservationFulfillmentStatus::CheckedIn->value,
+            'checked_in_at' => now()->subDays(5),
+            'checked_out_at' => null,
+        ]);
+
+        $payment = $this->createCapturedPayment($reservation);
+
+        $service = app(SettlementCalculationService::class);
+        $this->assertFalse($service->getEligibleReservations($owner)->contains('id', $reservation->id));
+
+        $settlement = PartnerSettlement::create([
+            'settlement_reference' => 'SET-OVERDUE-01',
+            'owner_id' => $owner->id,
+            'owner_financial_profile_id' => $profile->id,
+            'period_start' => $checkIn,
+            'period_end' => $checkout,
+            'currency' => 'INR',
+            'gross_booking_value_minor' => 100000,
+            'commission_amount_minor' => 10000,
+            'commission_tax_amount_minor' => 1800,
+            'statutory_deductions_minor' => 100,
+            'refund_adjustments_minor' => 0,
+            'relocation_adjustments_minor' => 0,
+            'other_adjustments_minor' => 0,
+            'net_settlement_amount_minor' => 88100,
+            'status' => SettlementStatus::Draft,
+        ]);
+
+        $settlement->items()->create([
+            'reservation_id' => $reservation->id,
+            'reservation_payment_id' => $payment->id,
+            'item_type' => SettlementItemType::BookingPayable,
+            'gross_amount_minor' => 100000,
+            'commission_amount_minor' => 10000,
+            'commission_tax_amount_minor' => 1800,
+            'tax_deduction_minor' => 100,
+            'refund_deduction_minor' => 0,
+            'net_payable_minor' => 88100,
+        ]);
+
+        $approveBlocked = false;
+        try {
+            app(ApprovePartnerSettlement::class)->execute($settlement, $admin);
+        } catch (ValidationException $e) {
+            $approveBlocked = array_key_exists('settlement', $e->errors());
+        }
+        $this->assertTrue($approveBlocked);
+
+        $settlement->forceFill([
+            'status' => SettlementStatus::Approved,
+            'approved_by_admin_id' => $admin->id,
+            'approved_at' => now(),
+        ])->save();
+
+        $releaseBlocked = false;
+        try {
+            app(ReleasePartnerSettlement::class)->execute($settlement, $admin);
+        } catch (ValidationException $e) {
+            $releaseBlocked = array_key_exists('settlement', $e->errors());
+        }
+        $this->assertTrue($releaseBlocked);
+        Http::assertNothingSent();
+        $this->assertSame(0, ProviderTransfer::query()->where('partner_settlement_id', $settlement->id)->count());
     }
 }
