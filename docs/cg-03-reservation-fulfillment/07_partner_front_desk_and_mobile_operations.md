@@ -9,7 +9,7 @@
 ### 1.2 Front Desk Hub (`OwnerFrontDeskController.php`, `resources/js/pages/owner/front-desk/index.tsx`)
 - Added **No-Shows** tab alongside `Arrivals`, `Departures`, `In-House`, `Upcoming`, and `Checked-Out Guests`.
 - Added **"Approve Early Check-In"** (`POST /owner/front-desk/{reservation}/approve-early-check-in`) when eligible.
-- Added **"Report No-Show"** modal (`POST /owner/front-desk/{reservation}/no-show`, mandatory >=10 char reason).
+- Added **"Report No-Show"** modal (`POST /owner/front-desk/{reservation}/no-show`, mandatory >=10 char reason; queues TIJUM operations review while preserving physical room allocations until confirmed).
 - Enhanced Check-Out modal with optional `departure_reason` (highlighted on early departure) and IST timestamps via `formatReservationDateTimeShort`.
 - Displays linked support/dispute Case `#` links directly to `/owner/complaints/{case_reference}`.
 
@@ -24,4 +24,4 @@
 - `(partner)/reservations/[reference].tsx`:
   - Fixed room allocation gate to verify `allocatedTotalQty >= reservation.quantity`.
   - Added synchronous `actionInFlightRef` double-tap mutex + `Idempotency-Key` headers for check-in, checkout, and no-show mutations.
-  - Added `Approve Early Check-In` action, `Report No-Show` modal, `departure_reason` input for early checkouts, and IST formatting (`formatIstDateTime`).
+  - Added `Approve Early Check-In` action, `Report No-Show` modal (explicitly informing partners that rooms remain protected pending TIJUM operations review), `departure_reason` input for early checkouts, and IST formatting (`formatIstDateTime`).

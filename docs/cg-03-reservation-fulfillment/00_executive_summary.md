@@ -4,7 +4,7 @@
 **Date:** 2026-12-04 (IST)  
 **Target Repository Branch:** `main`  
 **Origin Baseline SHA:** `70156a5df5adcb3e02b5c7762825d494f2d66af3`  
-**CG-03 Code Candidate SHA:** `a02901690ee2e619e97803d8896acf9383338953`
+**CG-03 Code Candidate SHA:** `f698818c241f62d324ec1b39b3518395dab85051` (reconciling initial `a02901690ee2e619e97803d8896acf9383338953` with unconfirmed no-show room allocation protection & checked-in overdue-checkout settlement hold)
 
 ## 1. Purpose & Business Outcome
 
@@ -30,8 +30,9 @@ Prior to CG-03, confirmed stays shared a passive booking record where check-in/c
    - Persistent `reservation_fulfillment_events` ledger enforcing append-only immutability (`LogicException` on update/delete) and `(reservation_id, idempotency_key)` uniqueness.
 3. **Cross-Domain Guardrails:**
    - Cancellation blocked once `checked_in_at`, `checked_out_at`, or `no_show` exists across Customer Web, Owner Web, `ReservationPolicy`, `ReservationLifecycle`, and API v1.
-   - Settlement engine excludes `no_show` and `review_required` stays, preserves legacy `null` fulfillment records on the `scheduled checkout + 24h` hold rule, and blocks checkout reversal once any active/settled payout batch exists.
-   - Review eligibility blocks reviews **only** when an administrator confirms a no-show (`no_show_confirmed_at !== null`), preserving customer voice on unresolved disputes.
+   - Settlement engine excludes `no_show`, `review_required`, and currently `checked_in` stays with overdue checkout (`isCheckedInPendingCheckOut()`) until departure is recorded or administratively resolved, preserves legacy `null` fulfillment records on the `scheduled checkout + 24h` hold rule, and blocks checkout reversal once any active/settled payout batch exists.
+   - Partner-reported no-shows keep physical room allocations protected and queue administrative review (`no_show_reported`); ONLY explicit admin confirmation (`confirm_no_show` -> `no_show_confirmed`) releases physical room allocations while preserving history.
+   - Review eligibility blocks reviews **only** when an administrator confirms a no-show (`no_show_confirmed_at !== null`), preserving customer voice on unresolved disputes, while customer refund requests, support tickets, protection cases, and relocations remain accessible even after check-in, check-out, or no-show disables ordinary self-cancellation.
 4. **Full Surface Parity:**
    - Web (Customer, Partner Front Desk/Dashboard/Bookings, Admin Check-Ins/Check-Outs/Reservation Oversight), REST API v1 + OpenAPI specification, and Expo React Native mobile app.
    - Strictly hides physical room allocation numbers and internal reception notes from customers.

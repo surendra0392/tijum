@@ -17,11 +17,13 @@ All fulfillment state transitions flow through `ReservationFulfillmentService` i
    - Classifies departure as `early_departure` (before scheduled checkout day in IST or explicit early flag), `delayed_departure` (past scheduled checkout + grace), or `scheduled_departure`.
    - Preserves original dates, pricing, and room capacity.
 5. **`reportNoShow(..., string $reason, ?string $idempotencyKey = null)`**
-   - Requires reason >= 10 chars, `checked_in_at === null && checked_out_at === null`, `now >= scheduledCheckIn + graceHours`.
-   - Sets `fulfillment_status = 'no_show'`, snapshots released room history (`status = 'released'`, `released_at = $now`), deletes active `ReservationRoomAllocation` records to release room assignment capacity, logs `no_show_reported`, and dispatches notifications post-commit.
+   - Requires reason >= 10 chars, `checked_in_at === null && checked_out_at === null`, `now >= scheduledCheckIn + graceHours` (`TIJUM_NO_SHOW_GRACE_HOURS=0` acts solely as an anti-premature-reporting floor).
+   - Sets `fulfillment_status = 'no_show'` (`no_show_reported_at = $now`, `no_show_confirmed_at = null`) and `fulfillment_review_reason`, **keeps active `ReservationRoomAllocation` rows and `room_allocation_history` protected**, logs `no_show_reported`, and dispatches customer dispute + admin review notifications post-commit.
 6. **`adminCorrectFulfillment(Reservation $reservation, Admin $admin, string $action, string $reason, ?string $notes = null): Reservation`**
-   - Verifies admin role/permission (`reservations.manage` or `operations.manage`) and reason >= 10 chars.
-   - Blocks `reverse_check_out` (and settlement-impacting reversals) if `PartnerSettlementItem` links the reservation to a non-cancelled settlement batch.
+   - Verifies active admin role/permission (`operations.manage` or `bookings.manage`) and reason >= 10 chars.
+   - Blocks `reverse_check_in`, `reverse_check_out`, `confirm_no_show`, and `overturn_no_show` if `PartnerSettlementItem` links the reservation to a non-cancelled/non-failed settlement batch.
+   - `confirm_no_show` (and ONLY admin confirmation) sets `no_show_confirmed_at`, snapshots active room history as `status = 'released'` (`released_at = $now`), and deletes active `ReservationRoomAllocation` records.
+   - `overturn_no_show` restores `awaiting_arrival` with original physical room allocations untouched.
 
 ## 2. Backward-Compatible Model Sync & Allocation Locks
 

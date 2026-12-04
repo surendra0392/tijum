@@ -22,7 +22,7 @@ Evaluated by `StayTimingPolicy` + `ReservationFulfillmentService`:
 - **Standard Check-In:** `09:00 IST` on `check_in_date`
 - **Earliest Approved Early Check-In:** `07:00 IST` on `check_in_date` (when room type permits early check-in, customer requested arrival time, and host explicitly calls `approveEarlyCheckIn()`)
 - **Standard Check-Out:** `08:00 IST` on `checkout_date`
-- **No-Show Reporting Window:** Eligible on or after `scheduled_check_in_at + config('tijum.fulfillment.no_show_grace_hours', 0)` hours (`TIJUM_NO_SHOW_GRACE_HOURS=0` default).
+- **No-Show Reporting Window (`TIJUM_NO_SHOW_GRACE_HOURS=0`):** Merely prevents partner no-show reporting *before* `scheduled_check_in_at + graceHours` (`09:00 IST`). Passing check-in never triggers automatic cancellation, payment forfeiture, customer penalty, or physical room release: overdue stays remain in `awaiting_arrival` (`stay_condition = arrival_overdue`), while partner reports create an unconfirmed `no_show_reported` review state preserving physical room allocations until TIJUM operations confirms or overturns.
 
 ## 3. State Transition Matrix
 
@@ -30,7 +30,9 @@ Evaluated by `StayTimingPolicy` + `ReservationFulfillmentService`:
 | --- | --- | --- | --- | --- |
 | `awaiting_arrival` | `approveEarlyCheckIn` | Confirmed, not checked in/no-show, `early_check_in_requested = true` & valid room-type policy | `awaiting_arrival` | Sets `early_check_in_approved_at`; does **not** set `checked_in_at` |
 | `awaiting_arrival` | `confirmCheckIn` | Confirmed, captured payment exists, full room allocation exists, `clock >= earliestPermittedCheckInAt` (or `adminOverride`) | `checked_in` | Sets `checked_in_at`, actor/notes; logs `check_in_confirmed` (or `admin_check_in_override`); notifies customer |
-| `awaiting_arrival` | `reportNoShow` | Confirmed, not checked in/out, `clock >= scheduledCheckIn + graceHours`, reason >= 10 chars | `no_show` | Sets `no_show_*`, releases active room allocations (preserving `released` history), logs `no_show_reported`, notifies customer + admins |
+| `awaiting_arrival` | `reportNoShow` | Confirmed, not checked in/out, `clock >= scheduledCheckIn + graceHours`, reason >= 10 chars | `no_show` (`no_show_reported`) | Sets `no_show_*` & review reason, **preserves active physical room allocations & history**, logs `no_show_reported`, notifies customer + admins |
+| `no_show` (`no_show_reported`) | Admin `confirm_no_show` | Admin with `operations.manage`/`bookings.manage`, `no_show_confirmed_at === null`, active-settlement guard | `no_show` (`no_show_confirmed`) | Sets `no_show_confirmed_at`, archives active rooms in `room_allocation_history` (`released`) and deletes active allocations, logs `admin_confirm_no_show` |
+| `no_show` | Admin `overturn_no_show` | Admin with `operations.manage`/`bookings.manage`, active-settlement guard | `awaiting_arrival` | Clears `no_show_*` & review reason, keeps original physical room allocations intact, logs `admin_overturn_no_show` |
 | `awaiting_arrival` | Customer/Owner Cancel | Confirmed, `checked_in_at === null && checked_out_at === null && !isNoShow()` | `cancelled` | Releases inventory & queues refund per policy |
 | `checked_in` | `confirmCheckOut` | `checked_in_at !== null && checked_out_at === null` | `checked_out` | Sets `checked_out_at`, classifies `early_departure` (`clock < checkout_date 00:00` or flag), `scheduled_departure`, or `delayed_departure`; logs event; notifies customer |
 | Any confirmed | `adminCorrectFulfillment` | Admin permission (`reservations.manage` / `operations.manage`), audit reason >= 10 chars, active-settlement guard on checkout reversal | Target state per action | `reverse_check_in`, `reverse_check_out`, `confirm_no_show`, `overturn_no_show`, `flag_review_required`, `clear_review_required`, `override_check_in`, `override_check_out` |

@@ -19,4 +19,15 @@
 - Added **Stay Fulfillment Oversight & Audited Correction** panel on `admin/reservations/show.tsx`:
   - Displays verified `fulfillment` snapshot, IST actual check-in/out times, early departure reason, no-show details, and review flags.
   - Submits audited corrections to `POST admin/reservations/{reservation}/fulfillment-correction` (`admin.reservations.fulfillment.correct`) across 8 supported actions: `reverse_check_in`, `reverse_check_out`, `confirm_no_show`, `overturn_no_show`, `flag_review_required`, `clear_review_required`, `override_check_in`, `override_check_out`.
+  - Renders `canManageFulfillment`-gated **Audited Fulfillment Correction** form (`operations.manage` or `bookings.manage` required; read-only notice rendered for view-only roles such as `CustomerSupport`, with backend `403` enforcement).
+  - Surfaces flash status banners and `role="alert"` error banners (including active settlement reversal lock errors).
   - Renders the complete append-only `fulfillment_events` timeline.
+
+## 4. Verified Interactive Admin Browser QA (Isolated `qa-admin.sqlite` Server)
+
+Verified live in Chromium against `http://127.0.0.1:8099` (`0` console errors, `0` uncaught page errors):
+1. **Authorized Operations Sign-In + Real 2FA Challenge:** `ops.qa@tijum.test` authenticated through `/admin/login` and `/admin/two-factor-challenge` (`QA-OPS-1111-AAAA`).
+2. **Mandatory Audit Reason & No-Show Overturn (`TIJ-QA-NOSHOW-1`):** `<10` character reason kept `Apply Audited Correction` disabled; submitting `overturn_no_show` updated status to `Awaiting Arrival`, cleared flags, **preserved `Room 101` active allocation**, and appended `admin overturn no show (no_show -> awaiting_arrival)` to the immutable timeline.
+3. **Admin Confirm No-Show & Room Release (`TIJ-QA-NOSHOW-2`):** Submitting `confirm_no_show` transitioned flags to `No-Show Confirmed`, released `Room 102` active allocation (`0 rooms`), and appended `admin confirm no show` to the immutable timeline.
+4. **Settlement Reversal Protection (`TIJ-QA-SETTLED-1`):** Submitting `reverse_check_out` on a reservation included in `SET-QA-LIVE-01` rendered `"Fulfillment cannot be reversed because this stay is already included in an active or settled partner payout."` and preserved `Checked Out`.
+5. **Unauthorized Role Read-Only UI + Server `403` (`support.qa@tijum.test`):** Confirmed read-only notice with `0` correction submit controls in the UI, and verified a CSRF-authenticated POST to `/admin/reservations/TIJ-QA-NOSHOW-1/fulfillment-correction` returned HTTP `403`.
