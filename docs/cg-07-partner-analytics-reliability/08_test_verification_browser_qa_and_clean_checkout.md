@@ -37,3 +37,12 @@ Isolated SQLite QA instance verified live in headless browser across Desktop (`1
 - **Partner Portal:** `/owner/login`, `/owner/dashboard` (KPIs, trend SVG, filters, `/owner/settlements` links), `/owner/settlements`, `/owner/settlements/SET-QA-TP01`, `/owner/settlements/SET-QA-TP01/statement` (`<tfoot>` single-line `- ₹135.00` & `- ₹100.00` verified after `whitespace-nowrap` fix).
 - **Admin Portal:** `/admin/login`, `/admin/two-factor-challenge`, `/admin/dashboard` (`Customer Protection & Partner Reliability` card strip), `/admin/reliability` (re-verified post-fix: `50.0% (1/2)` Verified Stay Honored Rate, `1` Confirmed Partner Failures, `1` Unresolved/Unverified Cases, `0` Partner-Caused Relocations `Subsidy cost: ₹0`; both `Sunrise Residency Hyderabad` (`50.0% (1/2)`) and `Deccan Co-Living Hub` (`Insufficient data`) visible), `/admin/properties/1`, `/admin/properties/2`, `/admin/customer-cases/CPC-QA-701` (Fault Attribution selector & audit).
 - Temporary QA daemon (`php -S 127.0.0.1:8099`) and `D:\tijum-ci-verify` clone were completely torn down cleanly after verification.
+
+## 4. Authorized Push & Remote GitHub Actions CI Verification
+
+- **Pushed SHA (`main` === `origin/main`):** `2b26d6e6ce51582345f153a26bf0043b4bf5564e` (fast-forward from `1d947167f8f1dddf329e6af44c6635a3de0ef881`)
+- **Workflow Run:** [#47401745718](https://github.com/surendra0392/tijum/actions/runs/47401745718) (`conclusion: success`)
+- **Jobs Verified:**
+  - `backend-and-web`: `completed` / `success`
+  - `mysql-concurrency`: `completed` / `success`
+  - `mobile`: `completed` / `success`

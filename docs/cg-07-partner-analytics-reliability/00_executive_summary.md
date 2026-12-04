@@ -15,7 +15,7 @@ In accordance with project governance:
 |---|---|---|
 | Remote `origin/main` Baseline (CG-04) | `1d947167f8f1dddf329e6af44c6635a3de0ef881` | Single-main-branch baseline prior to CG-07 |
 | CG-07 Implementation Commit (local `main`) | `115e7158f163aa9fdf4a1ec5fdde23094a8cd174` | Code, migration, Web/Mobile UI, Wayfinder, `public/build`, tests (`250 files changed`) |
-| CG-07 Documentation Commit (local `main`) | Recorded after committing `docs/cg-07-partner-analytics-reliability/` | Local `main` only (awaiting explicit push authorization) |
+| CG-07 Documentation Commit (pushed `main` === `origin/main`) | `2b26d6e6ce51582345f153a26bf0043b4bf5564e` | Pushed cleanly via fast-forward; remote GitHub Actions CI passed ([Run #47401745718](https://github.com/surendra0392/tijum/actions/runs/47401745718)) |
 | Untracked Local Benchmark Preserved | `tests/Feature/Performance/DatabaseBenchmarkTest.php` | Untouched and uncommited |
 | Application Routes Verified | `657` total routes (`619` non-vendor; `204` `owner`, `233` `admin`, `66` `api/v1/owner`) | Matches cleanly between workspace and isolated clean checkout |
 

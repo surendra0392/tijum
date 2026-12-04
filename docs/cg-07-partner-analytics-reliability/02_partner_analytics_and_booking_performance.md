@@ -7,7 +7,7 @@ All Partner Web (`App\Http\Controllers\Owner\DashboardController`) and Mobile/AP
 - File: `app/Services/Analytics/PartnerAnalyticsService.php`
 - Constants:
   - `BUSINESS_TIMEZONE = 'Asia/Kolkata'`
-  - `SUPPORTED_RANGES = ['today', 'last_7_days', 'last_30_days', 'this_month', 'last_3_months', 'custom']`
+  - `SUPPORTED_RANGES = ['today', 'last_7_days', 'last_30_days', 'this_month', 'last_month', 'custom']`
 - Primary Entrypoint:
   ```php
   public function buildDashboardAnalytics(
@@ -26,7 +26,7 @@ All business reporting windows resolve in `Asia/Kolkata` (IST) and convert to UT
 - `last_7_days`: IST today minus 6 days through end of today
 - `last_30_days`: IST today minus 29 days through end of today (default)
 - `this_month`: IST 1st of current month through end of today
-- `last_3_months`: IST start of month 2 months ago through end of today
+- `last_month`: IST 1st through end of previous calendar month
 - `custom`: explicit `Y-m-d` `from` and `to` dates validated to prevent inverted ranges (`from > to`) or overly broad unbounded ranges.
 
 ## 3. Property Authorization & Portfolio Scoping
