@@ -7,10 +7,12 @@ interface StatementItem {
     booking_reference: string;
     property_name: string;
     stay_dates: string;
+    item_type_label?: string;
     gross_amount_minor: number;
     commission_amount_minor: number;
     commission_tax_amount_minor: number;
     tax_deduction_minor: number;
+    refund_deduction_minor?: number;
     net_payable_minor: number;
 }
 
@@ -24,6 +26,8 @@ interface StatementData {
     commission_tax_amount_minor: number;
     statutory_deductions_minor: number;
     refund_adjustments_minor: number;
+    relocation_adjustments_minor?: number;
+    other_adjustments_minor?: number;
     net_settlement_amount_minor: number;
     status: string;
     status_label: string;
@@ -204,10 +208,13 @@ export default function SettlementStatement({ settlement }: Props) {
                                     Commission
                                 </th>
                                 <th className="border border-tijum-surface p-2.5 text-right dark:border-border print:border-neutral-300">
-                                    GST (18%)
+                                    Comm. GST
                                 </th>
                                 <th className="border border-tijum-surface p-2.5 text-right dark:border-border print:border-neutral-300">
-                                    TDS (0.10%)
+                                    TDS Deducted
+                                </th>
+                                <th className="border border-tijum-surface p-2.5 text-right dark:border-border print:border-neutral-300">
+                                    Refund Ded.
                                 </th>
                                 <th className="border border-tijum-surface p-2.5 text-right font-bold dark:border-border print:border-neutral-300">
                                     Net Partner Payable
@@ -226,25 +233,30 @@ export default function SettlementStatement({ settlement }: Props) {
                                     <td className="border border-tijum-surface p-2.5 text-tijum-plum-muted dark:border-border dark:text-muted-foreground print:border-neutral-300 print:text-neutral-600">
                                         {item.stay_dates}
                                     </td>
-                                    <td className="border border-tijum-surface p-2.5 text-right dark:border-border print:border-neutral-300">
+                                    <td className="border border-tijum-surface p-2.5 text-right whitespace-nowrap dark:border-border print:border-neutral-300">
                                         {formatInr(item.gross_amount_minor)}
                                     </td>
-                                    <td className="border border-tijum-surface p-2.5 text-right text-red-700 dark:border-border dark:text-red-400 print:border-neutral-300 print:text-red-700">
+                                    <td className="border border-tijum-surface p-2.5 text-right whitespace-nowrap text-red-700 dark:border-border dark:text-red-400 print:border-neutral-300 print:text-red-700">
                                         -{' '}
                                         {formatInr(
                                             item.commission_amount_minor,
                                         )}
                                     </td>
-                                    <td className="border border-tijum-surface p-2.5 text-right text-red-700 dark:border-border dark:text-red-400 print:border-neutral-300 print:text-red-700">
+                                    <td className="border border-tijum-surface p-2.5 text-right whitespace-nowrap text-red-700 dark:border-border dark:text-red-400 print:border-neutral-300 print:text-red-700">
                                         -{' '}
                                         {formatInr(
                                             item.commission_tax_amount_minor,
                                         )}
                                     </td>
-                                    <td className="border border-tijum-surface p-2.5 text-right text-amber-800 dark:border-border dark:text-amber-300 print:border-neutral-300 print:text-amber-800">
+                                    <td className="border border-tijum-surface p-2.5 text-right whitespace-nowrap text-amber-800 dark:border-border dark:text-amber-300 print:border-neutral-300 print:text-amber-800">
                                         - {formatInr(item.tax_deduction_minor)}
                                     </td>
-                                    <td className="border border-tijum-surface p-2.5 text-right font-bold text-emerald-800 dark:border-border dark:text-emerald-300 print:border-neutral-300 print:text-emerald-800">
+                                    <td className="border border-tijum-surface p-2.5 text-right whitespace-nowrap text-red-700 dark:border-border dark:text-red-400 print:border-neutral-300 print:text-red-700">
+                                        {(item.refund_deduction_minor ?? 0) > 0
+                                            ? `- ${formatInr(item.refund_deduction_minor ?? 0)}`
+                                            : '—'}
+                                    </td>
+                                    <td className="border border-tijum-surface p-2.5 text-right font-bold whitespace-nowrap text-emerald-800 dark:border-border dark:text-emerald-300 print:border-neutral-300 print:text-emerald-800">
                                         {formatInr(item.net_payable_minor)}
                                     </td>
                                 </tr>
@@ -258,30 +270,35 @@ export default function SettlementStatement({ settlement }: Props) {
                                 >
                                     Total Settlement Figures (INR)
                                 </td>
-                                <td className="border border-tijum-surface p-2.5 text-right dark:border-border print:border-neutral-300">
+                                <td className="border border-tijum-surface p-2.5 text-right whitespace-nowrap dark:border-border print:border-neutral-300">
                                     {formatInr(
                                         settlement.gross_booking_value_minor,
                                     )}
                                 </td>
-                                <td className="border border-tijum-surface p-2.5 text-right text-red-700 dark:border-border dark:text-red-400 print:border-neutral-300 print:text-red-700">
+                                <td className="border border-tijum-surface p-2.5 text-right whitespace-nowrap text-red-700 dark:border-border dark:text-red-400 print:border-neutral-300 print:text-red-700">
                                     -{' '}
                                     {formatInr(
                                         settlement.commission_amount_minor,
                                     )}
                                 </td>
-                                <td className="border border-tijum-surface p-2.5 text-right text-red-700 dark:border-border dark:text-red-400 print:border-neutral-300 print:text-red-700">
+                                <td className="border border-tijum-surface p-2.5 text-right whitespace-nowrap text-red-700 dark:border-border dark:text-red-400 print:border-neutral-300 print:text-red-700">
                                     -{' '}
                                     {formatInr(
                                         settlement.commission_tax_amount_minor,
                                     )}
                                 </td>
-                                <td className="border border-tijum-surface p-2.5 text-right text-amber-800 dark:border-border dark:text-amber-300 print:border-neutral-300 print:text-amber-800">
+                                <td className="border border-tijum-surface p-2.5 text-right whitespace-nowrap text-amber-800 dark:border-border dark:text-amber-300 print:border-neutral-300 print:text-amber-800">
                                     -{' '}
                                     {formatInr(
                                         settlement.statutory_deductions_minor,
                                     )}
                                 </td>
-                                <td className="border border-tijum-surface p-2.5 text-right text-sm text-emerald-900 dark:border-border dark:text-emerald-300 print:border-neutral-300 print:text-emerald-900">
+                                <td className="border border-tijum-surface p-2.5 text-right whitespace-nowrap text-red-700 dark:border-border dark:text-red-400 print:border-neutral-300 print:text-red-700">
+                                    {settlement.refund_adjustments_minor > 0
+                                        ? `- ${formatInr(settlement.refund_adjustments_minor)}`
+                                        : '—'}
+                                </td>
+                                <td className="border border-tijum-surface p-2.5 text-right text-sm whitespace-nowrap text-emerald-900 dark:border-border dark:text-emerald-300 print:border-neutral-300 print:text-emerald-900">
                                     {formatInr(
                                         settlement.net_settlement_amount_minor,
                                     )}
@@ -311,7 +328,7 @@ export default function SettlementStatement({ settlement }: Props) {
                             </span>
                         </div>
                         <div className="flex justify-between text-tijum-plum-muted dark:text-muted-foreground print:text-neutral-600">
-                            <span>GST on Commission (18%):</span>
+                            <span>GST on Commission:</span>
                             <span className="text-red-700 dark:text-red-400 print:text-red-700">
                                 -{' '}
                                 {formatInr(
@@ -320,7 +337,7 @@ export default function SettlementStatement({ settlement }: Props) {
                             </span>
                         </div>
                         <div className="flex justify-between text-tijum-plum-muted dark:text-muted-foreground print:text-neutral-600">
-                            <span>TDS u/s 393(1) (0.10%):</span>
+                            <span>TDS u/s 393(1):</span>
                             <span className="text-amber-800 dark:text-amber-300 print:text-amber-800">
                                 -{' '}
                                 {formatInr(
@@ -328,6 +345,27 @@ export default function SettlementStatement({ settlement }: Props) {
                                 )}
                             </span>
                         </div>
+                        {settlement.refund_adjustments_minor > 0 && (
+                            <div className="flex justify-between text-tijum-plum-muted dark:text-muted-foreground print:text-neutral-600">
+                                <span>Refund Adjustments:</span>
+                                <span className="text-red-700 dark:text-red-400 print:text-red-700">
+                                    -{' '}
+                                    {formatInr(
+                                        settlement.refund_adjustments_minor,
+                                    )}
+                                </span>
+                            </div>
+                        )}
+                        {(settlement.relocation_adjustments_minor ?? 0) !== 0 && (
+                            <div className="flex justify-between text-tijum-plum-muted dark:text-muted-foreground print:text-neutral-600">
+                                <span>Relocation Adjustments:</span>
+                                <span>
+                                    {formatInr(
+                                        settlement.relocation_adjustments_minor ?? 0,
+                                    )}
+                                </span>
+                            </div>
+                        )}
                         <div className="flex justify-between border-t border-tijum-surface pt-2 font-heading text-sm font-bold text-tijum-plum dark:border-border dark:text-foreground print:border-neutral-300 print:text-neutral-900">
                             <span>Net Bank Transfer:</span>
                             <span className="text-emerald-900 dark:text-emerald-300 print:text-emerald-900">

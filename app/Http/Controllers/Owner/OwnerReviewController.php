@@ -45,7 +45,10 @@ class OwnerReviewController extends Controller
             ->with(['property.city', 'roomType', 'response'])
             ->latest('created_at');
 
-        if ($propertyId !== null && in_array($propertyId, $allowedPropertyIds, true)) {
+        if ($propertyId !== null) {
+            if (! in_array($propertyId, $allowedPropertyIds, true)) {
+                abort(403, 'You are not authorized to view reviews for the selected property.');
+            }
             $query->where('property_id', $propertyId);
         }
 
@@ -64,7 +67,12 @@ class OwnerReviewController extends Controller
         $unansweredReviews = PropertyReview::query()
             ->whereIn('property_id', $allowedPropertyIds)
             ->where('status', ReviewStatus::Published)
-            ->whereDoesntHave('response')
+            ->whereDoesntHave('response', static function ($q): void {
+                $q->whereIn('status', [
+                    ReviewResponseStatus::Published->value,
+                    ReviewResponseStatus::PendingModeration->value,
+                ]);
+            })
             ->count();
 
         return Inertia::render('owner/reviews/index', [

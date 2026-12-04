@@ -210,6 +210,24 @@ export default function SettlementDetailScreen() {
                                 </Text>
                             </View>
                         )}
+                        {statement.bank_account_masked ? (
+                            <View
+                                style={[
+                                    styles.utrRow,
+                                    { marginTop: Spacing.xs },
+                                ]}
+                            >
+                                <Text style={styles.utrText}>
+                                    Payout Bank: {statement.bank_account_masked}
+                                    {statement.bank_ifsc
+                                        ? ` · IFSC ${statement.bank_ifsc}`
+                                        : ''}
+                                    {statement.bank_name
+                                        ? ` (${statement.bank_name})`
+                                        : ''}
+                                </Text>
+                            </View>
+                        ) : null}
                         {statement.failure_reason ? (
                             <View
                                 style={[

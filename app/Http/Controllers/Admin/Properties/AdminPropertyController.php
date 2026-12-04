@@ -34,6 +34,7 @@ use App\Models\PropertyRoomType;
 use App\Models\PropertyVerificationApplication;
 use App\Models\PropertyVerificationDocument;
 use App\Models\PropertyVerificationEvent;
+use App\Services\Analytics\PartnerReliabilityService;
 use App\Services\PropertyVerificationChecklist;
 use App\Services\StayTimingPolicy;
 use App\Support\PropertyPortalData;
@@ -52,6 +53,7 @@ class AdminPropertyController extends Controller
     public function __construct(
         public readonly PropertyVerificationChecklist $checklist,
         private readonly StayTimingPolicy $timing,
+        private readonly PartnerReliabilityService $reliability,
     ) {}
 
     public function index(Request $request): Response
@@ -288,6 +290,12 @@ class AdminPropertyController extends Controller
                 'can_manage_status' => Gate::forUser($admin)->allows('manageOperationalStatusByAdmin', $property),
                 'can_suspend' => Gate::forUser($admin)->allows('suspendByAdmin', $property),
             ],
+            'reliability' => $this->reliability->buildPropertyDetailReport(
+                property: $property,
+                range: (string) $request->query('reliability_range', 'last_30_days'),
+                customFrom: $request->query('from') ? (string) $request->query('from') : null,
+                customTo: $request->query('to') ? (string) $request->query('to') : null,
+            ),
             'status' => $request->session()->get('status'),
         ]);
     }

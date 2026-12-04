@@ -5,18 +5,24 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api\V1\Owner;
 
 use App\Enums\ReviewResponseStatus;
+use App\Enums\ReviewStatus;
 use App\Http\Controllers\Api\V1\ApiController;
 use App\Models\Owner;
 use App\Models\Property;
 use App\Models\PropertyReview;
 use App\Models\PropertyReviewResponse;
 use App\Models\PropertyRoomType;
+use App\Services\Analytics\PartnerAnalyticsService;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class OwnerReviewController extends ApiController
 {
+    public function __construct(
+        private readonly PartnerAnalyticsService $analytics,
+    ) {}
+
     /**
      * List reviews for properties owned by the authenticated owner.
      */
@@ -26,6 +32,14 @@ class OwnerReviewController extends ApiController
         $owner = $request->user();
 
         $propertyIds = Property::query()->where('owner_id', $owner->id)->pluck('id');
+        $scopedPropertyId = null;
+
+        if ($request->filled('property_id')) {
+            $scopedPropertyId = (int) $request->query('property_id');
+            if (! $propertyIds->contains($scopedPropertyId)) {
+                return $this->error('You are not authorized to access reviews for the selected property.', 'FORBIDDEN', 403);
+            }
+        }
 
         $query = PropertyReview::query()
             ->whereIn('property_id', $propertyIds)
@@ -37,8 +51,8 @@ class OwnerReviewController extends ApiController
             ])
             ->latest('created_at');
 
-        if ($request->filled('property_id')) {
-            $query->where('property_id', (int) $request->query('property_id'));
+        if ($scopedPropertyId !== null) {
+            $query->where('property_id', $scopedPropertyId);
         }
 
         if ($request->filled('rating')) {
@@ -86,6 +100,24 @@ class OwnerReviewController extends ApiController
             ] : null,
         ])->values()->all();
 
+        /** @var list<int> $statsScopeIds */
+        $statsScopeIds = $scopedPropertyId !== null
+            ? [$scopedPropertyId]
+            : array_values(array_map('intval', $propertyIds->all()));
+
+        $ratingSummary = $this->analytics->buildWeightedRatingSummary($statsScopeIds);
+        $totalReviewsCount = PropertyReview::query()->whereIn('property_id', $statsScopeIds)->count();
+        $unansweredReviewsCount = PropertyReview::query()
+            ->whereIn('property_id', $statsScopeIds)
+            ->where('status', ReviewStatus::Published)
+            ->whereDoesntHave('response', static function ($q): void {
+                $q->whereIn('status', [
+                    ReviewResponseStatus::Published->value,
+                    ReviewResponseStatus::PendingModeration->value,
+                ]);
+            })
+            ->count();
+
         return $this->success(
             $items,
             'Partner reviews retrieved successfully.',
@@ -94,6 +126,12 @@ class OwnerReviewController extends ApiController
                 'current_page' => $paginated->currentPage(),
                 'last_page' => $paginated->lastPage(),
                 'total' => $paginated->total(),
+                'summary' => [
+                    'total_reviews' => $totalReviewsCount,
+                    'published_reviews' => $ratingSummary['published_review_count'],
+                    'unanswered_reviews' => $unansweredReviewsCount,
+                    'weighted_average_rating' => $ratingSummary['average_rating'],
+                ],
             ]
         );
     }

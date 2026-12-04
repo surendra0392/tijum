@@ -4,31 +4,59 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\V1\Owner;
 
-use App\Enums\CaseStatus;
 use App\Enums\PropertyOperationalStatus;
-use App\Enums\ReservationFulfillmentStatus;
-use App\Enums\ReservationStatus;
-use App\Enums\ReviewStatus;
-use App\Enums\SettlementStatus;
 use App\Http\Controllers\Api\V1\ApiController;
 use App\Http\Resources\Api\V1\ReservationResource;
-use App\Models\CustomerProtectionCase;
 use App\Models\Owner;
 use App\Models\Property;
-use App\Models\PropertyReview;
 use App\Models\PropertyRoom;
 use App\Models\PropertyRoomType;
 use App\Models\Reservation;
-use Carbon\CarbonImmutable;
+use App\Services\Analytics\PartnerAnalyticsService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 
 class OwnerDashboardController extends ApiController
 {
+    public function __construct(
+        private readonly PartnerAnalyticsService $analytics,
+    ) {}
+
     public function __invoke(Request $request): JsonResponse
     {
         /** @var Owner $owner */
         $owner = $request->user();
+
+        $validated = $request->validate([
+            'range' => ['nullable', 'string', 'in:'.implode(',', PartnerAnalyticsService::SUPPORTED_RANGES)],
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d'],
+            'property_id' => ['nullable'],
+        ]);
+
+        $rawPropertyId = $validated['property_id'] ?? null;
+        $propertyId = null;
+        if ($rawPropertyId !== null && $rawPropertyId !== '' && $rawPropertyId !== 'all') {
+            if (! ctype_digit((string) $rawPropertyId) || (int) $rawPropertyId <= 0) {
+                throw ValidationException::withMessages([
+                    'property_id' => 'Invalid property filter.',
+                ]);
+            }
+            $propertyId = (int) $rawPropertyId;
+        }
+
+        $analytics = $this->analytics->buildDashboardAnalytics(
+            owner: $owner,
+            range: (string) ($validated['range'] ?? 'last_30_days'),
+            propertyId: $propertyId,
+            customFrom: $validated['from'] ?? null,
+            customTo: $validated['to'] ?? null,
+        );
+
+        $scopedPropertyIds = $propertyId !== null
+            ? [$propertyId]
+            : Property::query()->where('owner_id', $owner->id)->pluck('id')->all();
 
         $totalProperties = Property::query()->where('owner_id', $owner->id)->count();
         $activeProperties = Property::query()
@@ -37,131 +65,34 @@ class OwnerDashboardController extends ApiController
             ->where('is_verified', true)
             ->count();
 
-        $propertyIds = Property::query()->where('owner_id', $owner->id)->pluck('id');
-        $now = CarbonImmutable::now('Asia/Kolkata');
-        $today = $now->toDateString();
-
         $verifiedProperties = Property::query()
             ->where('owner_id', $owner->id)
             ->where('is_verified', true)
             ->count();
         $roomTypesCount = PropertyRoomType::query()
-            ->whereIn('property_id', $propertyIds)
+            ->whereHas('property', static fn ($q) => $q->where('owner_id', $owner->id))
             ->count();
         $roomsCount = PropertyRoom::query()
-            ->whereIn('property_id', $propertyIds)
+            ->whereHas('property', static fn ($q) => $q->where('owner_id', $owner->id))
             ->count();
-
-        $awaitingPaymentCount = Reservation::query()
-            ->whereIn('property_id', $propertyIds)
-            ->where('status', ReservationStatus::AwaitingPayment)
-            ->count();
-
-        $confirmedStays = Reservation::query()
-            ->whereIn('property_id', $propertyIds)
-            ->where('status', ReservationStatus::Confirmed)
-            ->count();
-
-        $upcomingCheckIns = Reservation::query()
-            ->whereIn('property_id', $propertyIds)
-            ->where('status', ReservationStatus::Confirmed)
-            ->whereDate('check_in_date', '>=', $today)
-            ->whereDate('check_in_date', '<=', $now->addDays(7)->toDateString())
-            ->count();
-
-        $todayArrivals = Reservation::query()
-            ->whereIn('property_id', $propertyIds)
-            ->where('status', ReservationStatus::Confirmed)
-            ->whereDate('check_in_date', '<=', $today)
-            ->whereNull('checked_in_at')
-            ->where(function ($query): void {
-                $query->whereNull('fulfillment_status')
-                    ->orWhere('fulfillment_status', '!=', ReservationFulfillmentStatus::NoShow->value);
-            })
-            ->count();
-        $todayDepartures = Reservation::query()
-            ->whereIn('property_id', $propertyIds)
-            ->where('status', ReservationStatus::Confirmed)
-            ->whereDate('checkout_date', '<=', $today)
-            ->whereNotNull('checked_in_at')
-            ->whereNull('checked_out_at')
-            ->count();
-        $inHouseGuests = Reservation::query()
-            ->whereIn('property_id', $propertyIds)
-            ->where('status', ReservationStatus::Confirmed)
-            ->whereNotNull('checked_in_at')
-            ->whereNull('checked_out_at')
-            ->count();
-        $activeReservations = Reservation::query()
-            ->whereIn('property_id', $propertyIds)
-            ->where('status', ReservationStatus::Confirmed)
-            ->whereNull('checked_out_at')
-            ->where(function ($query): void {
-                $query->whereNull('fulfillment_status')
-                    ->orWhere('fulfillment_status', '!=', ReservationFulfillmentStatus::NoShow->value);
-            })
-            ->whereDate('checkout_date', '>=', $today)
-            ->count();
-        $overdueArrivals = Reservation::query()
-            ->whereIn('property_id', $propertyIds)
-            ->where('status', ReservationStatus::Confirmed)
-            ->whereNull('checked_in_at')
-            ->whereNull('checked_out_at')
-            ->where(function ($query): void {
-                $query->whereNull('fulfillment_status')
-                    ->orWhere('fulfillment_status', '!=', ReservationFulfillmentStatus::NoShow->value);
-            })
-            ->whereDate('check_in_date', '<', $today)
-            ->count();
-        $overdueDepartures = Reservation::query()
-            ->whereIn('property_id', $propertyIds)
-            ->where('status', ReservationStatus::Confirmed)
-            ->whereNotNull('checked_in_at')
-            ->whereNull('checked_out_at')
-            ->whereDate('checkout_date', '<', $today)
-            ->count();
-        $noShows = Reservation::query()
-            ->whereIn('property_id', $propertyIds)
-            ->where('status', ReservationStatus::Confirmed)
-            ->where('fulfillment_status', ReservationFulfillmentStatus::NoShow->value)
-            ->count();
-        $pendingReviews = PropertyReview::query()
-            ->whereIn('property_id', $propertyIds)
-            ->where('status', ReviewStatus::Published)
-            ->whereDoesntHave('response')
-            ->count();
-        $openComplaints = CustomerProtectionCase::query()
-            ->where('owner_id', $owner->id)
-            ->whereNotIn('status', [CaseStatus::Resolved, CaseStatus::Closed])
-            ->count();
-        $unsettledPayoutPaisa = (int) $owner->settlements()
-            ->whereIn('status', [
-                SettlementStatus::Draft,
-                SettlementStatus::PendingApproval,
-                SettlementStatus::Approved,
-                SettlementStatus::TransferPending,
-                SettlementStatus::OnHold,
-            ])
-            ->sum('net_settlement_amount_minor');
-        $monthlyEarningsPaisa = (int) $owner->settlements()
-            ->where('status', SettlementStatus::Settled)
-            ->whereBetween('settled_at', [now()->startOfMonth(), now()->endOfMonth()])
-            ->sum('net_settlement_amount_minor');
 
         $recentReservations = Reservation::query()
-            ->whereIn('property_id', $propertyIds)
+            ->whereIn('property_id', $scopedPropertyIds)
             ->with(['property.city', 'property.media', 'roomType', 'user.identityVerification', 'allocations.room'])
             ->latest('created_at')
             ->take(5)
             ->get();
 
+        $ops = $analytics['operations'];
+        $settlements = $analytics['financial']['settlements'];
+
         return $this->success([
-            'pending_reservations_count' => 0,
-            'awaiting_payment_count' => $awaitingPaymentCount,
-            'confirmed_reservations_count' => $confirmedStays,
-            'upcoming_checkins_count' => $upcomingCheckIns,
+            'pending_reservations_count' => $ops['fulfillment_review_required'],
+            'awaiting_payment_count' => $ops['awaiting_payment'],
+            'confirmed_reservations_count' => $ops['confirmed_stays_total'],
+            'upcoming_checkins_count' => $ops['upcoming_checkins_7_days'],
             'properties_count' => $activeProperties,
-            'monthly_earnings_paise' => $monthlyEarningsPaisa,
+            'monthly_earnings_paise' => $analytics['financial']['monthly_settled_earnings_minor'],
             'partner_profile' => [
                 'name' => $owner->name,
                 'email' => $owner->email,
@@ -172,19 +103,27 @@ class OwnerDashboardController extends ApiController
             'statistics' => [
                 'total_properties' => $totalProperties,
                 'active_properties' => $activeProperties,
-                'awaiting_payment' => $awaitingPaymentCount,
-                'confirmed_stays' => $confirmedStays,
-                'upcoming_checkins_7_days' => $upcomingCheckIns,
-                'today_arrivals' => $todayArrivals,
-                'today_departures' => $todayDepartures,
-                'in_house_guests' => $inHouseGuests,
-                'active_reservations' => $activeReservations,
-                'overdue_arrivals' => $overdueArrivals,
-                'overdue_departures' => $overdueDepartures,
-                'no_shows' => $noShows,
-                'pending_reviews' => $pendingReviews,
-                'open_complaints' => $openComplaints,
-                'unsettled_payout_paise' => $unsettledPayoutPaisa,
+                'awaiting_payment' => $ops['awaiting_payment'],
+                'confirmed_stays' => $ops['confirmed_stays_total'],
+                'confirmed_today_bookings' => $ops['confirmed_today_bookings'],
+                'scheduled_arrivals_today' => $ops['scheduled_arrivals_today'],
+                'upcoming_arrivals_future_7d' => $ops['upcoming_arrivals_future_7d'],
+                'upcoming_checkins_7_days' => $ops['upcoming_checkins_7_days'],
+                'today_arrivals' => $ops['today_arrivals'],
+                'today_departures' => $ops['today_departures'],
+                'in_house_guests' => $ops['in_house_guests'],
+                'active_reservations' => $ops['active_reservations'],
+                'overdue_arrivals' => $ops['overdue_arrivals'],
+                'overdue_departures' => $ops['overdue_departures'],
+                'no_shows' => $ops['no_shows'],
+                'unallocated_rooms' => $ops['unallocated_rooms'],
+                'pending_early_check_ins' => $ops['pending_early_check_ins'],
+                'pending_relocation_offers' => $ops['pending_relocation_offers'],
+                'fulfillment_review_required' => $ops['fulfillment_review_required'],
+                'pending_reviews' => $ops['pending_reviews'],
+                'open_complaints' => $ops['open_complaints'],
+                'pending_commission_agreements' => $ops['pending_commission_agreements'],
+                'unsettled_payout_paise' => $settlements['unsettled_total_minor'],
             ],
             'property_summary' => [
                 'properties_total' => $totalProperties,
@@ -198,6 +137,7 @@ class OwnerDashboardController extends ApiController
                 'account_status_label' => $owner->status->label(),
                 'can_publish_properties' => $owner->canPublishProperties(),
             ],
+            'analytics' => $analytics,
             'recent_reservations' => ReservationResource::collection($recentReservations),
         ]);
     }

@@ -253,6 +253,14 @@ class Property extends Model
     }
 
     /**
+     * @return HasMany<CustomerProtectionCase, $this>
+     */
+    public function protectionCases(): HasMany
+    {
+        return $this->hasMany(CustomerProtectionCase::class);
+    }
+
+    /**
      * Build a canonical immutable snapshot of the approved property attributes.
      *
      * @return array<string, mixed>

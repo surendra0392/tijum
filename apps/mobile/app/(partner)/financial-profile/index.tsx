@@ -234,6 +234,7 @@ export default function FinancialProfileScreen() {
         status?: string,
     ): 'success' | 'warning' | 'info' | 'error' | 'neutral' => {
         switch (status?.toLowerCase()) {
+            case 'active':
             case 'verified':
             case 'approved':
                 return 'success';
@@ -249,6 +250,12 @@ export default function FinancialProfileScreen() {
 
     const resolvedStatus =
         profile?.onboarding_status || profile?.verification_status || 'pending';
+    const isLockedForEditing = [
+        'active',
+        'verified',
+        'approved',
+        'under_review',
+    ].includes(resolvedStatus.toLowerCase());
     const isEligible = Boolean(
         profile?.is_eligible ?? profile?.settlement_eligible,
     );
@@ -274,15 +281,17 @@ export default function FinancialProfileScreen() {
                     showBack
                     fallbackRoute="/(partner)/account"
                     rightElement={
-                        <TouchableOpacity
-                            testID="partner-kyc-edit-btn"
-                            style={styles.editButton}
-                            onPress={() => setIsEditModalOpen(true)}
-                            accessibilityRole="button"
-                            accessibilityLabel="Edit Financial Profile"
-                        >
-                            <Edit3 size={18} color={Colors.white} />
-                        </TouchableOpacity>
+                        !isLockedForEditing ? (
+                            <TouchableOpacity
+                                testID="partner-kyc-edit-btn"
+                                style={styles.editButton}
+                                onPress={() => setIsEditModalOpen(true)}
+                                accessibilityRole="button"
+                                accessibilityLabel="Edit Financial Profile"
+                            >
+                                <Edit3 size={18} color={Colors.white} />
+                            </TouchableOpacity>
+                        ) : undefined
                     }
                 />
 
@@ -605,6 +614,71 @@ export default function FinancialProfileScreen() {
                                         autoCapitalize="characters"
                                         maxLength={15}
                                     />
+
+                                    <Text style={styles.inputLabel}>
+                                        GST Tax Scheme
+                                    </Text>
+                                    <View
+                                        style={{
+                                            flexDirection: 'row',
+                                            gap: Spacing.sm,
+                                            marginTop: Spacing.xs,
+                                        }}
+                                    >
+                                        {(
+                                            [
+                                                {
+                                                    value: 'regular',
+                                                    label: 'Regular GST',
+                                                },
+                                                {
+                                                    value: 'composition',
+                                                    label: 'Composition Scheme',
+                                                },
+                                            ] as const
+                                        ).map((scheme) => {
+                                            const active =
+                                                gstClassification ===
+                                                scheme.value;
+                                            return (
+                                                <TouchableOpacity
+                                                    key={scheme.value}
+                                                    onPress={() =>
+                                                        setGstClassification(
+                                                            scheme.value,
+                                                        )
+                                                    }
+                                                    style={{
+                                                        flex: 1,
+                                                        paddingVertical: 8,
+                                                        paddingHorizontal: 10,
+                                                        borderRadius:
+                                                            BorderRadius.md,
+                                                        borderWidth: 1,
+                                                        borderColor: active
+                                                            ? Colors.primary
+                                                            : Colors.border,
+                                                        backgroundColor: active
+                                                            ? Colors.peachCream
+                                                            : Colors.white,
+                                                        alignItems: 'center',
+                                                    }}
+                                                >
+                                                    <Text
+                                                        style={{
+                                                            fontSize: 12,
+                                                            fontWeight: '600',
+                                                            color: active
+                                                                ? Colors.deepPlum
+                                                                : Colors.textSecondary,
+                                                        }}
+                                                    >
+                                                        {scheme.label}
+                                                    </Text>
+                                                </TouchableOpacity>
+                                            );
+                                        })}
+                                    </View>
                                 </>
                             )}
 

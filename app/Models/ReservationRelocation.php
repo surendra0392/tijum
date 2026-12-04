@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Enums\CaseFaultAttribution;
 use App\Enums\RelocationStatus;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
@@ -18,6 +19,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int $destination_owner_id
  * @property int|null $replacement_reservation_id
  * @property RelocationStatus $status
+ * @property CaseFaultAttribution|null $fault_attribution
  * @property int $offered_quantity
  * @property CarbonImmutable $offered_check_in_date
  * @property CarbonImmutable $offered_checkout_date
@@ -49,6 +51,7 @@ class ReservationRelocation extends Model
     /**
      * @return array{
      *     status: 'App\\Enums\\RelocationStatus',
+     *     fault_attribution: 'App\\Enums\\CaseFaultAttribution',
      *     offered_check_in_date: 'date',
      *     offered_checkout_date: 'date',
      *     original_amount_minor: 'integer',
@@ -63,6 +66,7 @@ class ReservationRelocation extends Model
     {
         return [
             'status' => RelocationStatus::class,
+            'fault_attribution' => CaseFaultAttribution::class,
             'offered_check_in_date' => 'date',
             'offered_checkout_date' => 'date',
             'original_amount_minor' => 'integer',

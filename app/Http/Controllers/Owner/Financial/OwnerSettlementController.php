@@ -9,51 +9,60 @@ use App\Http\Controllers\Controller;
 use App\Models\Owner;
 use App\Models\PartnerSettlement;
 use App\Models\PartnerSettlementItem;
+use App\Services\Analytics\PartnerAnalyticsService;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class OwnerSettlementController extends Controller
 {
+    public function __construct(
+        private readonly PartnerAnalyticsService $analytics,
+    ) {}
+
     public function index(Request $request): Response
     {
         /** @var Owner $owner */
         $owner = $request->user('owner');
 
-        $query = $owner->settlements()->with(['items']);
+        $validated = $request->validate([
+            'status' => ['nullable', 'string', Rule::in(array_map(static fn (SettlementStatus $s): string => $s->value, SettlementStatus::cases()))],
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d'],
+            'property_id' => ['nullable'],
+        ]);
 
-        if ($status = $request->query('status')) {
-            $query->where('status', $status);
+        $rawPropertyId = $validated['property_id'] ?? null;
+        $propertyId = null;
+        if ($rawPropertyId !== null && $rawPropertyId !== '' && $rawPropertyId !== 'all' && ctype_digit((string) $rawPropertyId) && (int) $rawPropertyId > 0) {
+            $propertyId = (int) $rawPropertyId;
+        }
+
+        $scope = $this->analytics->resolveAuthorizedPropertyScope($owner, $propertyId);
+
+        $query = $owner->settlements()->with(['items:id,partner_settlement_id,reservation_id'])->latest('period_end');
+
+        if (! empty($validated['status'])) {
+            $query->where('status', $validated['status']);
+        }
+
+        if (! empty($validated['from'])) {
+            $query->whereDate('period_end', '>=', $validated['from']);
+        }
+
+        if (! empty($validated['to'])) {
+            $query->whereDate('period_end', '<=', $validated['to']);
+        }
+
+        if ($propertyId !== null) {
+            $query->whereHas('items.reservation', static fn (Builder $q) => $q->where('property_id', $propertyId));
         }
 
         $settlements = $query->paginate(15)->withQueryString();
-
-        // Calculate owner lifetime metrics in a single SQL aggregate query
-        $agg = $owner->settlements()
-            ->selectRaw(
-                'COALESCE(SUM(CASE WHEN status = ? THEN net_settlement_amount_minor ELSE 0 END), 0) as settled_total_minor, '.
-                'COALESCE(SUM(CASE WHEN status = ? THEN net_settlement_amount_minor ELSE 0 END), 0) as approved_total_minor, '.
-                'COALESCE(SUM(CASE WHEN status IN (?, ?) THEN net_settlement_amount_minor ELSE 0 END), 0) as pending_total_minor, '.
-                'COALESCE(SUM(CASE WHEN status = ? THEN net_settlement_amount_minor ELSE 0 END), 0) as on_hold_total_minor, '.
-                'COALESCE(SUM(commission_amount_minor), 0) as commission_paid_minor, '.
-                'COALESCE(SUM(statutory_deductions_minor), 0) as tax_deducted_minor',
-                [
-                    SettlementStatus::Settled->value,
-                    SettlementStatus::Approved->value,
-                    SettlementStatus::Draft->value,
-                    SettlementStatus::PendingApproval->value,
-                    SettlementStatus::OnHold->value,
-                ]
-            )
-            ->first();
-
-        $settledTotal = (int) ($agg->settled_total_minor ?? 0);
-        $approvedTotal = (int) ($agg->approved_total_minor ?? 0);
-        $pendingTotal = (int) ($agg->pending_total_minor ?? 0);
-        $onHoldTotal = (int) ($agg->on_hold_total_minor ?? 0);
-        $totalCommissionPaid = (int) ($agg->commission_paid_minor ?? 0);
-        $totalTaxDeducted = (int) ($agg->tax_deducted_minor ?? 0);
+        $buckets = $this->analytics->buildAuthoritativeSettlementBuckets($owner, $propertyId);
 
         return Inertia::render('owner/settlements/index', [
             'settlements' => [
@@ -68,13 +77,16 @@ class OwnerSettlementController extends Controller
                     'commission_tax_amount_minor' => $s->commission_tax_amount_minor,
                     'statutory_deductions_minor' => $s->statutory_deductions_minor,
                     'refund_adjustments_minor' => $s->refund_adjustments_minor,
+                    'relocation_adjustments_minor' => $s->relocation_adjustments_minor,
+                    'other_adjustments_minor' => $s->other_adjustments_minor,
                     'net_settlement_amount_minor' => $s->net_settlement_amount_minor,
                     'status' => $s->status->value,
                     'status_label' => $s->status->label(),
                     'provider_status' => $s->provider_status,
                     'settled_at' => $s->settled_at?->toIso8601String(),
                     'created_at' => $s->created_at?->toIso8601String(),
-                    'items_count' => $s->items->count(),
+                    'items_count' => $s->items->pluck('reservation_id')->unique()->count(),
+                    'line_items_count' => $s->items->count(),
                 ]),
                 'current_page' => $settlements->currentPage(),
                 'last_page' => $settlements->lastPage(),
@@ -82,15 +94,28 @@ class OwnerSettlementController extends Controller
                 'total' => $settlements->total(),
             ],
             'metrics' => [
-                'settled_total_minor' => $settledTotal,
-                'approved_total_minor' => $approvedTotal,
-                'pending_total_minor' => $pendingTotal,
-                'on_hold_total_minor' => $onHoldTotal,
-                'commission_paid_minor' => $totalCommissionPaid,
-                'tax_deducted_minor' => $totalTaxDeducted,
+                'settled_total_minor' => (int) $buckets['settled_gross_minor'],
+                'received_settled_minor' => (int) $buckets['received_settled_minor'],
+                'reversed_transfers_minor' => (int) $buckets['reversed_transfers_minor'],
+                'approved_total_minor' => (int) $buckets['approved_minor'],
+                'transfer_pending_total_minor' => (int) $buckets['transfer_in_progress_minor'],
+                'pending_total_minor' => (int) $buckets['draft_minor'] + (int) $buckets['pending_approval_minor'],
+                'on_hold_total_minor' => (int) $buckets['on_hold_minor'],
+                'failed_total_minor' => (int) $buckets['failed_minor'],
+                'unsettled_total_minor' => (int) $buckets['unsettled_total_minor'],
+                'commission_paid_minor' => (int) $buckets['commission_minor'],
+                'commission_gst_minor' => (int) $buckets['commission_gst_minor'],
+                'tax_deducted_minor' => (int) $buckets['tds_minor'],
             ],
+            'properties' => $scope['properties']->map(static fn ($p): array => [
+                'id' => $p->id,
+                'name' => $p->name,
+            ])->values()->all(),
             'filters' => [
-                'status' => $request->query('status'),
+                'status' => $validated['status'] ?? null,
+                'from' => $validated['from'] ?? null,
+                'to' => $validated['to'] ?? null,
+                'property_id' => $propertyId,
             ],
         ]);
     }
@@ -143,6 +168,7 @@ class OwnerSettlementController extends Controller
                     'commission_amount_minor' => $item->commission_amount_minor,
                     'commission_tax_amount_minor' => $item->commission_tax_amount_minor,
                     'tax_deduction_minor' => $item->tax_deduction_minor,
+                    'refund_deduction_minor' => $item->refund_deduction_minor,
                     'net_payable_minor' => $item->net_payable_minor,
                     'notes' => $item->notes,
                 ]),
@@ -172,6 +198,8 @@ class OwnerSettlementController extends Controller
                 'commission_tax_amount_minor' => $settlement->commission_tax_amount_minor,
                 'statutory_deductions_minor' => $settlement->statutory_deductions_minor,
                 'refund_adjustments_minor' => $settlement->refund_adjustments_minor,
+                'relocation_adjustments_minor' => $settlement->relocation_adjustments_minor,
+                'other_adjustments_minor' => $settlement->other_adjustments_minor,
                 'net_settlement_amount_minor' => $settlement->net_settlement_amount_minor,
                 'status' => $settlement->status->value,
                 'status_label' => $settlement->status->label(),
@@ -189,10 +217,13 @@ class OwnerSettlementController extends Controller
                     'booking_reference' => $item->reservation->booking_reference,
                     'property_name' => $item->reservation->property?->name,
                     'stay_dates' => $item->reservation->check_in_date->format('d/m/Y').' - '.$item->reservation->checkout_date->format('d/m/Y'),
+                    'item_type' => $item->item_type->value,
+                    'item_type_label' => $item->item_type->label(),
                     'gross_amount_minor' => $item->gross_amount_minor,
                     'commission_amount_minor' => $item->commission_amount_minor,
                     'commission_tax_amount_minor' => $item->commission_tax_amount_minor,
                     'tax_deduction_minor' => $item->tax_deduction_minor,
+                    'refund_deduction_minor' => $item->refund_deduction_minor,
                     'net_payable_minor' => $item->net_payable_minor,
                 ]),
             ],
@@ -244,9 +275,10 @@ class OwnerSettlementController extends Controller
             fputcsv($file, ['FINANCIAL TOTALS (INR)']);
             fputcsv($file, ['Gross Booking Value (INR)', number_format($settlement->gross_booking_value_minor / 100, 2, '.', '')]);
             fputcsv($file, ['Platform Commission (INR)', number_format($settlement->commission_amount_minor / 100, 2, '.', '')]);
-            fputcsv($file, ['GST on Commission (18%) (INR)', number_format($settlement->commission_tax_amount_minor / 100, 2, '.', '')]);
+            fputcsv($file, ['GST on Commission (INR)', number_format($settlement->commission_tax_amount_minor / 100, 2, '.', '')]);
             fputcsv($file, ['TDS / Statutory Deductions (INR)', number_format($settlement->statutory_deductions_minor / 100, 2, '.', '')]);
             fputcsv($file, ['Refund & Dispute Adjustments (INR)', number_format($settlement->refund_adjustments_minor / 100, 2, '.', '')]);
+            $this->writeCsvAdjustmentRows($file, $settlement);
             fputcsv($file, ['Net Settlement Amount Payable (INR)', number_format($settlement->net_settlement_amount_minor / 100, 2, '.', '')]);
             fputcsv($file, []);
 
@@ -254,12 +286,14 @@ class OwnerSettlementController extends Controller
             fputcsv($file, [
                 'Booking Reference',
                 'Property Name',
+                'Line Type',
                 'Check-In Date',
                 'Check-Out Date',
                 'Gross Booking Amount (INR)',
                 'Commission Fee (INR)',
                 'Commission GST (INR)',
                 'Tax Deduction TDS (INR)',
+                'Refund Deduction (INR)',
                 'Net Payable to Partner (INR)',
             ]);
 
@@ -267,12 +301,14 @@ class OwnerSettlementController extends Controller
                 fputcsv($file, [
                     $this->sanitizeCsvCell($item->reservation->booking_reference),
                     $this->sanitizeCsvCell($item->reservation->property?->name ?? 'N/A'),
+                    $item->item_type->label(),
                     $item->reservation->check_in_date->toDateString(),
                     $item->reservation->checkout_date->toDateString(),
                     number_format($item->gross_amount_minor / 100, 2, '.', ''),
                     number_format($item->commission_amount_minor / 100, 2, '.', ''),
                     number_format($item->commission_tax_amount_minor / 100, 2, '.', ''),
                     number_format($item->tax_deduction_minor / 100, 2, '.', ''),
+                    number_format($item->refund_deduction_minor / 100, 2, '.', ''),
                     number_format($item->net_payable_minor / 100, 2, '.', ''),
                 ]);
             }
@@ -281,6 +317,19 @@ class OwnerSettlementController extends Controller
         };
 
         return response()->stream($callback, 200, $headers);
+    }
+
+    /**
+     * @param  resource|false  $file
+     */
+    private function writeCsvAdjustmentRows(mixed $file, PartnerSettlement $settlement): void
+    {
+        if (! is_resource($file)) {
+            return;
+        }
+
+        fputcsv($file, ['Relocation Adjustments (INR)', number_format($settlement->relocation_adjustments_minor / 100, 2, '.', '')]);
+        fputcsv($file, ['Other Adjustments (INR)', number_format($settlement->other_adjustments_minor / 100, 2, '.', '')]);
     }
 
     private function sanitizeCsvCell(?string $value): string

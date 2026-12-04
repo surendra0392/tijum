@@ -4,6 +4,7 @@ import {
     FlatList,
     Image,
     RefreshControl,
+    ScrollView,
     StyleSheet,
     Text,
     TouchableOpacity,
@@ -280,7 +281,12 @@ export default function PartnerReservationsScreen() {
             </View>
 
             {/* Filter Tabs */}
-            <View style={styles.tabsContainer}>
+            <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={{ flexGrow: 0 }}
+                contentContainerStyle={styles.tabsContainer}
+            >
                 {FILTER_TABS.map((tab) => {
                     const isActive = activeTab === tab.value;
                     return (
@@ -301,7 +307,7 @@ export default function PartnerReservationsScreen() {
                         </TouchableOpacity>
                     );
                 })}
-            </View>
+            </ScrollView>
 
             {loading ? (
                 <View style={styles.loadingContainer}>

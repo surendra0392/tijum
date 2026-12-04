@@ -44,8 +44,16 @@ export const OwnerApi = {
         ApiClient.post<ApiResponse<null>>('auth/owner/revoke-all'),
 
     // Dashboard
-    getDashboard: () =>
-        ApiClient.get<ApiResponse<PartnerDashboardData>>('owner/dashboard'),
+    getDashboard: (params?: {
+        range?: string;
+        from?: string;
+        to?: string;
+        property_id?: number;
+    }) =>
+        ApiClient.get<ApiResponse<PartnerDashboardData>>(
+            'owner/dashboard',
+            params,
+        ),
 
     // Reference Data & Catalog
     getReferenceData: () =>
@@ -363,10 +371,12 @@ export const OwnerApi = {
             | 'past'
             | 'cancelled',
         page: number = 1,
+        propertyId?: number,
     ) =>
         ApiClient.get<ApiResponse<Reservation[]>>('owner/reservations', {
             stage,
             page,
+            ...(propertyId ? { property_id: propertyId } : {}),
         }),
     getReservation: (reference: string) =>
         ApiClient.get<ApiResponse<Reservation>>(
@@ -427,15 +437,30 @@ export const OwnerApi = {
         }),
 
     // Financial & Settlements
-    getFinancialSummary: () =>
+    getFinancialSummary: (params?: {
+        range?: string;
+        from?: string;
+        to?: string;
+        property_id?: number;
+    }) =>
         ApiClient.get<ApiResponse<FinancialSummaryData>>(
             'owner/financial/summary',
+            params,
         ),
-    getSettlements: (page: number = 1) =>
+    getSettlements: (
+        page: number = 1,
+        params?: {
+            status?: string;
+            from?: string;
+            to?: string;
+            property_id?: number;
+        },
+    ) =>
         ApiClient.get<ApiResponse<SettlementDetail[]>>(
             'owner/financial/settlements',
             {
                 page,
+                ...params,
             },
         ),
     getSettlement: (reference: string) =>

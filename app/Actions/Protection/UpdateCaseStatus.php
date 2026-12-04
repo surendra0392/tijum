@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Actions\Protection;
 
 use App\Enums\AdminRole;
+use App\Enums\CaseFaultAttribution;
 use App\Enums\CasePriority;
 use App\Enums\CaseStatus;
 use App\Models\Admin;
@@ -23,6 +24,7 @@ class UpdateCaseStatus
      *     status?: string,
      *     assigned_admin_id?: int|null,
      *     priority?: string|null,
+     *     fault_attribution?: string|null,
      *     resolution_type?: string|null,
      *     resolution_summary?: string|null,
      * }  $attributes
@@ -41,7 +43,7 @@ class UpdateCaseStatus
         $previousStatus = $case->status;
         $previousPriority = $case->priority;
 
-        $updated = DB::transaction(function () use ($case, $attributes): CustomerProtectionCase {
+        $updated = DB::transaction(function () use ($case, $admin, $attributes): CustomerProtectionCase {
             $locked = CustomerProtectionCase::query()->whereKey($case->id)->lockForUpdate()->firstOrFail();
             $now = CarbonImmutable::now();
 
@@ -50,6 +52,24 @@ class UpdateCaseStatus
             if (array_key_exists('assigned_admin_id', $attributes)) {
                 $assignedId = $attributes['assigned_admin_id'] ? (int) $attributes['assigned_admin_id'] : null;
                 $updates['assigned_admin_id'] = $assignedId;
+            }
+
+            if (array_key_exists('fault_attribution', $attributes) && $attributes['fault_attribution'] !== null && $attributes['fault_attribution'] !== '') {
+                $attribution = CaseFaultAttribution::tryFrom((string) $attributes['fault_attribution']);
+                if ($attribution === null) {
+                    throw ValidationException::withMessages([
+                        'fault_attribution' => 'Invalid case fault attribution specified.',
+                    ]);
+                }
+
+                $updates['fault_attribution'] = $attribution->value;
+                if ($attribution === CaseFaultAttribution::Unassessed) {
+                    $updates['fault_verified_by_admin_id'] = null;
+                    $updates['fault_verified_at'] = null;
+                } else {
+                    $updates['fault_verified_by_admin_id'] = $admin->id;
+                    $updates['fault_verified_at'] = $now;
+                }
             }
 
             if (isset($attributes['priority'])) {

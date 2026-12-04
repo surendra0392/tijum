@@ -134,6 +134,15 @@ interface CustomerProtectionMetrics {
     resolved_in_period_count: number;
 }
 
+interface ReliabilitySummary {
+    partner_cancelled_confirmed_stays: number;
+    confirmed_partner_failure_cases: number;
+    unresolved_or_unverified_cases: number;
+    pending_no_show_reviews: number;
+    partner_caused_relocations: number;
+    properties_with_confirmed_incidents: number;
+}
+
 interface FinancialOperations {
     draft_settlements: number;
     pending_approval_settlements: number;
@@ -253,6 +262,7 @@ interface AdminDashboardProps {
     paymentMetrics: PaymentMetrics | null;
     revenueBreakdown: RevenueBreakdown | null;
     customerProtectionMetrics: CustomerProtectionMetrics;
+    reliabilitySummary?: ReliabilitySummary | null;
     financialOperations: FinancialOperations | null;
     trends: TrendPoint[];
     cityDistribution: CityDistributionItem[];
@@ -395,6 +405,8 @@ export default function AdminDashboard({
     marketplaceOverview,
     reservationMetrics,
     revenueBreakdown,
+    customerProtectionMetrics,
+    reliabilitySummary,
     trends,
     cityDistribution,
     queues,
@@ -931,6 +943,19 @@ export default function AdminDashboard({
                                             </a>
                                         </DropdownMenuItem>
                                     )}
+                                    {(capabilities.canViewOperations ||
+                                        capabilities.canViewProperties ||
+                                        capabilities.canViewProtection) && (
+                                        <DropdownMenuItem asChild>
+                                            <a
+                                                href={`/admin/reports/export?report=partner-reliability&range=${filterMetadata.range}&city_id=${filterMetadata.city_id ?? ''}&from=${filters.from ?? ''}&to=${filters.to ?? ''}`}
+                                                className="cursor-pointer text-xs"
+                                            >
+                                                <ShieldCheck className="mr-2 size-3.5" />
+                                                Partner Reliability Report
+                                            </a>
+                                        </DropdownMenuItem>
+                                    )}
                                 </DropdownMenuContent>
                             </DropdownMenu>
                         </div>
@@ -1438,6 +1463,77 @@ export default function AdminDashboard({
                                 )}
                                 helperText={`Relocation subsidies: ${formatInr(revenueBreakdown.relocation_subsidies_minor)}`}
                                 icon={Receipt}
+                            />
+                        </div>
+                    </section>
+                )}
+
+                {/* 5b. Partner Reliability & Customer Protection Telemetry */}
+                {(capabilities.canViewProtection ||
+                    capabilities.canViewOperations ||
+                    capabilities.canViewProperties) && (
+                    <section className="space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <h2 className="flex items-center gap-2 font-heading text-sm font-bold tracking-wider text-tijum-plum uppercase dark:text-foreground">
+                                <ShieldAlert className="size-4 text-tijum-coral" />
+                                <span>
+                                    Customer Protection &amp; Partner
+                                    Reliability ({filterMetadata.range_label})
+                                </span>
+                            </h2>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <Button variant="outline" size="sm" asChild>
+                                    <Link href="/admin/customer-cases">
+                                        Stay Cases Queue
+                                    </Link>
+                                </Button>
+                                <Button variant="outline" size="sm" asChild>
+                                    <Link href="/admin/reliability">
+                                        Partner Reliability View
+                                    </Link>
+                                </Button>
+                            </div>
+                        </div>
+
+                        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                            <StatCard
+                                label="Open Protection Cases"
+                                value={
+                                    customerProtectionMetrics.open_cases_count
+                                }
+                                helperText={`${customerProtectionMetrics.urgent_cases_count} urgent · ${customerProtectionMetrics.overdue_resolution_count} SLA overdue`}
+                                icon={ShieldAlert}
+                            />
+                            <StatCard
+                                label="Confirmed Partner Failures"
+                                value={
+                                    reliabilitySummary?.confirmed_partner_failure_cases ??
+                                    0
+                                }
+                                helperText={`${reliabilitySummary?.properties_with_confirmed_incidents ?? 0} properties with confirmed incidents`}
+                                icon={AlertCircle}
+                            />
+                            <StatCard
+                                label="Partner Cancellations & Relocations"
+                                value={
+                                    (reliabilitySummary?.partner_cancelled_confirmed_stays ??
+                                        0) +
+                                    (reliabilitySummary?.partner_caused_relocations ??
+                                        0)
+                                }
+                                helperText={`${reliabilitySummary?.partner_cancelled_confirmed_stays ?? 0} partner cancels · ${reliabilitySummary?.partner_caused_relocations ?? 0} relocations`}
+                                icon={Building2}
+                            />
+                            <StatCard
+                                label="Pending Review Separations"
+                                value={
+                                    (reliabilitySummary?.unresolved_or_unverified_cases ??
+                                        0) +
+                                    (reliabilitySummary?.pending_no_show_reviews ??
+                                        0)
+                                }
+                                helperText={`${reliabilitySummary?.unresolved_or_unverified_cases ?? 0} unverified cases · ${reliabilitySummary?.pending_no_show_reviews ?? 0} no-show reviews`}
+                                icon={ShieldCheck}
                             />
                         </div>
                     </section>

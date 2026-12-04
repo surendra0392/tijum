@@ -842,6 +842,125 @@ export interface SupportTicketIndexData {
     }[];
 }
 
+export interface PartnerAnalyticsData {
+    filters: {
+        range: string;
+        label: string;
+        timezone: string;
+        from: string;
+        to: string;
+        days: number;
+        granularity: 'daily' | 'weekly' | 'monthly';
+        property_id: number | null;
+    };
+    properties: {
+        id: number;
+        name: string;
+        slug: string;
+        status: string;
+        is_verified: boolean;
+    }[];
+    operations: {
+        confirmed_today_bookings: number;
+        scheduled_arrivals_today: number;
+        today_arrivals: number;
+        upcoming_arrivals_future_7d: number;
+        upcoming_checkins_7_days: number;
+        today_departures: number;
+        in_house_guests: number;
+        active_reservations: number;
+        overdue_arrivals: number;
+        overdue_departures: number;
+        no_shows: number;
+        awaiting_payment: number;
+        confirmed_stays_total: number;
+        unallocated_rooms: number;
+        pending_early_check_ins: number;
+        pending_relocation_offers: number;
+        fulfillment_review_required: number;
+        pending_reviews: number;
+        open_complaints: number;
+        pending_commission_agreements: number;
+    };
+    booking_metrics: {
+        confirmed_bookings: number;
+        upcoming_bookings: number;
+        completed_stays: number;
+        legacy_unrecorded_stays: number;
+        cancelled_after_confirmation: number;
+        customer_cancelled_count: number;
+        partner_cancelled_count: number;
+        other_cancelled_count: number;
+        abandoned_or_expired_attempts: number;
+        confirmed_no_shows: number;
+        duration_mix: {
+            daily: number;
+            weekly: number;
+            monthly: number;
+        };
+        date_basis_note: string;
+    };
+    trend: {
+        granularity: 'daily' | 'weekly' | 'monthly';
+        points: {
+            key: string;
+            label: string;
+            date: string;
+            confirmed_bookings: number;
+            gross_booking_value_minor: number;
+        }[];
+    };
+    financial: {
+        period: {
+            gross_booking_value_minor: number;
+            captured_payments_minor: number;
+            processed_refunds_minor: number;
+            pending_refunds_minor: number;
+            commission_minor: number;
+            commission_gst_minor: number;
+            total_marketplace_deductions_minor: number;
+            net_earnings_minor: number;
+        };
+        settlements: {
+            settled_gross_minor: number;
+            reversed_transfers_minor: number;
+            received_settled_minor: number;
+            draft_minor: number;
+            pending_approval_minor: number;
+            approved_minor: number;
+            transfer_in_progress_minor: number;
+            on_hold_minor: number;
+            failed_minor: number;
+            unsettled_total_minor: number;
+            pending_transfer_pipeline_minor: number;
+            commission_minor: number;
+            commission_gst_minor: number;
+            tds_minor: number;
+            total_statements_count: number;
+        };
+        monthly_settled_earnings_minor: number;
+        reconciliation_note: string;
+    };
+    property_breakdown: {
+        property_id: number;
+        property_name: string;
+        status: string;
+        is_verified: boolean;
+        confirmed_bookings: number;
+        completed_stays: number;
+        in_house_guests: number;
+        gross_booking_value_minor: number;
+        commission_deductions_minor: number;
+        estimated_net_earnings_minor: number;
+        published_review_count: number;
+        average_rating: number | null;
+    }[];
+    rating_summary: {
+        published_review_count: number;
+        average_rating: number | null;
+    };
+}
+
 export interface PartnerDashboardData {
     partner_profile: {
         name: string;
@@ -855,6 +974,9 @@ export interface PartnerDashboardData {
         active_properties: number;
         awaiting_payment: number;
         confirmed_stays: number;
+        confirmed_today_bookings?: number;
+        scheduled_arrivals_today?: number;
+        upcoming_arrivals_future_7d?: number;
         upcoming_checkins_7_days: number;
         today_arrivals: number;
         today_departures: number;
@@ -863,8 +985,13 @@ export interface PartnerDashboardData {
         overdue_arrivals?: number;
         overdue_departures?: number;
         no_shows?: number;
+        unallocated_rooms?: number;
+        pending_early_check_ins?: number;
+        pending_relocation_offers?: number;
+        fulfillment_review_required?: number;
         pending_reviews: number;
         open_complaints: number;
+        pending_commission_agreements?: number;
         unsettled_payout_paise: number;
     };
     property_summary: {
@@ -879,6 +1006,7 @@ export interface PartnerDashboardData {
         account_status_label: string;
         can_publish_properties: boolean;
     };
+    analytics?: PartnerAnalyticsData;
     pending_reservations_count?: number;
     confirmed_reservations_count?: number;
     properties_count?: number;
@@ -1230,12 +1358,32 @@ export interface OwnerCommissionAgreement {
 export interface FinancialSummaryData {
     total_settled_paise: number;
     lifetime_settled_paise?: number;
+    settled_gross_paise?: number;
+    reversed_transfers_paise?: number;
     pending_settlement_paise: number;
     pending_payout_paise?: number;
+    draft_settlement_paise?: number;
+    pending_approval_paise?: number;
+    approved_awaiting_transfer_paise?: number;
+    transfer_in_progress_paise?: number;
     on_hold_paise?: number;
+    failed_transfer_paise?: number;
+    unsettled_total_paise?: number;
+    monthly_settled_earnings_paise?: number;
     settled_count?: number;
     pending_count?: number;
     total_statements_count?: number;
+    period_earnings?: {
+        gross_booking_value_minor: number;
+        captured_payments_minor: number;
+        processed_refunds_minor: number;
+        pending_refunds_minor: number;
+        commission_minor: number;
+        commission_gst_minor: number;
+        total_marketplace_deductions_minor: number;
+        net_earnings_minor: number;
+    };
+    reconciliation_note?: string;
     settlements?: {
         total_settled_amount_minor?: number;
         pending_settlement_amount_minor?: number;
@@ -1305,6 +1453,11 @@ export interface SettlementDetail {
     hold_reason?: string | null;
     provider_status?: string | null;
     provider_transfer_status?: string | null;
+    bank_account_masked?: string | null;
+    bank_name?: string | null;
+    bank_ifsc?: string | null;
+    items_count?: number;
+    line_items_count?: number;
     items?: SettlementLineItem[];
     line_items?: SettlementLineItem[];
 }

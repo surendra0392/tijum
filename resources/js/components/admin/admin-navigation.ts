@@ -193,6 +193,13 @@ export const ADMIN_WORKSPACES: readonly AdminWorkspaceDefinition[] = [
                 matchPrefix: '/admin/properties',
             },
             {
+                label: 'Partner Reliability',
+                href: '/admin/reliability',
+                icon: ShieldAlert,
+                roles: ['super_admin', 'property_verification', 'operations', 'customer_support'],
+                matchPrefix: '/admin/reliability',
+            },
+            {
                 label: 'Partner Verification',
                 href: '/admin/partners',
                 icon: UserCheck,

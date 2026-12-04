@@ -1,4 +1,4 @@
-import { Head, Link, usePage } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import {
     ArrowRight,
     Building2,
@@ -9,16 +9,23 @@ import {
     DoorClosed,
     DoorOpen,
     FileCheck2,
+    Filter,
     MailCheck,
     MessageSquareWarning,
     PlusCircle,
     ShieldCheck,
     Star,
+    TrendingUp,
     Users,
     Wallet,
 } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
 import { CorrectionRequestPanel } from '@/components/owner/onboarding/correction-request-panel';
 import { VerificationStatusPanel } from '@/components/owner/onboarding/verification-status-panel';
+import {
+    BookingTrendChart,
+    type BookingTrendPoint,
+} from '@/components/shared/booking-trend-chart';
 import { InfoPanel, StatCard } from '@/components/shared/info-card';
 import {
     StatusBadge,
@@ -34,6 +41,15 @@ import {
     CardHeader,
     CardTitle,
 } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from '@/components/ui/select';
 import { dashboard } from '@/routes/owner';
 import {
     index as onboardingIndex,
@@ -57,10 +73,125 @@ type OnboardingStep = {
     completed: boolean;
 };
 
+type OwnerAnalyticsPayload = {
+    filters: {
+        range: string;
+        label: string;
+        timezone: string;
+        from: string;
+        to: string;
+        days: number;
+        granularity: 'daily' | 'weekly' | 'monthly';
+        property_id: number | null;
+    };
+    properties: Array<{
+        id: number;
+        name: string;
+        slug: string;
+        status: string;
+        is_verified: boolean;
+    }>;
+    operations: {
+        confirmed_today_bookings: number;
+        scheduled_arrivals_today: number;
+        today_arrivals: number;
+        upcoming_arrivals_future_7d: number;
+        upcoming_checkins_7_days: number;
+        today_departures: number;
+        in_house_guests: number;
+        active_reservations: number;
+        overdue_arrivals: number;
+        overdue_departures: number;
+        no_shows: number;
+        awaiting_payment: number;
+        confirmed_stays_total: number;
+        unallocated_rooms: number;
+        pending_early_check_ins: number;
+        pending_relocation_offers: number;
+        fulfillment_review_required: number;
+        pending_reviews: number;
+        open_complaints: number;
+        pending_commission_agreements: number;
+    };
+    booking_metrics: {
+        confirmed_bookings: number;
+        upcoming_bookings: number;
+        completed_stays: number;
+        legacy_unrecorded_stays: number;
+        cancelled_after_confirmation: number;
+        customer_cancelled_count: number;
+        partner_cancelled_count: number;
+        other_cancelled_count: number;
+        abandoned_or_expired_attempts: number;
+        confirmed_no_shows: number;
+        duration_mix: {
+            daily: number;
+            weekly: number;
+            monthly: number;
+        };
+        date_basis_note: string;
+    };
+    trend: {
+        granularity: 'daily' | 'weekly' | 'monthly';
+        points: BookingTrendPoint[];
+    };
+    financial: {
+        period: {
+            gross_booking_value_minor: number;
+            captured_payments_minor: number;
+            processed_refunds_minor: number;
+            pending_refunds_minor: number;
+            commission_minor: number;
+            commission_gst_minor: number;
+            total_marketplace_deductions_minor: number;
+            net_earnings_minor: number;
+        };
+        settlements: {
+            settled_gross_minor: number;
+            reversed_transfers_minor: number;
+            received_settled_minor: number;
+            draft_minor: number;
+            pending_approval_minor: number;
+            approved_minor: number;
+            transfer_in_progress_minor: number;
+            on_hold_minor: number;
+            failed_minor: number;
+            unsettled_total_minor: number;
+            pending_transfer_pipeline_minor: number;
+            commission_minor: number;
+            commission_gst_minor: number;
+            tds_minor: number;
+            total_statements_count: number;
+        };
+        monthly_settled_earnings_minor: number;
+        reconciliation_note: string;
+    };
+    property_breakdown: Array<{
+        property_id: number;
+        property_name: string;
+        status: string;
+        is_verified: boolean;
+        confirmed_bookings: number;
+        completed_stays: number;
+        in_house_guests: number;
+        gross_booking_value_minor: number;
+        commission_deductions_minor: number;
+        estimated_net_earnings_minor: number;
+        published_review_count: number;
+        average_rating: number | null;
+    }>;
+    rating_summary: {
+        published_review_count: number;
+        average_rating: number | null;
+    };
+};
+
 type OwnerDashboardProps = {
     status?: string;
     operationsSummary?: {
         todayArrivals: number;
+        scheduledArrivalsToday?: number;
+        confirmedTodayBookings?: number;
         todayDepartures: number;
         inHouseGuests: number;
         activeReservations: number;
@@ -71,6 +202,7 @@ type OwnerDashboardProps = {
         overdueDepartures?: number;
         noShowsCount?: number;
     };
+    analytics?: OwnerAnalyticsPayload;
     propertySummary?: {
         propertiesTotal: number;
         verifiedProperties: number;
@@ -108,6 +240,7 @@ const ownerStatusMap: Record<string, SemanticStatus> = {
 export default function OwnerDashboard({
     status,
     operationsSummary,
+    analytics,
     propertySummary = {
         propertiesTotal: 0,
         verifiedProperties: 0,
@@ -134,6 +267,34 @@ export default function OwnerDashboard({
             currency: 'INR',
             maximumFractionDigits: 0,
         }).format(minor / 100);
+
+    const [range, setRange] = useState(
+        analytics?.filters.range ?? 'last_30_days',
+    );
+    const [fromDate, setFromDate] = useState(analytics?.filters.from ?? '');
+    const [toDate, setToDate] = useState(analytics?.filters.to ?? '');
+    const [selectedPropertyId, setSelectedPropertyId] = useState(
+        analytics?.filters.property_id
+            ? String(analytics.filters.property_id)
+            : 'all',
+    );
+
+    const applyAnalyticsFilter = (e?: FormEvent) => {
+        e?.preventDefault();
+        router.get(
+            '/owner/dashboard',
+            {
+                range,
+                from: range === 'custom' ? fromDate : undefined,
+                to: range === 'custom' ? toDate : undefined,
+                property_id:
+                    selectedPropertyId !== 'all'
+                        ? selectedPropertyId
+                        : undefined,
+            },
+            { preserveState: true, preserveScroll: true },
+        );
+    };
 
     const isVerifiedPartner =
         onboarding.accountStatus === 'active' &&
@@ -325,20 +486,601 @@ export default function OwnerDashboard({
                                 />
                             </Link>
 
-                            <Link href="/owner/payouts" className="block transition-opacity hover:opacity-90">
+                            <Link href="/owner/settlements" className="block transition-opacity hover:opacity-90">
                                 <StatCard
                                     label="Unsettled Payouts"
                                     value={formatInr(
                                         operationsSummary.unsettledPayoutMinor,
                                     )}
-                                    helperText="Pending & approved settlements"
+                                    helperText="Draft, review, approved, disbursing & held"
                                     icon={Wallet}
                                     badge={
-                                        <Badge variant="outline">Net Balance</Badge>
+                                        <Badge variant="outline">
+                                            Settlements
+                                        </Badge>
                                     }
                                 />
                             </Link>
                         </div>
+
+                        {analytics && (
+                            <section className="space-y-5">
+                                <Card>
+                                    <CardContent className="p-4">
+                                        <form
+                                            onSubmit={applyAnalyticsFilter}
+                                            className="flex flex-wrap items-end justify-between gap-3"
+                                        >
+                                            <div className="space-y-0.5">
+                                                <div className="flex items-center gap-2 font-heading text-sm font-bold text-tijum-plum dark:text-foreground">
+                                                    <TrendingUp className="size-4 text-tijum-coral" />
+                                                    <span>
+                                                        Booking &amp; Financial
+                                                        Analytics
+                                                    </span>
+                                                    <Badge
+                                                        variant="outline"
+                                                        className="text-[11px]"
+                                                    >
+                                                        {analytics.filters.label}{' '}
+                                                        ({analytics.filters.from}{' '}
+                                                        to {analytics.filters.to}{' '}
+                                                        IST)
+                                                    </Badge>
+                                                </div>
+                                                <p className="text-xs text-muted-foreground">
+                                                    {
+                                                        analytics
+                                                            .booking_metrics
+                                                            .date_basis_note
+                                                    }
+                                                </p>
+                                            </div>
+
+                                            <div className="flex flex-wrap items-end gap-2.5">
+                                                <div className="min-w-[140px] space-y-1">
+                                                    <Label
+                                                        htmlFor="owner-range"
+                                                        className="text-[11px] font-semibold uppercase"
+                                                    >
+                                                        Period (IST)
+                                                    </Label>
+                                                    <Select
+                                                        value={range}
+                                                        onValueChange={setRange}
+                                                    >
+                                                        <SelectTrigger
+                                                            id="owner-range"
+                                                            size="sm"
+                                                            className="text-xs"
+                                                        >
+                                                            <SelectValue />
+                                                        </SelectTrigger>
+                                                        <SelectContent>
+                                                            <SelectItem value="today">
+                                                                Today (IST)
+                                                            </SelectItem>
+                                                            <SelectItem value="last_7_days">
+                                                                Last 7 Days
+                                                            </SelectItem>
+                                                            <SelectItem value="last_30_days">
+                                                                Last 30 Days
+                                                            </SelectItem>
+                                                            <SelectItem value="this_month">
+                                                                This Month
+                                                            </SelectItem>
+                                                            <SelectItem value="last_month">
+                                                                Last Month
+                                                            </SelectItem>
+                                                            <SelectItem value="custom">
+                                                                Custom Range
+                                                            </SelectItem>
+                                                        </SelectContent>
+                                                    </Select>
+                                                </div>
+
+                                                {range === 'custom' && (
+                                                    <>
+                                                        <div className="space-y-1">
+                                                            <Label
+                                                                htmlFor="owner-from"
+                                                                className="text-[11px] font-semibold uppercase"
+                                                            >
+                                                                From
+                                                            </Label>
+                                                            <Input
+                                                                id="owner-from"
+                                                                type="date"
+                                                                value={fromDate}
+                                                                onChange={(e) =>
+                                                                    setFromDate(
+                                                                        e.target
+                                                                            .value,
+                                                                    )
+                                                                }
+                                                                className="h-8 text-xs"
+                                                            />
+                                                        </div>
+                                                        <div className="space-y-1">
+                                                            <Label
+                                                                htmlFor="owner-to"
+                                                                className="text-[11px] font-semibold uppercase"
+                                                            >
+                                                                To
+                                                            </Label>
+                                                            <Input
+                                                                id="owner-to"
+                                                                type="date"
+                                                                value={toDate}
+                                                                onChange={(e) =>
+                                                                    setToDate(
+                                                                        e.target
+                                                                            .value,
+                                                                    )
+                                                                }
+                                                                className="h-8 text-xs"
+                                                            />
+                                                        </div>
+                                                    </>
+                                                )}
+
+                                                {analytics.properties.length >
+                                                    1 && (
+                                                    <div className="min-w-[175px] space-y-1">
+                                                        <Label
+                                                            htmlFor="owner-property"
+                                                            className="text-[11px] font-semibold uppercase"
+                                                        >
+                                                            Property Scope
+                                                        </Label>
+                                                        <Select
+                                                            value={
+                                                                selectedPropertyId
+                                                            }
+                                                            onValueChange={
+                                                                setSelectedPropertyId
+                                                            }
+                                                        >
+                                                            <SelectTrigger
+                                                                id="owner-property"
+                                                                size="sm"
+                                                                className="text-xs"
+                                                            >
+                                                                <SelectValue />
+                                                            </SelectTrigger>
+                                                            <SelectContent>
+                                                                <SelectItem value="all">
+                                                                    All Properties
+                                                                    (
+                                                                    {
+                                                                        analytics
+                                                                            .properties
+                                                                            .length
+                                                                    }
+                                                                    )
+                                                                </SelectItem>
+                                                                {analytics.properties.map(
+                                                                    (p) => (
+                                                                        <SelectItem
+                                                                            key={
+                                                                                p.id
+                                                                            }
+                                                                            value={String(
+                                                                                p.id,
+                                                                            )}
+                                                                        >
+                                                                            {
+                                                                                p.name
+                                                                            }
+                                                                        </SelectItem>
+                                                                    ),
+                                                                )}
+                                                            </SelectContent>
+                                                        </Select>
+                                                    </div>
+                                                )}
+
+                                                <Button
+                                                    type="submit"
+                                                    size="sm"
+                                                    variant="plum"
+                                                >
+                                                    <Filter className="size-3.5" />
+                                                    <span>Apply</span>
+                                                </Button>
+                                            </div>
+                                        </form>
+                                    </CardContent>
+                                </Card>
+
+                                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                                    <StatCard
+                                        label="Confirmed Bookings (Period)"
+                                        value={String(
+                                            analytics.booking_metrics
+                                                .confirmed_bookings,
+                                        )}
+                                        helperText={`${analytics.operations.confirmed_today_bookings} confirmed today · ${analytics.booking_metrics.upcoming_bookings} upcoming`}
+                                        icon={CalendarDays}
+                                    />
+                                    <StatCard
+                                        label="Completed & Cancelled Stays"
+                                        value={`${analytics.booking_metrics.completed_stays} completed`}
+                                        helperText={`${analytics.booking_metrics.cancelled_after_confirmation} post-confirm cancels (${analytics.booking_metrics.abandoned_or_expired_attempts} unpaid expired)`}
+                                        icon={ClipboardCheck}
+                                    />
+                                    <StatCard
+                                        label="Period Partner Net Earnings"
+                                        value={formatInr(
+                                            analytics.financial.period
+                                                .net_earnings_minor,
+                                        )}
+                                        helperText={`Gross ${formatInr(analytics.financial.period.gross_booking_value_minor)} · Fees ${formatInr(analytics.financial.period.total_marketplace_deductions_minor)}`}
+                                        icon={Wallet}
+                                    />
+                                    <StatCard
+                                        label="Monthly Settled Payout (IST)"
+                                        value={formatInr(
+                                            analytics.financial
+                                                .monthly_settled_earnings_minor,
+                                        )}
+                                        helperText={
+                                            analytics.rating_summary
+                                                .average_rating !==
+                                            null
+                                                ? `Rating ${analytics.rating_summary.average_rating.toFixed(1)}★ (${analytics.rating_summary.published_review_count} reviews)`
+                                                : 'No published reviews yet'
+                                        }
+                                        icon={Star}
+                                    />
+                                </div>
+
+                                <div className="grid gap-4 lg:grid-cols-3">
+                                    <Card className="lg:col-span-2">
+                                        <CardHeader className="pb-2">
+                                            <CardTitle className="font-heading text-base font-bold text-tijum-plum dark:text-foreground">
+                                                Booking &amp; Gross Value Trend
+                                            </CardTitle>
+                                            <CardDescription className="text-xs">
+                                                Grouped{' '}
+                                                {analytics.trend.granularity} by
+                                                payment confirmation date in
+                                                Asia/Kolkata (IST).
+                                            </CardDescription>
+                                        </CardHeader>
+                                        <CardContent>
+                                            <BookingTrendChart
+                                                series={analytics.trend.points}
+                                                granularity={
+                                                    analytics.trend.granularity
+                                                }
+                                            />
+                                        </CardContent>
+                                    </Card>
+
+                                    <Card>
+                                        <CardHeader className="pb-2">
+                                            <CardTitle className="font-heading text-base font-bold text-tijum-plum dark:text-foreground">
+                                                Stay Duration &amp; Outcomes
+                                            </CardTitle>
+                                            <CardDescription className="text-xs">
+                                                Confirmed stay durations and
+                                                fulfillment readiness.
+                                            </CardDescription>
+                                        </CardHeader>
+                                        <CardContent className="space-y-3 text-xs tabular-nums">
+                                            {(
+                                                [
+                                                    {
+                                                        label: 'Daily (1–6 nights)',
+                                                        count: analytics
+                                                            .booking_metrics
+                                                            .duration_mix.daily,
+                                                    },
+                                                    {
+                                                        label: 'Weekly (7–27 nights)',
+                                                        count: analytics
+                                                            .booking_metrics
+                                                            .duration_mix
+                                                            .weekly,
+                                                    },
+                                                    {
+                                                        label: 'Monthly (28+ nights)',
+                                                        count: analytics
+                                                            .booking_metrics
+                                                            .duration_mix
+                                                            .monthly,
+                                                    },
+                                                ] as const
+                                            ).map((item) => {
+                                                const total = Math.max(
+                                                    1,
+                                                    analytics.booking_metrics
+                                                        .confirmed_bookings,
+                                                );
+                                                const pct = Math.round(
+                                                    (item.count / total) * 100,
+                                                );
+                                                return (
+                                                    <div
+                                                        key={item.label}
+                                                        className="space-y-1"
+                                                    >
+                                                        <div className="flex justify-between">
+                                                            <span className="text-muted-foreground">
+                                                                {item.label}
+                                                            </span>
+                                                            <span className="font-semibold text-tijum-plum dark:text-foreground">
+                                                                {item.count} (
+                                                                {pct}%)
+                                                            </span>
+                                                        </div>
+                                                        <div className="h-2 overflow-hidden rounded-full bg-tijum-cream dark:bg-muted">
+                                                            <div
+                                                                className="h-full rounded-full bg-tijum-coral"
+                                                                style={{
+                                                                    width: `${Math.min(100, pct)}%`,
+                                                                }}
+                                                            />
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+
+                                            <div className="space-y-1 border-t border-tijum-surface/70 pt-3 text-[11px] text-muted-foreground dark:border-border">
+                                                <div className="flex justify-between">
+                                                    <span>
+                                                        Unallocated Upcoming
+                                                        Rooms
+                                                    </span>
+                                                    <strong className="text-foreground">
+                                                        {
+                                                            analytics.operations
+                                                                .unallocated_rooms
+                                                        }
+                                                    </strong>
+                                                </div>
+                                                <div className="flex justify-between">
+                                                    <span>
+                                                        Early Check-in Requests
+                                                    </span>
+                                                    <strong className="text-foreground">
+                                                        {
+                                                            analytics.operations
+                                                                .pending_early_check_ins
+                                                        }
+                                                    </strong>
+                                                </div>
+                                                <div className="flex justify-between">
+                                                    <span>
+                                                        Guest Cancelled / Partner
+                                                        Cancelled
+                                                    </span>
+                                                    <strong className="text-foreground">
+                                                        {
+                                                            analytics
+                                                                .booking_metrics
+                                                                .customer_cancelled_count
+                                                        }{' '}
+                                                        /{' '}
+                                                        {
+                                                            analytics
+                                                                .booking_metrics
+                                                                .partner_cancelled_count
+                                                        }
+                                                    </strong>
+                                                </div>
+                                            </div>
+                                        </CardContent>
+                                    </Card>
+                                </div>
+
+                                <div className="grid gap-4 lg:grid-cols-2">
+                                    <Card>
+                                        <CardHeader className="pb-2">
+                                            <div className="flex items-center justify-between">
+                                                <CardTitle className="font-heading text-base font-bold text-tijum-plum dark:text-foreground">
+                                                    Financial &amp; Settlement
+                                                    Reconciliation
+                                                </CardTitle>
+                                                <Button
+                                                    variant="outline"
+                                                    size="sm"
+                                                    asChild
+                                                >
+                                                    <Link href="/owner/settlements">
+                                                        View Statements
+                                                    </Link>
+                                                </Button>
+                                            </div>
+                                            <CardDescription className="text-xs">
+                                                {
+                                                    analytics.financial
+                                                        .reconciliation_note
+                                                }
+                                            </CardDescription>
+                                        </CardHeader>
+                                        <CardContent className="grid grid-cols-2 gap-3 text-xs tabular-nums sm:grid-cols-3">
+                                            <div className="rounded-xl border border-tijum-surface/80 bg-tijum-cream/30 p-3 dark:border-border dark:bg-muted/35">
+                                                <p className="text-[11px] text-muted-foreground">
+                                                    Captured Payments
+                                                </p>
+                                                <p className="mt-0.5 font-heading font-bold text-tijum-plum dark:text-foreground">
+                                                    {formatInr(
+                                                        analytics.financial
+                                                            .period
+                                                            .captured_payments_minor,
+                                                    )}
+                                                </p>
+                                            </div>
+                                            <div className="rounded-xl border border-tijum-surface/80 bg-tijum-cream/30 p-3 dark:border-border dark:bg-muted/35">
+                                                <p className="text-[11px] text-muted-foreground">
+                                                    Commission + GST
+                                                </p>
+                                                <p className="mt-0.5 font-heading font-bold text-amber-800 dark:text-amber-300">
+                                                    {formatInr(
+                                                        analytics.financial
+                                                            .period
+                                                            .total_marketplace_deductions_minor,
+                                                    )}
+                                                </p>
+                                            </div>
+                                            <div className="rounded-xl border border-tijum-surface/80 bg-tijum-cream/30 p-3 dark:border-border dark:bg-muted/35">
+                                                <p className="text-[11px] text-muted-foreground">
+                                                    Refunds (Done / Pending)
+                                                </p>
+                                                <p className="mt-0.5 font-heading font-bold text-red-700 dark:text-red-400">
+                                                    {formatInr(
+                                                        analytics.financial
+                                                            .period
+                                                            .processed_refunds_minor,
+                                                    )}{' '}
+                                                    /{' '}
+                                                    {formatInr(
+                                                        analytics.financial
+                                                            .period
+                                                            .pending_refunds_minor,
+                                                    )}
+                                                </p>
+                                            </div>
+                                            <div className="rounded-xl border border-tijum-surface/80 bg-tijum-cream/30 p-3 dark:border-border dark:bg-muted/35">
+                                                <p className="text-[11px] text-muted-foreground">
+                                                    Settled Received (Net)
+                                                </p>
+                                                <p className="mt-0.5 font-heading font-bold text-emerald-800 dark:text-emerald-300">
+                                                    {formatInr(
+                                                        analytics.financial
+                                                            .settlements
+                                                            .received_settled_minor,
+                                                    )}
+                                                </p>
+                                            </div>
+                                            <div className="rounded-xl border border-tijum-surface/80 bg-tijum-cream/30 p-3 dark:border-border dark:bg-muted/35">
+                                                <p className="text-[11px] text-muted-foreground">
+                                                    Transfer Pending
+                                                </p>
+                                                <p className="mt-0.5 font-heading font-bold text-tijum-coral">
+                                                    {formatInr(
+                                                        analytics.financial
+                                                            .settlements
+                                                            .transfer_in_progress_minor,
+                                                    )}
+                                                </p>
+                                            </div>
+                                            <div className="rounded-xl border border-tijum-surface/80 bg-tijum-cream/30 p-3 dark:border-border dark:bg-muted/35">
+                                                <p className="text-[11px] text-muted-foreground">
+                                                    On Hold / Reversed
+                                                </p>
+                                                <p className="mt-0.5 font-heading font-bold text-tijum-plum dark:text-foreground">
+                                                    {formatInr(
+                                                        analytics.financial
+                                                            .settlements
+                                                            .on_hold_minor,
+                                                    )}{' '}
+                                                    /{' '}
+                                                    {formatInr(
+                                                        analytics.financial
+                                                            .settlements
+                                                            .reversed_transfers_minor,
+                                                    )}
+                                                </p>
+                                            </div>
+                                        </CardContent>
+                                    </Card>
+
+                                    <Card>
+                                        <CardHeader className="pb-2">
+                                            <div className="flex items-center justify-between">
+                                                <CardTitle className="font-heading text-base font-bold text-tijum-plum dark:text-foreground">
+                                                    Property Performance
+                                                    Breakdown
+                                                </CardTitle>
+                                                <Button
+                                                    variant="outline"
+                                                    size="sm"
+                                                    asChild
+                                                >
+                                                    <Link href="/owner/reviews">
+                                                        Reviews (
+                                                        {
+                                                            operationsSummary.pendingReviews
+                                                        }{' '}
+                                                        to reply)
+                                                    </Link>
+                                                </Button>
+                                            </div>
+                                            <CardDescription className="text-xs">
+                                                Confirmed volume and verified
+                                                net earnings per property in
+                                                this period.
+                                            </CardDescription>
+                                        </CardHeader>
+                                        <CardContent className="p-0">
+                                            {analytics.property_breakdown
+                                                .length === 0 ? (
+                                                <div className="p-6 text-center text-xs text-muted-foreground">
+                                                    No properties registered yet.
+                                                </div>
+                                            ) : (
+                                                <div className="overflow-x-auto">
+                                                    <table className="w-full text-left text-xs tabular-nums">
+                                                        <thead className="border-y border-tijum-surface bg-tijum-cream/35 text-[11px] font-semibold uppercase dark:border-border dark:bg-muted/35">
+                                                            <tr>
+                                                                <th className="px-4 py-2.5">
+                                                                    Property
+                                                                </th>
+                                                                <th className="px-3 py-2.5 text-right">
+                                                                    Bookings
+                                                                </th>
+                                                                <th className="px-3 py-2.5 text-right">
+                                                                    Net Earnings
+                                                                </th>
+                                                                <th className="px-4 py-2.5 text-right">
+                                                                    Rating
+                                                                </th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody className="divide-y divide-tijum-surface/70 dark:divide-border">
+                                                            {analytics.property_breakdown.map(
+                                                                (row) => (
+                                                                    <tr
+                                                                        key={
+                                                                            row.property_id
+                                                                        }
+                                                                    >
+                                                                        <td className="px-4 py-2.5 font-medium text-tijum-plum dark:text-foreground">
+                                                                            {
+                                                                                row.property_name
+                                                                            }
+                                                                        </td>
+                                                                        <td className="px-3 py-2.5 text-right">
+                                                                            {
+                                                                                row.confirmed_bookings
+                                                                            }
+                                                                        </td>
+                                                                        <td className="px-3 py-2.5 text-right font-semibold text-emerald-800 dark:text-emerald-300">
+                                                                            {formatInr(
+                                                                                row.estimated_net_earnings_minor,
+                                                                            )}
+                                                                        </td>
+                                                                        <td className="px-4 py-2.5 text-right text-muted-foreground">
+                                                                            {row.average_rating !==
+                                                                            null
+                                                                                ? `${row.average_rating.toFixed(1)}★ (${row.published_review_count})`
+                                                                                : '—'}
+                                                                        </td>
+                                                                    </tr>
+                                                                ),
+                                                            )}
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            )}
+                                        </CardContent>
+                                    </Card>
+                                </div>
+                            </section>
+                        )}
 
                         {(operationsSummary.pendingReviews > 0 ||
                             operationsSummary.openComplaints > 0) && (

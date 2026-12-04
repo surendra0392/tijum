@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
     ActivityIndicator,
     RefreshControl,
@@ -44,7 +44,10 @@ function formatSettlementDate(raw?: string | null): string {
 const TABS = [
     { id: 'all', label: 'All' },
     { id: 'settled', label: 'Settled' },
-    { id: 'pending', label: 'Pending' },
+    { id: 'transfer_pending', label: 'Disbursing' },
+    { id: 'approved', label: 'Approved' },
+    { id: 'on_hold', label: 'On Hold' },
+    { id: 'failed', label: 'Failed' },
 ];
 
 export default function PartnerSettlementsScreen() {
@@ -54,11 +57,48 @@ export default function PartnerSettlementsScreen() {
     const [settlements, setSettlements] = useState<SettlementDetail[]>([]);
     const [summary, setSummary] = useState<OwnerFinancialSummary | null>(null);
     const [activeTab, setActiveTab] = useState('all');
+    const [currentPage, setCurrentPage] = useState(1);
+    const [lastPage, setLastPage] = useState(1);
     const [loading, setLoading] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
     const isGuest = !token || authState !== 'owner_authenticated';
+
+    const loadFinances = useCallback(async (page = 1) => {
+        try {
+            if (page === 1) {
+                setLoading(true);
+            }
+            setErrorMessage(null);
+            const [res, sumRes] = await Promise.all([
+                OwnerApi.getSettlements(page, {
+                    status: activeTab !== 'all' ? activeTab : undefined,
+                }),
+                page === 1
+                    ? OwnerApi.getFinancialSummary().catch(() => null)
+                    : Promise.resolve(null),
+            ]);
+            const incoming = res.data ?? [];
+            setSettlements((prev) =>
+                page === 1 ? incoming : [...prev, ...incoming],
+            );
+            setCurrentPage(res.meta?.current_page ?? page);
+            setLastPage(res.meta?.last_page ?? 1);
+            if (sumRes?.data) {
+                setSummary(sumRes.data);
+            }
+        } catch {
+            if (page === 1) {
+                setErrorMessage(
+                    'Unable to load your settlements. Please try again.',
+                );
+                setSettlements([]);
+            }
+        } finally {
+            setLoading(false);
+        }
+    }, [activeTab]);
 
     useEffect(() => {
         if (isGuest) {
@@ -68,44 +108,11 @@ export default function PartnerSettlementsScreen() {
             return;
         }
         if (isFocused) {
-            void loadFinances();
+            void loadFinances(1);
         }
-    }, [isGuest, isFocused, sessionEpoch]);
+    }, [isGuest, isFocused, sessionEpoch, loadFinances]);
 
-    const loadFinances = async () => {
-        try {
-            setLoading(true);
-            setErrorMessage(null);
-            const [res, sumRes] = await Promise.all([
-                OwnerApi.getSettlements(),
-                OwnerApi.getFinancialSummary().catch(() => null),
-            ]);
-            if (res.data && res.data.length > 0) {
-                setSettlements(res.data);
-            } else {
-                setSettlements([]);
-            }
-            if (sumRes?.data) {
-                setSummary(sumRes.data);
-            }
-        } catch {
-            setErrorMessage(
-                'Unable to load your settlements. Please try again.',
-            );
-            setSettlements([]);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const filteredSettlements = settlements.filter((h: SettlementDetail) => {
-        const st = (h.status || '').toLowerCase();
-        const isSettledStatus =
-            st === 'settled' || st === 'completed' || st === 'processed';
-        if (activeTab === 'settled') return isSettledStatus;
-        if (activeTab === 'pending') return !isSettledStatus;
-        return true;
-    });
+    const filteredSettlements = settlements;
 
     if (!token || authState !== 'owner_authenticated') {
         return (
@@ -136,36 +143,37 @@ export default function PartnerSettlementsScreen() {
     return (
         <SafeAreaView style={styles.container}>
             {errorMessage ? (
-                <View style={styles.errorContainer}>
-                    <AlertCircle size={48} color={Colors.coral} />
-                    <Text style={styles.errorTitle}>
-                        Unable to Load Settlements
-                    </Text>
-                    <Text style={styles.errorSubtitle}>{errorMessage}</Text>
-                    <TouchableOpacity
-                        style={styles.retryBtn}
-                        onPress={loadFinances}
-                    >
-                        <Text style={styles.retryBtnText}>Try Again</Text>
-                    </TouchableOpacity>
+                <View style={{ flex: 1 }}>
+                    <View style={styles.plumHeader}>
+                        <View style={styles.headerTopRow}>
+                            <TouchableOpacity
+                                onPress={() => router.back()}
+                                activeOpacity={0.8}
+                            >
+                                <ChevronLeft size={24} color={Colors.white} />
+                            </TouchableOpacity>
+                            <Text style={styles.headerTitle}>Settlements</Text>
+                            <View style={{ width: 24 }} />
+                        </View>
+                    </View>
+                    <View style={styles.errorContainer}>
+                        <AlertCircle size={48} color={Colors.coral} />
+                        <Text style={styles.errorTitle}>
+                            Unable to Load Settlements
+                        </Text>
+                        <Text style={styles.errorSubtitle}>{errorMessage}</Text>
+                        <TouchableOpacity
+                            style={styles.retryBtn}
+                            onPress={() => void loadFinances(1)}
+                        >
+                            <Text style={styles.retryBtnText}>Try Again</Text>
+                        </TouchableOpacity>
+                    </View>
                 </View>
             ) : loading ? (
                 <View style={styles.loadingContainer}>
                     <ActivityIndicator size="large" color={Colors.deepPlum} />
                 </View>
-            ) : settlements.length === 0 ? (
-                <SafeAreaView style={styles.container}>
-                    <View style={styles.emptyContainer}>
-                        <Wallet size={48} color={Colors.gray400} />
-                        <Text style={styles.emptyTitle}>
-                            No Settlements Yet
-                        </Text>
-                        <Text style={styles.emptySubtitle}>
-                            Your settlement history will appear here once
-                            payouts are processed.
-                        </Text>
-                    </View>
-                </SafeAreaView>
             ) : (
                 <ScrollView
                     showsVerticalScrollIndicator={false}
@@ -177,7 +185,7 @@ export default function PartnerSettlementsScreen() {
                                 if (!isGuest) {
                                     setRefreshing(true);
                                     setErrorMessage(null);
-                                    void loadFinances().then(() =>
+                                    void loadFinances(1).then(() =>
                                         setRefreshing(false),
                                     );
                                 }
@@ -285,7 +293,11 @@ export default function PartnerSettlementsScreen() {
                             <Text style={styles.historyHeading}>
                                 Settlement History
                             </Text>
-                            <View style={styles.historyTabsRow}>
+                            <ScrollView
+                                horizontal
+                                showsHorizontalScrollIndicator={false}
+                                contentContainerStyle={styles.historyTabsRow}
+                            >
                                 {TABS.map((tab) => {
                                     const isSelected = activeTab === tab.id;
                                     return (
@@ -310,8 +322,20 @@ export default function PartnerSettlementsScreen() {
                                         </TouchableOpacity>
                                     );
                                 })}
-                            </View>
+                            </ScrollView>
                         </View>
+
+                        {filteredSettlements.length === 0 ? (
+                            <View style={styles.emptyContainer}>
+                                <Wallet size={42} color={Colors.gray400} />
+                                <Text style={styles.emptyTitle}>
+                                    No Matching Settlements
+                                </Text>
+                                <Text style={styles.emptySubtitle}>
+                                    Statements will appear here once stays complete checkout review.
+                                </Text>
+                            </View>
+                        ) : null}
 
                         {filteredSettlements.map((item) => {
                             const netMinor =
@@ -417,6 +441,15 @@ export default function PartnerSettlementsScreen() {
                                 </TouchableOpacity>
                             );
                         })}
+
+                        {currentPage < lastPage ? (
+                            <TouchableOpacity
+                                style={[styles.retryBtn, { alignSelf: 'center', marginTop: Spacing.md }]}
+                                onPress={() => void loadFinances(currentPage + 1)}
+                            >
+                                <Text style={styles.retryBtnText}>Load Older Statements</Text>
+                            </TouchableOpacity>
+                        ) : null}
                     </View>
                 </ScrollView>
             )}

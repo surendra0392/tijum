@@ -144,6 +144,75 @@ type AdminPropertyShowProps = {
         can_manage_status: boolean;
         can_suspend: boolean;
     };
+    reliability?: {
+        period: {
+            range: string;
+            label: string;
+            from: string;
+            to: string;
+        };
+        metrics: {
+            assessed_bookings: number;
+            verified_honored_stays: number;
+            legacy_unrecorded_stays: number;
+            reliable_outcome_denominator: number;
+            honored_rate_percent: number | null;
+            honored_rate_display: string;
+            partner_cancelled_count: number;
+            customer_cancellations: number;
+            confirmed_customer_no_shows: number;
+            pending_no_show_reviews: number;
+            pending_fulfillment_reviews: number;
+            overturned_no_shows: number;
+            total_relocations: number;
+            partner_caused_relocations: number;
+            relocation_subsidy_minor: number;
+            confirmed_partner_failure_cases: number;
+            confirmed_food_complaints: number;
+            confirmed_accommodation_failures: number;
+            unresolved_cases: number;
+            confirmed_partner_failures: number;
+        };
+        rating_summary: {
+            published_review_count: number;
+            average_rating: number | null;
+            cleanliness_average: number | null;
+            food_average: number | null;
+            communication_average: number | null;
+            value_average: number | null;
+        };
+        recent_cases: Array<{
+            id: number;
+            case_reference: string;
+            booking_reference: string | null;
+            category_label: string;
+            status_label: string;
+            priority_label: string;
+            fault_attribution: string;
+            fault_attribution_label: string;
+            fault_verified_by: string | null;
+            fault_verified_at: string | null;
+            created_at: string | null;
+        }>;
+        recent_partner_cancellations: Array<{
+            id: number;
+            booking_reference: string;
+            stay_dates: string;
+            was_confirmed: boolean;
+            cancelled_at: string | null;
+            reason: string | null;
+        }>;
+        recent_relocations: Array<{
+            id: number;
+            status_label: string;
+            source_booking_reference: string | null;
+            destination_property_name: string | null;
+            case_reference: string | null;
+            is_partner_caused: boolean;
+            attribution_label: string;
+            created_at: string | null;
+        }>;
+    };
     status?: string;
 };
 
@@ -369,6 +438,7 @@ export default function AdminPropertyShow({
     timingRules,
     reviewers,
     permissions,
+    reliability,
     status,
 }: AdminPropertyShowProps) {
     const [startingReview, setStartingReview] = useState(false);
@@ -835,6 +905,19 @@ export default function AdminPropertyShow({
                                 >
                                     Events ({events.length})
                                 </TabsTrigger>
+                                {reliability && (
+                                    <TabsTrigger
+                                        value="reliability"
+                                        className="tabular-nums"
+                                    >
+                                        Reliability &amp; Incidents (
+                                        {
+                                            reliability.metrics
+                                                .confirmed_partner_failures
+                                        }
+                                        )
+                                    </TabsTrigger>
+                                )}
                             </TabsList>
 
                             <TabsContent value="overview" className="space-y-6">
@@ -1594,6 +1677,219 @@ export default function AdminPropertyShow({
                                     </CardContent>
                                 </Card>
                             </TabsContent>
+
+                            {reliability && (
+                                <TabsContent
+                                    value="reliability"
+                                    className="space-y-6"
+                                >
+                                    <Card>
+                                        <CardHeader>
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <div>
+                                                    <CardTitle className="font-heading text-base font-bold text-tijum-plum dark:text-foreground">
+                                                        Property Reliability
+                                                        Summary (
+                                                        {
+                                                            reliability.period
+                                                                .label
+                                                        }
+                                                        )
+                                                    </CardTitle>
+                                                    <CardDescription className="text-xs">
+                                                        Factual fulfillment,
+                                                        confirmed case faults,
+                                                        and excluded
+                                                        guest-side events (
+                                                        {
+                                                            reliability.period
+                                                                .from
+                                                        }{' '}
+                                                        to{' '}
+                                                        {reliability.period.to}{' '}
+                                                        IST).
+                                                    </CardDescription>
+                                                </div>
+                                                <Button
+                                                    variant="outline"
+                                                    size="sm"
+                                                    asChild
+                                                >
+                                                    <Link href="/admin/reliability">
+                                                        All Properties Telemetry
+                                                    </Link>
+                                                </Button>
+                                            </div>
+                                        </CardHeader>
+                                        <CardContent className="space-y-4">
+                                            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                                                <div className="rounded-xl border border-tijum-surface/80 bg-tijum-cream/35 p-3 text-xs dark:border-border dark:bg-muted/35">
+                                                    <p className="text-muted-foreground">
+                                                        Verified Honored Stays
+                                                    </p>
+                                                    <p className="mt-1 font-heading text-base font-bold tabular-nums text-tijum-plum dark:text-foreground">
+                                                        {
+                                                            reliability.metrics
+                                                                .honored_rate_display
+                                                        }
+                                                    </p>
+                                                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                                        {
+                                                            reliability.metrics
+                                                                .legacy_unrecorded_stays
+                                                        }{' '}
+                                                        legacy unrecorded
+                                                    </p>
+                                                </div>
+                                                <div className="rounded-xl border border-tijum-surface/80 bg-tijum-cream/35 p-3 text-xs dark:border-border dark:bg-muted/35">
+                                                    <p className="text-muted-foreground">
+                                                        Confirmed Partner Faults
+                                                    </p>
+                                                    <p className="mt-1 font-heading text-base font-bold tabular-nums text-tijum-plum dark:text-foreground">
+                                                        {
+                                                            reliability.metrics
+                                                                .confirmed_partner_failures
+                                                        }
+                                                    </p>
+                                                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                                        {
+                                                            reliability.metrics
+                                                                .partner_cancelled_count
+                                                        }{' '}
+                                                        partner cancels ·{' '}
+                                                        {
+                                                            reliability.metrics
+                                                                .confirmed_partner_failure_cases
+                                                        }{' '}
+                                                        cases
+                                                    </p>
+                                                </div>
+                                                <div className="rounded-xl border border-tijum-surface/80 bg-tijum-cream/35 p-3 text-xs dark:border-border dark:bg-muted/35">
+                                                    <p className="text-muted-foreground">
+                                                        Unresolved / Relocations
+                                                    </p>
+                                                    <p className="mt-1 font-heading text-base font-bold tabular-nums text-tijum-plum dark:text-foreground">
+                                                        {
+                                                            reliability.metrics
+                                                                .unresolved_cases
+                                                        }{' '}
+                                                        open ·{' '}
+                                                        {
+                                                            reliability.metrics
+                                                                .partner_caused_relocations
+                                                        }{' '}
+                                                        reloc
+                                                    </p>
+                                                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                                        {
+                                                            reliability.metrics
+                                                                .pending_no_show_reviews
+                                                        }{' '}
+                                                        pending no-show reviews
+                                                    </p>
+                                                </div>
+                                                <div className="rounded-xl border border-tijum-surface/80 bg-tijum-cream/35 p-3 text-xs dark:border-border dark:bg-muted/35">
+                                                    <p className="text-muted-foreground">
+                                                        Guest Rating &amp;
+                                                        Excluded
+                                                    </p>
+                                                    <p className="mt-1 font-heading text-base font-bold tabular-nums text-tijum-plum dark:text-foreground">
+                                                        {reliability
+                                                            .rating_summary
+                                                            .average_rating !==
+                                                        null
+                                                            ? `${reliability.rating_summary.average_rating.toFixed(1)}★ (${reliability.rating_summary.published_review_count})`
+                                                            : 'No reviews'}
+                                                    </p>
+                                                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                                        Excluded:{' '}
+                                                        {
+                                                            reliability.metrics
+                                                                .customer_cancellations
+                                                        }{' '}
+                                                        guest cancels,{' '}
+                                                        {
+                                                            reliability.metrics
+                                                                .confirmed_customer_no_shows
+                                                        }{' '}
+                                                        no-shows
+                                                    </p>
+                                                </div>
+                                            </div>
+
+                                            <div className="space-y-2">
+                                                <h4 className="font-heading text-xs font-bold uppercase tracking-wider text-tijum-plum dark:text-foreground">
+                                                    Recent Customer Protection
+                                                    Cases
+                                                </h4>
+                                                {reliability.recent_cases
+                                                    .length === 0 ? (
+                                                    <p className="text-xs text-muted-foreground">
+                                                        No customer protection
+                                                        cases recorded for this
+                                                        property.
+                                                    </p>
+                                                ) : (
+                                                    <div className="divide-y divide-border rounded-xl border border-border">
+                                                        {reliability.recent_cases.map(
+                                                            (c) => (
+                                                                <div
+                                                                    key={c.id}
+                                                                    className="flex flex-wrap items-center justify-between gap-2 p-3 text-xs"
+                                                                >
+                                                                    <div>
+                                                                        <Link
+                                                                            href={`/admin/customer-cases/${c.case_reference}`}
+                                                                            className="font-mono font-bold text-tijum-coral hover:underline"
+                                                                        >
+                                                                            {
+                                                                                c.case_reference
+                                                                            }
+                                                                        </Link>
+                                                                        <span className="ml-2 font-medium">
+                                                                            {
+                                                                                c.category_label
+                                                                            }
+                                                                        </span>
+                                                                        {c.booking_reference && (
+                                                                            <span className="ml-2 text-muted-foreground">
+                                                                                (
+                                                                                {
+                                                                                    c.booking_reference
+                                                                                }
+                                                                                )
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                                        <Badge variant="outline">
+                                                                            {
+                                                                                c.status_label
+                                                                            }
+                                                                        </Badge>
+                                                                        <Badge
+                                                                            variant={
+                                                                                c.fault_attribution ===
+                                                                                'partner_confirmed'
+                                                                                    ? 'destructive'
+                                                                                    : 'secondary'
+                                                                            }
+                                                                        >
+                                                                            {
+                                                                                c.fault_attribution_label
+                                                                            }
+                                                                        </Badge>
+                                                                    </div>
+                                                                </div>
+                                                            ),
+                                                        )}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </CardContent>
+                                    </Card>
+                                </TabsContent>
+                            )}
                         </Tabs>
                     </div>
 

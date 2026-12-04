@@ -3,13 +3,21 @@ import {
     Download,
     Eye,
     FileSpreadsheet,
+    Filter,
     Info,
     Wallet,
+    X,
 } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
 import {
     OWNER_FINANCE_TABS,
     OwnerSectionTabs,
 } from '@/components/owner/owner-section-tabs';
+import { Pagination } from '@/components/shared/pagination';
+import {
+    StatusBadge,
+    type SemanticStatus,
+} from '@/components/shared/status-badge';
 import { Button } from '@/components/ui/button';
 import {
     Card,
@@ -18,11 +26,15 @@ import {
     CardHeader,
     CardTitle,
 } from '@/components/ui/card';
-import { Pagination } from '@/components/shared/pagination';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import {
-    StatusBadge,
-    type SemanticStatus,
-} from '@/components/shared/status-badge';
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from '@/components/ui/select';
 import type { PartnerSettlement } from '@/types';
 
 interface Props {
@@ -35,14 +47,24 @@ interface Props {
     };
     metrics: {
         settled_total_minor: number;
+        received_settled_minor?: number;
+        reversed_transfers_minor?: number;
         approved_total_minor: number;
+        transfer_pending_total_minor?: number;
         pending_total_minor: number;
         on_hold_total_minor: number;
+        failed_total_minor?: number;
+        unsettled_total_minor?: number;
         commission_paid_minor: number;
+        commission_gst_minor?: number;
         tax_deducted_minor: number;
     };
+    properties?: Array<{ id: number; name: string }>;
     filters: {
-        status?: string;
+        status?: string | null;
+        from?: string | null;
+        to?: string | null;
+        property_id?: number | null;
     };
 }
 
@@ -77,13 +99,68 @@ function getStatusSemantic(status: string): SemanticStatus {
 export default function OwnerSettlementsIndex({
     settlements,
     metrics,
+    properties = [],
     filters,
 }: Props) {
-    const handleFilterChange = (status: string) => {
-        router.get('/owner/settlements', status ? { status } : {}, {
+    const [fromDate, setFromDate] = useState(filters.from ?? '');
+    const [toDate, setToDate] = useState(filters.to ?? '');
+    const [selectedPropertyId, setSelectedPropertyId] = useState(
+        filters.property_id ? String(filters.property_id) : 'all',
+    );
+
+    const navigateWithFilters = (overrides: {
+        status?: string | null;
+        from?: string | null;
+        to?: string | null;
+        property_id?: string | null;
+    }) => {
+        const nextStatus =
+            overrides.status !== undefined ? overrides.status : filters.status;
+        const nextFrom = overrides.from !== undefined ? overrides.from : fromDate;
+        const nextTo = overrides.to !== undefined ? overrides.to : toDate;
+        const nextProp =
+            overrides.property_id !== undefined
+                ? overrides.property_id
+                : selectedPropertyId;
+
+        const params: Record<string, string> = {};
+        if (nextStatus) {
+            params.status = nextStatus;
+        }
+        if (nextFrom) {
+            params.from = nextFrom;
+        }
+        if (nextTo) {
+            params.to = nextTo;
+        }
+        if (nextProp && nextProp !== 'all') {
+            params.property_id = nextProp;
+        }
+
+        router.get('/owner/settlements', params, {
             preserveState: true,
             replace: true,
         });
+    };
+
+    const handleFilterChange = (status: string) => {
+        navigateWithFilters({ status: status || null });
+    };
+
+    const handlePeriodSubmit = (e: FormEvent) => {
+        e.preventDefault();
+        navigateWithFilters({});
+    };
+
+    const resetPeriodFilters = () => {
+        setFromDate('');
+        setToDate('');
+        setSelectedPropertyId('all');
+        router.get(
+            '/owner/settlements',
+            filters.status ? { status: filters.status } : {},
+            { preserveState: true, replace: true },
+        );
     };
 
     return (
@@ -142,90 +219,204 @@ export default function OwnerSettlementsIndex({
                                 Total Settled (Paid)
                             </CardDescription>
                             <CardTitle className="font-heading text-xl font-bold tabular-nums text-tijum-plum sm:text-2xl dark:text-foreground">
-                                {formatInr(metrics.settled_total_minor)}
+                                {formatInr(
+                                    metrics.received_settled_minor ??
+                                        metrics.settled_total_minor,
+                                )}
                             </CardTitle>
                         </CardHeader>
                         <CardContent className="pt-0 text-[11px] text-status-success-fg">
-                            Disbursed to verified bank account
+                            {(metrics.reversed_transfers_minor ?? 0) > 0
+                                ? `Gross ${formatInr(metrics.settled_total_minor)} less ${formatInr(metrics.reversed_transfers_minor ?? 0)} reversed`
+                                : 'Disbursed to verified bank account'}
                         </CardContent>
                     </Card>
 
                     <Card>
                         <CardHeader className="pb-2">
                             <CardDescription className="text-xs font-medium text-tijum-plum-muted dark:text-muted-foreground">
-                                Approved for Transfer
+                                Transfer Pipeline
                             </CardDescription>
                             <CardTitle className="font-heading text-xl font-bold tabular-nums text-tijum-coral sm:text-2xl">
-                                {formatInr(metrics.approved_total_minor)}
+                                {formatInr(
+                                    metrics.approved_total_minor +
+                                        (metrics.transfer_pending_total_minor ??
+                                            0),
+                                )}
                             </CardTitle>
                         </CardHeader>
                         <CardContent className="pt-0 text-[11px] text-tijum-plum-muted dark:text-muted-foreground">
-                            Awaiting provider dispatch cycle
+                            Approved {formatInr(metrics.approved_total_minor)} ·{' '}
+                            Disbursing{' '}
+                            {formatInr(
+                                metrics.transfer_pending_total_minor ?? 0,
+                            )}
                         </CardContent>
                     </Card>
 
                     <Card>
                         <CardHeader className="pb-2">
                             <CardDescription className="text-xs font-medium text-tijum-plum-muted dark:text-muted-foreground">
-                                Draft / Review Pending
+                                Draft, Review &amp; Held
                             </CardDescription>
                             <CardTitle className="font-heading text-xl font-bold tabular-nums text-tijum-plum sm:text-2xl dark:text-foreground">
-                                {formatInr(metrics.pending_total_minor)}
+                                {formatInr(
+                                    metrics.pending_total_minor +
+                                        metrics.on_hold_total_minor,
+                                )}
                             </CardTitle>
                         </CardHeader>
                         <CardContent className="pt-0 text-[11px] text-tijum-plum-muted dark:text-muted-foreground">
-                            Subject to standard stay checkout hold
+                            Review {formatInr(metrics.pending_total_minor)} ·
+                            Hold {formatInr(metrics.on_hold_total_minor)}
+                            {(metrics.failed_total_minor ?? 0) > 0
+                                ? ` · Failed ${formatInr(metrics.failed_total_minor ?? 0)}`
+                                : ''}
                         </CardContent>
                     </Card>
 
                     <Card>
                         <CardHeader className="pb-2">
                             <CardDescription className="text-xs font-medium text-tijum-plum-muted dark:text-muted-foreground">
-                                Total Commission Deducted
+                                Commission &amp; Statutory Tax
                             </CardDescription>
                             <CardTitle className="font-heading text-xl font-bold tabular-nums text-tijum-plum sm:text-2xl dark:text-foreground">
                                 {formatInr(metrics.commission_paid_minor)}
                             </CardTitle>
                         </CardHeader>
                         <CardContent className="pt-0 text-[11px] text-tijum-plum-muted dark:text-muted-foreground">
-                            Marketplace facilitation fee
+                            GST {formatInr(metrics.commission_gst_minor ?? 0)} ·{' '}
+                            TDS {formatInr(metrics.tax_deducted_minor)}
                         </CardContent>
                     </Card>
                 </div>
 
-                {/* Filter Tabs */}
-                <div className="inline-flex flex-wrap items-center gap-1.5 rounded-2xl border border-tijum-surface/80 bg-card p-1.5 shadow-tijum-card dark:border-border">
-                    {[
-                        { key: 'all', label: 'All Statements' },
-                        { key: 'draft', label: 'Draft' },
-                        { key: 'pending_approval', label: 'Pending Approval' },
-                        { key: 'approved', label: 'Approved' },
-                        { key: 'settled', label: 'Settled' },
-                        { key: 'on_hold', label: 'On Hold' },
-                        { key: 'failed', label: 'Failed' },
-                    ].map((st) => {
-                        const active =
-                            (!filters.status && st.key === 'all') ||
-                            filters.status === st.key;
-                        return (
-                            <button
-                                key={st.key}
-                                type="button"
-                                onClick={() =>
-                                    handleFilterChange(
-                                        st.key === 'all' ? '' : st.key,
-                                    )
-                                }
-                                className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-all ${
-                                    active
-                                        ? 'bg-tijum-plum text-tijum-cream shadow-xs dark:bg-tijum-coral dark:text-white'
-                                        : 'text-tijum-plum-muted hover:bg-tijum-cream/80 hover:text-tijum-plum dark:text-muted-foreground dark:hover:bg-muted dark:hover:text-foreground'
-                                }`}
+                {/* Filter Tabs + Period/Property Filters */}
+                <div className="flex flex-col gap-3 rounded-2xl border border-tijum-surface/80 bg-card p-3 shadow-tijum-card dark:border-border">
+                    <div className="inline-flex flex-wrap items-center gap-1.5">
+                        {[
+                            { key: 'all', label: 'All Statements' },
+                            { key: 'draft', label: 'Draft' },
+                            { key: 'pending_approval', label: 'Pending Approval' },
+                            { key: 'approved', label: 'Approved' },
+                            { key: 'transfer_pending', label: 'Transfer Pending' },
+                            { key: 'settled', label: 'Settled' },
+                            { key: 'on_hold', label: 'On Hold' },
+                            { key: 'failed', label: 'Failed' },
+                        ].map((st) => {
+                            const active =
+                                (!filters.status && st.key === 'all') ||
+                                filters.status === st.key;
+                            return (
+                                <button
+                                    key={st.key}
+                                    type="button"
+                                    onClick={() =>
+                                        handleFilterChange(
+                                            st.key === 'all' ? '' : st.key,
+                                        )
+                                    }
+                                    className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-all ${
+                                        active
+                                            ? 'bg-tijum-plum text-tijum-cream shadow-xs dark:bg-tijum-coral dark:text-white'
+                                            : 'text-tijum-plum-muted hover:bg-tijum-cream/80 hover:text-tijum-plum dark:text-muted-foreground dark:hover:bg-muted dark:hover:text-foreground'
+                                    }`}
+                                >
+                                    {st.label}
+                                </button>
+                            );
+                        })}
+                    </div>
+
+                    <form
+                        onSubmit={handlePeriodSubmit}
+                        className="flex flex-wrap items-end gap-3 border-t border-tijum-surface/70 pt-3 dark:border-border"
+                    >
+                        <div className="space-y-1">
+                            <Label
+                                htmlFor="settlement-from"
+                                className="text-[11px] font-semibold uppercase"
                             >
-                                {st.label}
-                            </button>
-                        );
-                    })}
+                                Period End From
+                            </Label>
+                            <Input
+                                id="settlement-from"
+                                type="date"
+                                value={fromDate}
+                                onChange={(e) => setFromDate(e.target.value)}
+                                className="h-8 text-xs"
+                            />
+                        </div>
+                        <div className="space-y-1">
+                            <Label
+                                htmlFor="settlement-to"
+                                className="text-[11px] font-semibold uppercase"
+                            >
+                                Period End To
+                            </Label>
+                            <Input
+                                id="settlement-to"
+                                type="date"
+                                value={toDate}
+                                onChange={(e) => setToDate(e.target.value)}
+                                className="h-8 text-xs"
+                            />
+                        </div>
+                        {properties.length > 0 && (
+                            <div className="min-w-[190px] space-y-1">
+                                <Label
+                                    htmlFor="settlement-property"
+                                    className="text-[11px] font-semibold uppercase"
+                                >
+                                    Property
+                                </Label>
+                                <Select
+                                    value={selectedPropertyId}
+                                    onValueChange={setSelectedPropertyId}
+                                >
+                                    <SelectTrigger
+                                        id="settlement-property"
+                                        size="sm"
+                                        className="text-xs"
+                                    >
+                                        <SelectValue placeholder="All properties" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="all">
+                                            All Properties
+                                        </SelectItem>
+                                        {properties.map((p) => (
+                                            <SelectItem
+                                                key={p.id}
+                                                value={String(p.id)}
+                                            >
+                                                {p.name}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                        )}
+                        <div className="flex items-center gap-2">
+                            <Button type="submit" size="sm" variant="plum">
+                                <Filter className="size-3.5" />
+                                <span>Filter Batches</span>
+                            </Button>
+                            {(filters.from ||
+                                filters.to ||
+                                filters.property_id) && (
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={resetPeriodFilters}
+                                >
+                                    <X className="size-3.5" />
+                                    <span>Clear</span>
+                                </Button>
+                            )}
+                        </div>
+                    </form>
                 </div>
 
                 {/* Settlements Table */}

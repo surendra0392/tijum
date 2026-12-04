@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Enums\CaseCategory;
+use App\Enums\CaseFaultAttribution;
 use App\Enums\CasePriority;
 use App\Enums\CaseStatus;
 use Carbon\CarbonImmutable;
@@ -22,6 +23,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property int $owner_id
  * @property CaseCategory $category
  * @property CaseStatus $status
+ * @property CaseFaultAttribution|null $fault_attribution
+ * @property int|null $fault_verified_by_admin_id
+ * @property CarbonImmutable|null $fault_verified_at
  * @property CasePriority $priority
  * @property string $description
  * @property int|null $assigned_admin_id
@@ -60,7 +64,9 @@ class CustomerProtectionCase extends Model
      * @return array{
      *     category: 'App\\Enums\\CaseCategory',
      *     status: 'App\\Enums\\CaseStatus',
+     *     fault_attribution: 'App\\Enums\\CaseFaultAttribution',
      *     priority: 'App\\Enums\\CasePriority',
+     *     fault_verified_at: 'datetime',
      *     acknowledged_at: 'datetime',
      *     sla_due_at: 'datetime',
      *     resolved_at: 'datetime',
@@ -72,7 +78,9 @@ class CustomerProtectionCase extends Model
         return [
             'category' => CaseCategory::class,
             'status' => CaseStatus::class,
+            'fault_attribution' => CaseFaultAttribution::class,
             'priority' => CasePriority::class,
+            'fault_verified_at' => 'datetime',
             'acknowledged_at' => 'datetime',
             'sla_due_at' => 'datetime',
             'resolved_at' => 'datetime',
@@ -118,6 +126,14 @@ class CustomerProtectionCase extends Model
     public function assignedAdmin(): BelongsTo
     {
         return $this->belongsTo(Admin::class, 'assigned_admin_id');
+    }
+
+    /**
+     * @return BelongsTo<Admin, $this>
+     */
+    public function faultVerifiedByAdmin(): BelongsTo
+    {
+        return $this->belongsTo(Admin::class, 'fault_verified_by_admin_id');
     }
 
     /**

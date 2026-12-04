@@ -4,27 +4,18 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Owner;
 
-use App\Enums\CaseStatus;
 use App\Enums\OwnerStatus;
 use App\Enums\OwnerVerificationStatus;
-use App\Enums\ReservationFulfillmentStatus;
-use App\Enums\ReservationStatus;
-use App\Enums\ReviewStatus;
-use App\Enums\SettlementStatus;
 use App\Http\Controllers\Controller;
 use App\Models\City;
-use App\Models\CustomerProtectionCase;
 use App\Models\Owner;
 use App\Models\OwnerVerificationApplication;
-use App\Models\PropertyReview;
 use App\Models\PropertyRoom;
 use App\Models\PropertyRoomType;
-use App\Models\Reservation;
+use App\Services\Analytics\PartnerAnalyticsService;
 use App\Services\PartnerVerificationChecklist;
-use App\Services\Reservations\ReservationFulfillmentService;
-use App\Services\StayTimingPolicy;
-use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -32,8 +23,7 @@ class DashboardController extends Controller
 {
     public function __construct(
         public readonly PartnerVerificationChecklist $checklist,
-        private readonly StayTimingPolicy $timing,
-        private readonly ReservationFulfillmentService $fulfillment,
+        private readonly PartnerAnalyticsService $analytics,
     ) {}
 
     public function __invoke(Request $request): Response
@@ -41,6 +31,32 @@ class DashboardController extends Controller
         /** @var Owner $owner */
         $owner = $request->user('owner');
         $owner->loadMissing(['businessProfile', 'operatingCities']);
+
+        $validated = $request->validate([
+            'range' => ['nullable', 'string', 'in:'.implode(',', PartnerAnalyticsService::SUPPORTED_RANGES)],
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d'],
+            'property_id' => ['nullable'],
+        ]);
+
+        $rawPropertyId = $validated['property_id'] ?? null;
+        $propertyId = null;
+        if ($rawPropertyId !== null && $rawPropertyId !== '' && $rawPropertyId !== 'all') {
+            if (! ctype_digit((string) $rawPropertyId) || (int) $rawPropertyId <= 0) {
+                throw ValidationException::withMessages([
+                    'property_id' => 'Invalid property filter.',
+                ]);
+            }
+            $propertyId = (int) $rawPropertyId;
+        }
+
+        $analytics = $this->analytics->buildDashboardAnalytics(
+            owner: $owner,
+            range: (string) ($validated['range'] ?? 'last_30_days'),
+            propertyId: $propertyId,
+            customFrom: $validated['from'] ?? null,
+            customTo: $validated['to'] ?? null,
+        );
 
         $application = $owner->activeVerificationApplication()->with('documents')->first()
             ?? $owner->latestVerificationApplication()->with('documents')->first();
@@ -71,95 +87,25 @@ class DashboardController extends Controller
             OwnerStatus::Suspended => 'Partner operations suspended',
         };
 
-        $tz = $this->timing->timezone();
-        $nowIst = CarbonImmutable::now($tz);
-        $today = $nowIst->toDateString();
-
-        $todayArrivals = Reservation::query()
-            ->whereHas('property', static fn ($p) => $p->where('owner_id', $owner->id))
-            ->where('status', ReservationStatus::Confirmed)
-            ->whereDate('check_in_date', '<=', $today)
-            ->whereNull('checked_in_at')
-            ->whereNull('no_show_reported_at')
-            ->count();
-
-        $todayDepartures = Reservation::query()
-            ->whereHas('property', static fn ($p) => $p->where('owner_id', $owner->id))
-            ->where('status', ReservationStatus::Confirmed)
-            ->whereDate('checkout_date', '<=', $today)
-            ->whereNotNull('checked_in_at')
-            ->whereNull('checked_out_at')
-            ->count();
-
-        $inHouseGuests = Reservation::query()
-            ->whereHas('property', static fn ($p) => $p->where('owner_id', $owner->id))
-            ->where('status', ReservationStatus::Confirmed)
-            ->whereNotNull('checked_in_at')
-            ->whereNull('checked_out_at')
-            ->count();
-
-        $activeReservations = Reservation::query()
-            ->whereHas('property', static fn ($p) => $p->where('owner_id', $owner->id))
-            ->where('status', ReservationStatus::Confirmed)
-            ->whereNull('checked_out_at')
-            ->whereNull('no_show_reported_at')
-            ->whereDate('checkout_date', '>=', $today)
-            ->count();
-
-        $noShowsCount = Reservation::query()
-            ->whereHas('property', static fn ($p) => $p->where('owner_id', $owner->id))
-            ->where(static function ($q): void {
-                $q->where('fulfillment_status', ReservationFulfillmentStatus::NoShow->value)
-                    ->orWhereNotNull('no_show_reported_at');
-            })
-            ->count();
-
-        $activeConfirmed = Reservation::query()
-            ->whereHas('property', static fn ($p) => $p->where('owner_id', $owner->id))
-            ->where('status', ReservationStatus::Confirmed)
-            ->whereNull('checked_out_at')
-            ->whereNull('no_show_reported_at')
-            ->get(['id', 'status', 'fulfillment_status', 'check_in_date', 'checkout_date', 'early_check_in_requested', 'early_check_in_approved_at', 'requested_arrival_time', 'checked_in_at', 'checked_out_at', 'no_show_reported_at', 'no_show_confirmed_at', 'requires_refund_review']);
-
-        $overdueArrivals = 0;
-        $overdueDepartures = 0;
-        foreach ($activeConfirmed as $stay) {
-            if ($stay->checked_in_at === null && $nowIst->greaterThan($this->fulfillment->scheduledCheckInAt($stay)) && $nowIst->lessThan($this->fulfillment->scheduledCheckOutAt($stay))) {
-                $overdueArrivals++;
-            } elseif ($stay->checked_in_at !== null && $nowIst->greaterThan($this->fulfillment->scheduledCheckOutAt($stay))) {
-                $overdueDepartures++;
-            }
-        }
-
-        $pendingReviews = PropertyReview::query()
-            ->whereHas('property', static fn ($p) => $p->where('owner_id', $owner->id))
-            ->where('status', ReviewStatus::Published)
-            ->whereDoesntHave('response')
-            ->count();
-
-        $openComplaints = CustomerProtectionCase::query()
-            ->where('owner_id', $owner->id)
-            ->whereNotIn('status', [CaseStatus::Resolved, CaseStatus::Closed])
-            ->count();
-
-        $unsettledPayoutMinor = (int) $owner->settlements()
-            ->whereIn('status', [SettlementStatus::Draft, SettlementStatus::PendingApproval, SettlementStatus::Approved])
-            ->sum('net_settlement_amount_minor');
+        $ops = $analytics['operations'];
 
         return Inertia::render('owner/dashboard', [
             'status' => $request->session()->get('status'),
             'operationsSummary' => [
-                'todayArrivals' => $todayArrivals,
-                'todayDepartures' => $todayDepartures,
-                'inHouseGuests' => $inHouseGuests,
-                'activeReservations' => $activeReservations,
-                'overdueArrivals' => $overdueArrivals,
-                'overdueDepartures' => $overdueDepartures,
-                'noShowsCount' => $noShowsCount,
-                'pendingReviews' => $pendingReviews,
-                'openComplaints' => $openComplaints,
-                'unsettledPayoutMinor' => $unsettledPayoutMinor,
+                'todayArrivals' => $ops['today_arrivals'],
+                'scheduledArrivalsToday' => $ops['scheduled_arrivals_today'],
+                'confirmedTodayBookings' => $ops['confirmed_today_bookings'],
+                'todayDepartures' => $ops['today_departures'],
+                'inHouseGuests' => $ops['in_house_guests'],
+                'activeReservations' => $ops['active_reservations'],
+                'overdueArrivals' => $ops['overdue_arrivals'],
+                'overdueDepartures' => $ops['overdue_departures'],
+                'noShowsCount' => $ops['no_shows'],
+                'pendingReviews' => $ops['pending_reviews'],
+                'openComplaints' => $ops['open_complaints'],
+                'unsettledPayoutMinor' => $analytics['financial']['settlements']['unsettled_total_minor'],
             ],
+            'analytics' => $analytics,
             'propertySummary' => [
                 'propertiesTotal' => $propertiesCount,
                 'verifiedProperties' => $verifiedPropertiesCount,

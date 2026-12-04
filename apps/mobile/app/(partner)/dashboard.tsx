@@ -41,6 +41,12 @@ export default function PartnerDashboardScreen() {
     const { owner, token, authState, sessionEpoch } = useAuth();
     const [dashboardData, setDashboardData] =
         useState<PartnerDashboardData | null>(null);
+    const [selectedRange, setSelectedRange] = useState<
+        'today' | 'last_7_days' | 'last_30_days' | 'this_month' | 'last_month'
+    >('last_30_days');
+    const [selectedPropertyId, setSelectedPropertyId] = useState<number | null>(
+        null,
+    );
     const [unreadCount, setUnreadCount] = useState(0);
     const [loading, setLoading] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
@@ -57,46 +63,54 @@ export default function PartnerDashboardScreen() {
         hasLoadedRef.current = false;
     }, [sessionEpoch]);
 
-    const loadDashboard = useCallback(async (silent = false) => {
-        const reqId = ++loadSeqRef.current;
-        try {
-            if (!silent) {
-                setLoading(true);
+    const loadDashboard = useCallback(
+        async (silent = false) => {
+            const reqId = ++loadSeqRef.current;
+            try {
+                if (!silent) {
+                    setLoading(true);
+                }
+                setErrorMessage(null);
+                const [res, unreadRes] = await Promise.all([
+                    OwnerApi.getDashboard({
+                        range: selectedRange,
+                        ...(selectedPropertyId
+                            ? { property_id: selectedPropertyId }
+                            : {}),
+                    }),
+                    OwnerApi.getUnreadCount().catch(() => null),
+                ]);
+                if (reqId !== loadSeqRef.current) {
+                    return;
+                }
+                if (res.data) {
+                    setDashboardData(res.data);
+                    hasLoadedRef.current = true;
+                } else {
+                    setDashboardData(null);
+                    hasLoadedRef.current = false;
+                    setErrorMessage('Dashboard data is unavailable.');
+                }
+                if (typeof unreadRes?.data?.unread_count === 'number') {
+                    setUnreadCount(unreadRes.data.unread_count);
+                }
+            } catch (loadError: unknown) {
+                if (reqId !== loadSeqRef.current) {
+                    return;
+                }
+                setErrorMessage(
+                    loadError instanceof Error
+                        ? loadError.message
+                        : 'Unable to load your dashboard.',
+                );
+            } finally {
+                if (reqId === loadSeqRef.current) {
+                    setLoading(false);
+                }
             }
-            setErrorMessage(null);
-            const [res, unreadRes] = await Promise.all([
-                OwnerApi.getDashboard(),
-                OwnerApi.getUnreadCount().catch(() => null),
-            ]);
-            if (reqId !== loadSeqRef.current) {
-                return;
-            }
-            if (res.data) {
-                setDashboardData(res.data);
-                hasLoadedRef.current = true;
-            } else {
-                setDashboardData(null);
-                hasLoadedRef.current = false;
-                setErrorMessage('Dashboard data is unavailable.');
-            }
-            if (typeof unreadRes?.data?.unread_count === 'number') {
-                setUnreadCount(unreadRes.data.unread_count);
-            }
-        } catch (loadError: unknown) {
-            if (reqId !== loadSeqRef.current) {
-                return;
-            }
-            setErrorMessage(
-                loadError instanceof Error
-                    ? loadError.message
-                    : 'Unable to load your dashboard.',
-            );
-        } finally {
-            if (reqId === loadSeqRef.current) {
-                setLoading(false);
-            }
-        }
-    }, []);
+        },
+        [selectedRange, selectedPropertyId],
+    );
 
     useEffect(() => {
         if (!isGuest && isFocused) {
@@ -316,6 +330,242 @@ export default function PartnerDashboardScreen() {
                     </TouchableOpacity>
                 </View>
 
+                {dashboardData?.analytics ? (
+                    <View style={styles.trendCard}>
+                        <View style={styles.trendHeaderRow}>
+                            <View style={{ flex: 1, paddingRight: 8 }}>
+                                <Text style={styles.trendTitle}>
+                                    Booking &amp; Revenue Trend
+                                </Text>
+                                <Text
+                                    style={{
+                                        fontSize: 11,
+                                        color: Colors.inkMuted,
+                                        marginTop: 2,
+                                    }}
+                                >
+                                    {dashboardData.analytics.filters.label} (IST)
+                                </Text>
+                            </View>
+                            <View style={styles.dropdownBtn}>
+                                <Text style={styles.dropdownText}>
+                                    ₹
+                                    {(
+                                        dashboardData.analytics.financial.period
+                                            .net_earnings_minor / 100
+                                    ).toLocaleString('en-IN')}{' '}
+                                    net
+                                </Text>
+                            </View>
+                        </View>
+
+                        <ScrollView
+                            horizontal
+                            showsHorizontalScrollIndicator={false}
+                            contentContainerStyle={{
+                                gap: 6,
+                                paddingBottom: Spacing.sm,
+                            }}
+                        >
+                            {(
+                                [
+                                    { key: 'today', label: 'Today' },
+                                    { key: 'last_7_days', label: '7 Days' },
+                                    { key: 'last_30_days', label: '30 Days' },
+                                    { key: 'this_month', label: 'This Month' },
+                                    { key: 'last_month', label: 'Last Month' },
+                                ] as const
+                            ).map((opt) => {
+                                const active = selectedRange === opt.key;
+                                return (
+                                    <TouchableOpacity
+                                        key={opt.key}
+                                        onPress={() =>
+                                            setSelectedRange(opt.key)
+                                        }
+                                        style={{
+                                            paddingHorizontal: 10,
+                                            paddingVertical: 5,
+                                            borderRadius: BorderRadius.pill,
+                                            backgroundColor: active
+                                                ? Colors.deepPlum
+                                                : Colors.surfaceSubtle,
+                                            borderWidth: 1,
+                                            borderColor: active
+                                                ? Colors.deepPlum
+                                                : Colors.borderSubtle,
+                                        }}
+                                    >
+                                        <Text
+                                            style={{
+                                                fontSize: 11,
+                                                fontWeight: '600',
+                                                color: active
+                                                    ? Colors.white
+                                                    : Colors.inkSecondary,
+                                            }}
+                                        >
+                                            {opt.label}
+                                        </Text>
+                                    </TouchableOpacity>
+                                );
+                            })}
+                        </ScrollView>
+
+                        {dashboardData.analytics.properties.length > 1 ? (
+                            <ScrollView
+                                horizontal
+                                showsHorizontalScrollIndicator={false}
+                                contentContainerStyle={{
+                                    gap: 6,
+                                    paddingBottom: Spacing.sm,
+                                }}
+                            >
+                                <TouchableOpacity
+                                    onPress={() => setSelectedPropertyId(null)}
+                                    style={{
+                                        paddingHorizontal: 10,
+                                        paddingVertical: 4,
+                                        borderRadius: BorderRadius.pill,
+                                        backgroundColor:
+                                            selectedPropertyId === null
+                                                ? Colors.coral
+                                                : Colors.peachCream,
+                                    }}
+                                >
+                                    <Text
+                                        style={{
+                                            fontSize: 11,
+                                            fontWeight: '600',
+                                            color:
+                                                selectedPropertyId === null
+                                                    ? Colors.white
+                                                    : Colors.deepPlum,
+                                        }}
+                                    >
+                                        All Properties
+                                    </Text>
+                                </TouchableOpacity>
+                                {dashboardData.analytics.properties.map(
+                                    (prop) => {
+                                        const active =
+                                            selectedPropertyId === prop.id;
+                                        return (
+                                            <TouchableOpacity
+                                                key={prop.id}
+                                                onPress={() =>
+                                                    setSelectedPropertyId(
+                                                        prop.id,
+                                                    )
+                                                }
+                                                style={{
+                                                    paddingHorizontal: 10,
+                                                    paddingVertical: 4,
+                                                    borderRadius:
+                                                        BorderRadius.pill,
+                                                    backgroundColor: active
+                                                        ? Colors.coral
+                                                        : Colors.peachCream,
+                                                }}
+                                            >
+                                                <Text
+                                                    style={{
+                                                        fontSize: 11,
+                                                        fontWeight: '600',
+                                                        color: active
+                                                            ? Colors.white
+                                                            : Colors.deepPlum,
+                                                    }}
+                                                >
+                                                    {prop.name}
+                                                </Text>
+                                            </TouchableOpacity>
+                                        );
+                                    },
+                                )}
+                            </ScrollView>
+                        ) : null}
+
+                        <View
+                            style={{
+                                flexDirection: 'row',
+                                justifyContent: 'space-between',
+                                marginBottom: Spacing.sm,
+                            }}
+                        >
+                            <Text style={{ fontSize: 11, color: Colors.inkSecondary }}>
+                                Period:{' '}
+                                <Text style={{ fontWeight: '700', color: Colors.deepPlum }}>
+                                    {dashboardData.analytics.booking_metrics.confirmed_bookings}
+                                </Text>{' '}
+                                booked ·{' '}
+                                <Text style={{ fontWeight: '700', color: Colors.deepPlum }}>
+                                    {dashboardData.analytics.booking_metrics.completed_stays}
+                                </Text>{' '}
+                                completed ·{' '}
+                                <Text style={{ fontWeight: '700', color: Colors.deepPlum }}>
+                                    {dashboardData.analytics.booking_metrics.cancelled_after_confirmation}
+                                </Text>{' '}
+                                cancelled
+                            </Text>
+                        </View>
+
+                        <View style={styles.chartContainer}>
+                            <View style={styles.pointsRow}>
+                                {(() => {
+                                    const series =
+                                        dashboardData.analytics.trend.points.slice(
+                                            -8,
+                                        );
+                                    const maxVal = Math.max(
+                                        1,
+                                        ...series.map(
+                                            (p) => p.confirmed_bookings,
+                                        ),
+                                    );
+                                    return series.map((pt) => {
+                                        const h = Math.max(
+                                            6,
+                                            Math.round(
+                                                (pt.confirmed_bookings /
+                                                    maxVal) *
+                                                    96,
+                                            ),
+                                        );
+                                        return (
+                                            <View
+                                                key={pt.key}
+                                                style={styles.chartCol}
+                                            >
+                                                <View
+                                                    style={[
+                                                        styles.pointBar,
+                                                        {
+                                                            height: h,
+                                                            width: 8,
+                                                            backgroundColor:
+                                                                pt.confirmed_bookings >
+                                                                0
+                                                                    ? Colors.coral
+                                                                    : Colors.peachCream,
+                                                        },
+                                                    ]}
+                                                />
+                                                <Text
+                                                    style={styles.monthLabel}
+                                                    numberOfLines={1}
+                                                >
+                                                    {pt.label}
+                                                </Text>
+                                            </View>
+                                        );
+                                    });
+                                })()}
+                            </View>
+                        </View>
+                    </View>
+                ) : null}
+
                 <View style={styles.operationsSection}>
                     <Text style={styles.sectionHeading}>
                         Today&apos;s Operations
@@ -499,10 +749,13 @@ export default function PartnerDashboardScreen() {
                             <View
                                 style={[
                                     styles.actionIconCircle,
-                                    { backgroundColor: '#F5F3FF' },
+                                    { backgroundColor: Colors.peachCream },
                                 ]}
                             >
-                                <BarChart3 size={20} color="#7C3AED" />
+                                <BarChart3
+                                    size={20}
+                                    color={Colors.coralDark}
+                                />
                             </View>
                             <Text style={styles.actionCardLabel}>
                                 View Reports

@@ -46,6 +46,9 @@ class OwnerFrontDeskController extends Controller
         }
 
         $selectedPropertyId = $request->integer('property_id') ?: null;
+        if ($selectedPropertyId !== null && ! $properties->contains('id', $selectedPropertyId)) {
+            abort(403, 'You are not authorized to access the selected property.');
+        }
         $activeTab = (string) $request->input('tab', 'arrivals');
         $search = trim((string) $request->input('search', ''));
 

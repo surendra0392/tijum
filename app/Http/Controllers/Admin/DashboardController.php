@@ -12,6 +12,8 @@ use App\Services\Admin\AdminActivityFeedService;
 use App\Services\Admin\AdminDashboardMetricsService;
 use App\Services\Admin\AdminOperationsQueueService;
 use App\Services\Admin\AdminSystemHealthService;
+use App\Services\Analytics\PartnerAnalyticsService;
+use App\Services\Analytics\PartnerReliabilityService;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -24,6 +26,8 @@ class DashboardController extends Controller
         private readonly AdminOperationsQueueService $queueService,
         private readonly AdminActivityFeedService $activityFeedService,
         private readonly AdminSystemHealthService $healthService,
+        private readonly PartnerAnalyticsService $analyticsService,
+        private readonly PartnerReliabilityService $reliabilityService,
     ) {}
 
     public function __invoke(Request $request): Response
@@ -86,6 +90,15 @@ class DashboardController extends Controller
         $cities = City::query()->select(['id', 'name', 'state'])->orderBy('name')->get();
         $categories = PropertyCategory::query()->select(['id', 'name'])->orderBy('name')->get();
 
+        $reliabilityPeriod = $this->analyticsService->resolveDateRange(
+            $range === 'previous_month' ? 'last_month' : $range,
+            $customFrom,
+            $customTo,
+        );
+        $reliabilitySummary = ($canViewOperations || $canViewProtection || $canViewProperties)
+            ? $this->reliabilityService->buildAdminDashboardSummary($reliabilityPeriod, $cityId)
+            : null;
+
         return Inertia::render('admin/dashboard', [
             'filters' => [
                 'range' => $range,
@@ -100,6 +113,7 @@ class DashboardController extends Controller
             'paymentMetrics' => $metrics['payment_metrics'],
             'revenueBreakdown' => $metrics['revenue_breakdown'],
             'customerProtectionMetrics' => $metrics['customer_protection_metrics'],
+            'reliabilitySummary' => $reliabilitySummary,
             'financialOperations' => $metrics['financial_operations'],
             'trends' => $metrics['trends'],
             'cityDistribution' => $metrics['city_distribution'],

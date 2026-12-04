@@ -35,6 +35,7 @@ interface SettlementItem {
     commission_amount_minor: number;
     commission_tax_amount_minor: number;
     tax_deduction_minor: number;
+    refund_deduction_minor?: number;
     net_payable_minor: number;
     notes?: string;
 }
@@ -217,7 +218,7 @@ export default function SettlementShow({ settlement }: Props) {
                         </CardTitle>
                     </CardHeader>
                     <CardContent className="pt-0 text-xs text-tijum-plum-muted dark:text-muted-foreground">
-                        Income-tax Act Section 393(1) (0.10% TDS)
+                        Income-tax Act Section 393(1) TDS withholding
                     </CardContent>
                 </Card>
 
@@ -348,10 +349,13 @@ export default function SettlementShow({ settlement }: Props) {
                                         Commission
                                     </th>
                                     <th className="px-5 py-3.5 text-right">
-                                        Comm. GST (18%)
+                                        Comm. GST
                                     </th>
                                     <th className="px-5 py-3.5 text-right">
-                                        TDS (0.1%)
+                                        TDS Deducted
+                                    </th>
+                                    <th className="px-5 py-3.5 text-right">
+                                        Refund Ded.
                                     </th>
                                     <th className="px-5 py-3.5 text-right font-bold">
                                         Net Partner Payable
@@ -396,6 +400,11 @@ export default function SettlementShow({ settlement }: Props) {
                                                 item.tax_deduction_minor,
                                             )}
                                         </td>
+                                        <td className="px-5 py-4 text-right text-red-700 dark:text-red-400">
+                                            {(item.refund_deduction_minor ?? 0) > 0
+                                                ? `- ${formatInr(item.refund_deduction_minor ?? 0)}`
+                                                : '—'}
+                                        </td>
                                         <td className="px-5 py-4 text-right font-heading text-sm font-bold text-emerald-900 dark:text-emerald-300">
                                             {formatInr(item.net_payable_minor)}
                                         </td>
@@ -432,6 +441,11 @@ export default function SettlementShow({ settlement }: Props) {
                                         {formatInr(
                                             settlement.statutory_deductions_minor,
                                         )}
+                                    </td>
+                                    <td className="px-5 py-4 text-right text-sm text-red-700 dark:text-red-400">
+                                        {settlement.refund_adjustments_minor > 0
+                                            ? `- ${formatInr(settlement.refund_adjustments_minor)}`
+                                            : '—'}
                                     </td>
                                     <td className="px-5 py-4 text-right text-base font-bold text-emerald-900 dark:text-emerald-300">
                                         {formatInr(

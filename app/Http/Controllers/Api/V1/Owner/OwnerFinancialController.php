@@ -13,6 +13,8 @@ use App\Models\Owner;
 use App\Models\PartnerCommissionAgreement;
 use App\Models\PartnerSettlement;
 use App\Models\PartnerSettlementItem;
+use App\Services\Analytics\PartnerAnalyticsService;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -20,6 +22,10 @@ use Illuminate\Validation\ValidationException;
 
 class OwnerFinancialController extends ApiController
 {
+    public function __construct(
+        private readonly PartnerAnalyticsService $analytics,
+    ) {}
+
     /**
      * Financial summary metrics (earnings, pending, settled).
      */
@@ -28,31 +34,55 @@ class OwnerFinancialController extends ApiController
         /** @var Owner $owner */
         $owner = $request->user();
 
-        $totalSettled = PartnerSettlement::query()
-            ->where('owner_id', $owner->id)
-            ->where('status', SettlementStatus::Settled->value)
-            ->sum('net_settlement_amount_minor');
+        $validated = $request->validate([
+            'range' => ['nullable', 'string', 'in:'.implode(',', PartnerAnalyticsService::SUPPORTED_RANGES)],
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d'],
+            'property_id' => ['nullable'],
+        ]);
 
-        $pendingSettlements = PartnerSettlement::query()
-            ->where('owner_id', $owner->id)
-            ->whereIn('status', [
-                SettlementStatus::PendingApproval->value,
-                SettlementStatus::Approved->value,
-                SettlementStatus::TransferPending->value,
-            ])
-            ->sum('net_settlement_amount_minor');
+        $rawPropertyId = $validated['property_id'] ?? null;
+        $propertyId = null;
+        if ($rawPropertyId !== null && $rawPropertyId !== '' && $rawPropertyId !== 'all') {
+            if (! ctype_digit((string) $rawPropertyId) || (int) $rawPropertyId <= 0) {
+                throw ValidationException::withMessages([
+                    'property_id' => 'Invalid property filter.',
+                ]);
+            }
+            $propertyId = (int) $rawPropertyId;
+        }
 
-        $statementsCount = PartnerSettlement::query()
-            ->where('owner_id', $owner->id)
-            ->count();
+        $analytics = $this->analytics->buildDashboardAnalytics(
+            owner: $owner,
+            range: (string) ($validated['range'] ?? 'last_30_days'),
+            propertyId: $propertyId,
+            customFrom: $validated['from'] ?? null,
+            customTo: $validated['to'] ?? null,
+        );
+
+        $financial = $analytics['financial'];
+        $buckets = $financial['settlements'];
 
         return $this->success([
             'currency' => 'INR',
-            'lifetime_settled_paise' => (int) $totalSettled,
-            'total_settled_paise' => (int) $totalSettled,
-            'pending_settlement_paise' => (int) $pendingSettlements,
-            'pending_payout_paise' => (int) $pendingSettlements,
-            'total_statements_count' => $statementsCount,
+            'lifetime_settled_paise' => (int) $buckets['received_settled_minor'],
+            'total_settled_paise' => (int) $buckets['received_settled_minor'],
+            'settled_gross_paise' => (int) $buckets['settled_gross_minor'],
+            'reversed_transfers_paise' => (int) $buckets['reversed_transfers_minor'],
+            'pending_settlement_paise' => (int) $buckets['pending_transfer_pipeline_minor'],
+            'pending_payout_paise' => (int) $buckets['pending_transfer_pipeline_minor'],
+            'draft_settlement_paise' => (int) $buckets['draft_minor'],
+            'pending_approval_paise' => (int) $buckets['pending_approval_minor'],
+            'approved_awaiting_transfer_paise' => (int) $buckets['approved_minor'],
+            'transfer_in_progress_paise' => (int) $buckets['transfer_in_progress_minor'],
+            'on_hold_paise' => (int) $buckets['on_hold_minor'],
+            'failed_transfer_paise' => (int) $buckets['failed_minor'],
+            'unsettled_total_paise' => (int) $buckets['unsettled_total_minor'],
+            'total_statements_count' => (int) $buckets['total_statements_count'],
+            'monthly_settled_earnings_paise' => (int) $financial['monthly_settled_earnings_minor'],
+            'period_earnings' => $financial['period'],
+            'filters' => $analytics['filters'],
+            'reconciliation_note' => $financial['reconciliation_note'],
             'settlement_hold_hours' => (int) config('tijum.settlements.hold_interval_hours', 24),
             'note' => 'Marketplace settlements are processed automatically to your verified bank account following stay fulfilment.',
         ]);
@@ -66,13 +96,78 @@ class OwnerFinancialController extends ApiController
         /** @var Owner $owner */
         $owner = $request->user();
 
-        $settlements = PartnerSettlement::query()
+        $validated = $request->validate([
+            'status' => ['nullable', 'string', Rule::in(array_map(static fn (SettlementStatus $s): string => $s->value, SettlementStatus::cases()))],
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d'],
+            'property_id' => ['nullable'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:50'],
+        ]);
+
+        $rawPropertyId = $validated['property_id'] ?? null;
+        $propertyId = null;
+        if ($rawPropertyId !== null && $rawPropertyId !== '' && $rawPropertyId !== 'all') {
+            if (! ctype_digit((string) $rawPropertyId) || (int) $rawPropertyId <= 0) {
+                throw ValidationException::withMessages([
+                    'property_id' => 'Invalid property filter.',
+                ]);
+            }
+            $propertyId = (int) $rawPropertyId;
+            $this->analytics->resolveAuthorizedPropertyScope($owner, $propertyId);
+        }
+
+        $query = PartnerSettlement::query()
             ->where('owner_id', $owner->id)
-            ->latest('period_end')
-            ->paginate(15);
+            ->with(['items:id,partner_settlement_id,reservation_id'])
+            ->latest('period_end');
+
+        if (! empty($validated['status'])) {
+            $query->where('status', $validated['status']);
+        }
+
+        if (! empty($validated['from'])) {
+            $query->whereDate('period_end', '>=', $validated['from']);
+        }
+
+        if (! empty($validated['to'])) {
+            $query->whereDate('period_end', '<=', $validated['to']);
+        }
+
+        if ($propertyId !== null) {
+            $query->whereHas('items.reservation', static fn (Builder $q) => $q->where('property_id', $propertyId));
+        }
+
+        $perPage = (int) ($validated['per_page'] ?? 15);
+        $settlements = $query->paginate($perPage);
+
+        $items = $settlements->getCollection()->map(static fn (PartnerSettlement $s): array => [
+            'id' => $s->id,
+            'settlement_reference' => $s->settlement_reference,
+            'period_start' => $s->period_start->toDateString(),
+            'period_end' => $s->period_end->toDateString(),
+            'currency' => $s->currency,
+            'gross_booking_value_minor' => $s->gross_booking_value_minor,
+            'commission_amount_minor' => $s->commission_amount_minor,
+            'commission_tax_amount_minor' => $s->commission_tax_amount_minor,
+            'statutory_deductions_minor' => $s->statutory_deductions_minor,
+            'refund_adjustments_minor' => $s->refund_adjustments_minor,
+            'relocation_adjustments_minor' => $s->relocation_adjustments_minor,
+            'other_adjustments_minor' => $s->other_adjustments_minor,
+            'net_settlement_amount_minor' => $s->net_settlement_amount_minor,
+            'status' => $s->status->value,
+            'status_label' => $s->status->label(),
+            'provider_transfer_id' => $s->provider_transfer_id,
+            'provider_status' => $s->provider_status,
+            'failure_reason' => $s->failure_reason,
+            'settled_at' => $s->settled_at?->toIso8601String(),
+            'transfer_initiated_at' => $s->transfer_initiated_at?->toIso8601String(),
+            'created_at' => $s->created_at?->toIso8601String(),
+            'items_count' => $s->items->pluck('reservation_id')->unique()->count(),
+            'line_items_count' => $s->items->count(),
+        ])->values()->all();
 
         return $this->success(
-            $settlements->items(),
+            $items,
             'Partner settlement statements retrieved',
             200,
             [
@@ -258,7 +353,7 @@ class OwnerFinancialController extends ApiController
                 'id' => $a->id,
                 'agreement_reference' => $a->agreement_reference,
                 'property_id' => $a->property_id,
-                'property_name' => $a->property->name,
+                'property_name' => $a->property_id !== null ? $a->property->name : 'All Properties (Owner-Wide)',
                 'commission_rate_bps' => $a->commission_rate_bps,
                 'commission_rate_percentage' => $a->getCommissionPercentage(),
                 'commission_base_type' => $a->commission_base_type->value,

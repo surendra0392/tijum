@@ -39,7 +39,16 @@ class OwnerReservationController extends ApiController
 
         $validated = $request->validate([
             'stage' => ['nullable', Rule::in(['arrivals', 'in_house', 'departures', 'overdue', 'no_show', 'upcoming', 'past', 'cancelled'])],
+            'property_id' => ['nullable', 'integer'],
         ]);
+
+        if (! empty($validated['property_id'])) {
+            $requestedPropertyId = (int) $validated['property_id'];
+            if (! $propertyIds->contains($requestedPropertyId)) {
+                return $this->error('You are not authorized to access reservations for the selected property.', 'FORBIDDEN', 403);
+            }
+            $query->where('property_id', $requestedPropertyId);
+        }
 
         match ($validated['stage'] ?? null) {
             'arrivals' => $query

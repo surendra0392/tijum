@@ -30,7 +30,15 @@ class ReservationController extends Controller
             ->whereHas('property', fn (Builder $property) => $property->where('owner_id', $owner->id));
 
         if (! empty($filters['property_id'])) {
-            $scopedBaseQuery->where('property_id', $filters['property_id']);
+            $requestedPropertyId = (int) $filters['property_id'];
+            $ownsProperty = Property::query()
+                ->where('owner_id', $owner->id)
+                ->whereKey($requestedPropertyId)
+                ->exists();
+            if (! $ownsProperty) {
+                abort(403, 'You are not authorized to access reservations for the selected property.');
+            }
+            $scopedBaseQuery->where('property_id', $requestedPropertyId);
         }
 
         if (! empty($filters['search'])) {

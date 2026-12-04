@@ -36,6 +36,7 @@ use App\Http\Controllers\Admin\PartnerVerification\PartnerVerificationController
 use App\Http\Controllers\Admin\PartnerVerification\PartnerVerificationDocumentController;
 use App\Http\Controllers\Admin\Payments\AdminPaymentController;
 use App\Http\Controllers\Admin\Pricing\AdminPricingController;
+use App\Http\Controllers\Admin\Properties\AdminPartnerReliabilityController;
 use App\Http\Controllers\Admin\Properties\AdminPropertyController;
 use App\Http\Controllers\Admin\Properties\AdminPropertyDocumentController;
 use App\Http\Controllers\Admin\Relocations\AdminRelocationController;
@@ -456,6 +457,10 @@ Route::prefix('admin')
                         ->whereNumber(['property', 'media'])
                         ->name('media.preview');
                 });
+
+            Route::middleware('admin.role:super_admin,property_verification,operations,customer_support')
+                ->get('reliability', [AdminPartnerReliabilityController::class, 'index'])
+                ->name('reliability.index');
 
             Route::middleware('admin.role:super_admin,property_verification,operations,finance,customer_support')
                 ->prefix('amenities')

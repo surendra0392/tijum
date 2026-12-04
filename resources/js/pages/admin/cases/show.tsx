@@ -53,6 +53,12 @@ interface AdminCaseDetailProps {
         status_label: string;
         priority: string;
         priority_label: string;
+        fault_attribution: string;
+        fault_attribution_label: string;
+        fault_verified_by?: string | null;
+        fault_verified_at?: string | null;
+        property_id?: number | null;
+        property_name?: string | null;
         description: string;
         assigned_admin_id?: number | null;
         assigned_admin_name?: string | null;
@@ -96,6 +102,11 @@ interface AdminCaseDetailProps {
     admins: Array<{ id: number; name: string }>;
     statusOptions: Array<{ value: string; label: string }>;
     priorityOptions: Array<{ value: string; label: string }>;
+    faultAttributionOptions: Array<{
+        value: string;
+        label: string;
+        is_partner_fault: boolean;
+    }>;
 }
 
 function getCaseSemanticStatus(status: string): SemanticStatus {
@@ -140,6 +151,7 @@ export default function AdminCaseShow({
     admins,
     statusOptions,
     priorityOptions,
+    faultAttributionOptions,
 }: AdminCaseDetailProps) {
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [selectedFileName, setSelectedFileName] = useState<string | null>(
@@ -164,9 +176,11 @@ export default function AdminCaseShow({
     const resolveForm = useForm<{
         resolution_type: string;
         resolution_summary: string;
+        fault_attribution: string;
     }>({
         resolution_type: 'Relocated Successfully',
         resolution_summary: '',
+        fault_attribution: ticket.fault_attribution || 'unassessed',
     });
 
     const handleMessageSubmit = (e: React.FormEvent) => {
@@ -187,7 +201,7 @@ export default function AdminCaseShow({
     };
 
     const handleStatusUpdate = (
-        key: 'status' | 'priority' | 'assigned_admin_id',
+        key: 'status' | 'priority' | 'assigned_admin_id' | 'fault_attribution',
         val: string,
     ) => {
         setStatusError(null);
@@ -576,6 +590,59 @@ export default function AdminCaseShow({
                                     </SelectContent>
                                 </Select>
                             </div>
+
+                            <div className="space-y-1.5">
+                                <Label
+                                    htmlFor="case-fault-attribution"
+                                    className="font-heading text-[11px] font-semibold tracking-wider text-tijum-plum-muted uppercase dark:text-muted-foreground"
+                                >
+                                    Fault Attribution (Reliability)
+                                </Label>
+                                <Select
+                                    value={
+                                        ticket.fault_attribution || 'unassessed'
+                                    }
+                                    onValueChange={(val) =>
+                                        handleStatusUpdate(
+                                            'fault_attribution',
+                                            val,
+                                        )
+                                    }
+                                >
+                                    <SelectTrigger
+                                        id="case-fault-attribution"
+                                        size="sm"
+                                        className="w-full text-xs"
+                                    >
+                                        <SelectValue placeholder="Fault attribution" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {faultAttributionOptions.map((opt) => (
+                                            <SelectItem
+                                                key={opt.value}
+                                                value={opt.value}
+                                            >
+                                                {opt.label}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-tijum-plum-muted dark:text-muted-foreground">
+                                    <span>
+                                        {ticket.fault_verified_by
+                                            ? `Verified by ${ticket.fault_verified_by}${ticket.fault_verified_at ? ` · ${ticket.fault_verified_at} IST` : ''}`
+                                            : 'Only Partner Confirmed impacts property failure telemetry.'}
+                                    </span>
+                                    {ticket.property_id && (
+                                        <Link
+                                            href={`/admin/properties/${ticket.property_id}`}
+                                            className="font-semibold text-tijum-coral hover:underline"
+                                        >
+                                            View Property Reliability
+                                        </Link>
+                                    )}
+                                </div>
+                            </div>
                         </div>
                     </div>
 
@@ -615,6 +682,45 @@ export default function AdminCaseShow({
                                         required
                                         className="h-10 text-xs"
                                     />
+                                </div>
+
+                                <div className="space-y-1.5">
+                                    <Label
+                                        htmlFor="res_fault_attr"
+                                        className="font-heading text-xs font-semibold text-tijum-plum dark:text-foreground"
+                                    >
+                                        Confirmed Fault Attribution
+                                    </Label>
+                                    <Select
+                                        value={
+                                            resolveForm.data.fault_attribution
+                                        }
+                                        onValueChange={(val) =>
+                                            resolveForm.setData(
+                                                'fault_attribution',
+                                                val,
+                                            )
+                                        }
+                                    >
+                                        <SelectTrigger
+                                            id="res_fault_attr"
+                                            className="h-10 text-xs"
+                                        >
+                                            <SelectValue placeholder="Attribution" />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {faultAttributionOptions.map(
+                                                (opt) => (
+                                                    <SelectItem
+                                                        key={opt.value}
+                                                        value={opt.value}
+                                                    >
+                                                        {opt.label}
+                                                    </SelectItem>
+                                                ),
+                                            )}
+                                        </SelectContent>
+                                    </Select>
                                 </div>
 
                                 <div className="space-y-1.5 sm:col-span-2">

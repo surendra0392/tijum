@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Admin\CustomerCases;
 use App\Actions\Protection\AddCaseMessage;
 use App\Actions\Protection\UpdateCaseStatus;
 use App\Enums\CaseCategory;
+use App\Enums\CaseFaultAttribution;
 use App\Enums\CasePriority;
 use App\Enums\CaseStatus;
 use App\Http\Controllers\Controller;
@@ -19,6 +20,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -114,6 +116,7 @@ class AdminCustomerCaseController extends Controller
             'user',
             'property.owner',
             'assignedAdmin',
+            'faultVerifiedByAdmin',
             'messages',
             'relocations.destinationProperty.city',
             'relocations.destinationRoomType',
@@ -165,6 +168,12 @@ class AdminCustomerCaseController extends Controller
                 'status_label' => $case->status->label(),
                 'priority' => $case->priority->value,
                 'priority_label' => $case->priority->label(),
+                'fault_attribution' => $case->fault_attribution->value,
+                'fault_attribution_label' => $case->fault_attribution->label(),
+                'fault_verified_by' => $case->faultVerifiedByAdmin?->name,
+                'fault_verified_at' => $case->fault_verified_at?->setTimezone('Asia/Kolkata')->format('d M Y, H:i'),
+                'property_id' => $case->property_id,
+                'property_name' => $case->property->name,
                 'description' => $case->description,
                 'assigned_admin_id' => $case->assigned_admin_id,
                 'assigned_admin_name' => $case->assignedAdmin?->name,
@@ -183,6 +192,11 @@ class AdminCustomerCaseController extends Controller
             'admins' => $admins,
             'statusOptions' => collect(CaseStatus::cases())->map(fn ($s) => ['value' => $s->value, 'label' => $s->label()])->all(),
             'priorityOptions' => collect(CasePriority::cases())->map(fn ($p) => ['value' => $p->value, 'label' => $p->label()])->all(),
+            'faultAttributionOptions' => collect(CaseFaultAttribution::cases())->map(fn (CaseFaultAttribution $attr): array => [
+                'value' => $attr->value,
+                'label' => $attr->label(),
+                'is_partner_fault' => $attr->isPartnerFault(),
+            ])->all(),
         ]);
     }
 
@@ -211,6 +225,7 @@ class AdminCustomerCaseController extends Controller
             'status' => ['nullable', 'string'],
             'priority' => ['nullable', 'string'],
             'assigned_admin_id' => ['nullable', 'integer'],
+            'fault_attribution' => ['nullable', 'string', Rule::in(CaseFaultAttribution::values())],
         ]);
 
         $action->execute($case, $admin, $validated);
@@ -229,6 +244,7 @@ class AdminCustomerCaseController extends Controller
         $validated = $request->validate([
             'resolution_type' => ['required', 'string', 'max:64'],
             'resolution_summary' => ['required', 'string', 'min:5', 'max:2000'],
+            'fault_attribution' => ['nullable', 'string', Rule::in(CaseFaultAttribution::values())],
         ]);
 
         $action->execute($case, $admin, array_merge($validated, [

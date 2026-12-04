@@ -14,6 +14,7 @@ use App\Models\Reservation;
 use App\Models\ReservationPayment;
 use App\Models\ReservationRefund;
 use App\Services\Admin\AdminDashboardMetricsService;
+use App\Services\Analytics\PartnerReliabilityService;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -23,6 +24,7 @@ class AdminReportExportController extends Controller
 {
     public function __construct(
         private readonly AdminDashboardMetricsService $metricsService,
+        private readonly PartnerReliabilityService $reliabilityService,
     ) {}
 
     public function export(Request $request): StreamedResponse
@@ -48,6 +50,7 @@ class AdminReportExportController extends Controller
             'settlements' => $this->exportSettlements($admin, $startUtc, $endUtc),
             'partner-commissions' => $this->exportCommissions($admin, $startUtc, $endUtc),
             'reconciliation-exceptions' => $this->exportReconciliationExceptions($admin, $startUtc, $endUtc),
+            'partner-reliability' => $this->exportPartnerReliability($admin, $range, $customFrom, $customTo, $cityId),
             default => abort(400, 'Unsupported report type requested.'),
         };
     }
@@ -371,6 +374,83 @@ class AdminReportExportController extends Controller
                     ]);
                 }
             });
+        });
+    }
+
+    private function exportPartnerReliability(
+        Admin $admin,
+        string $range,
+        ?string $customFrom,
+        ?string $customTo,
+        ?int $cityId,
+    ): StreamedResponse {
+        if (! ($admin->hasPermission('*')
+            || $admin->hasPermission('operations.manage')
+            || $admin->hasPermission('properties.view')
+            || $admin->hasPermission('properties.verify')
+            || $admin->hasPermission('support.manage'))) {
+            abort(403, 'Unauthorized to export partner reliability reports.');
+        }
+
+        $overview = $this->reliabilityService->buildAdminOverview(
+            range: $range === 'previous_month' ? 'last_month' : $range,
+            customFrom: $customFrom,
+            customTo: $customTo,
+            cityId: $cityId,
+        );
+
+        $headers = [
+            'Property Reference',
+            'Property Name',
+            'City',
+            'Partner Name',
+            'Partner Email',
+            'Operational Status',
+            'Assessed Stays',
+            'Verified Honored Stays',
+            'Honored Rate',
+            'Legacy Unrecorded Stays',
+            'Partner Cancellations (After Confirmation)',
+            'Confirmed Partner Failure Cases',
+            'Confirmed Accommodation Failures',
+            'Confirmed Food Complaints',
+            'Unresolved Protection Cases',
+            'Partner-Caused Relocations',
+            'Relocation Subsidy (INR)',
+            'Pending Fulfillment Reviews',
+            'Confirmed Customer No-Shows (Excluded)',
+            'Customer Cancellations (Excluded)',
+            'Published Reviews',
+            'Average Rating',
+        ];
+
+        return $this->streamCsv('partner-reliability-report', $headers, function ($handle) use ($overview): void {
+            foreach ($overview['properties'] as $row) {
+                fputcsv($handle, [
+                    $this->sanitizeCell($row['property_reference']),
+                    $this->sanitizeCell($row['property_name']),
+                    $this->sanitizeCell($row['city']['name'] ?? 'N/A'),
+                    $this->sanitizeCell($row['owner']['name'] ?? 'N/A'),
+                    $this->sanitizeCell($row['owner']['email'] ?? 'N/A'),
+                    $this->sanitizeCell($row['status_label']),
+                    $row['assessed_bookings'],
+                    $row['verified_honored_stays'],
+                    $this->sanitizeCell($row['honored_rate_display']),
+                    $row['legacy_unrecorded_stays'],
+                    $row['partner_cancelled_count'],
+                    $row['confirmed_partner_failure_cases'],
+                    $row['confirmed_accommodation_failures'],
+                    $row['confirmed_food_complaints'],
+                    $row['unresolved_cases'],
+                    $row['partner_caused_relocations'],
+                    number_format(((int) $row['relocation_subsidy_minor']) / 100, 2, '.', ''),
+                    $row['pending_fulfillment_reviews'],
+                    $row['confirmed_customer_no_shows'],
+                    $row['customer_cancellations'],
+                    $row['published_review_count'],
+                    $row['average_rating'] !== null ? number_format((float) $row['average_rating'], 2, '.', '') : 'N/A',
+                ]);
+            }
         });
     }
 
