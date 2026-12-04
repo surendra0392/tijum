@@ -29,6 +29,14 @@ import {
     CardTitle,
 } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
@@ -58,6 +66,7 @@ function formatDateTime(iso?: string | null): string {
             year: 'numeric',
             hour: '2-digit',
             minute: '2-digit',
+            timeZone: 'Asia/Kolkata',
         });
     } catch {
         return iso;
@@ -87,7 +96,13 @@ export default function OwnerReservationShow({
     );
     const [showCancelForm, setShowCancelForm] = useState(false);
     const [frontDeskNotes, setFrontDeskNotes] = useState('');
+    const [departureReason, setDepartureReason] = useState('');
+    const [noShowReason, setNoShowReason] = useState('');
     const [frontDeskSubmitting, setFrontDeskSubmitting] = useState(false);
+    const [showCheckInDialog, setShowCheckInDialog] = useState(false);
+    const [showCheckOutDialog, setShowCheckOutDialog] = useState(false);
+    const [showNoShowDialog, setShowNoShowDialog] = useState(false);
+    const [approvingEarlyCheckIn, setApprovingEarlyCheckIn] = useState(false);
 
     const allocationForm = useForm<{ allocations: AllocationInput[] }>({
         allocations: initialAllocations,
@@ -162,9 +177,12 @@ export default function OwnerReservationShow({
             { notes: frontDeskNotes.trim() || null },
             {
                 preserveScroll: true,
+                onSuccess: () => {
+                    setShowCheckInDialog(false);
+                    setFrontDeskNotes('');
+                },
                 onFinish: () => {
                     setFrontDeskSubmitting(false);
-                    setFrontDeskNotes('');
                 },
             },
         );
@@ -175,13 +193,49 @@ export default function OwnerReservationShow({
         setFrontDeskSubmitting(true);
         router.post(
             `/owner/reservations/${reservation.booking_reference}/check-out`,
-            { notes: frontDeskNotes.trim() || null },
+            {
+                notes: frontDeskNotes.trim() || null,
+                departure_reason: departureReason.trim() || null,
+            },
             {
                 preserveScroll: true,
+                onSuccess: () => {
+                    setShowCheckOutDialog(false);
+                    setFrontDeskNotes('');
+                    setDepartureReason('');
+                },
                 onFinish: () => {
                     setFrontDeskSubmitting(false);
-                    setFrontDeskNotes('');
                 },
+            },
+        );
+    };
+
+    const handleApproveEarlyCheckIn = () => {
+        setApprovingEarlyCheckIn(true);
+        router.post(
+            `/owner/reservations/${reservation.booking_reference}/approve-early-check-in`,
+            {},
+            {
+                preserveScroll: true,
+                onFinish: () => setApprovingEarlyCheckIn(false),
+            },
+        );
+    };
+
+    const handleReportNoShow = (event: FormEvent) => {
+        event.preventDefault();
+        setFrontDeskSubmitting(true);
+        router.post(
+            `/owner/reservations/${reservation.booking_reference}/no-show`,
+            { reason: noShowReason.trim() },
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setShowNoShowDialog(false);
+                    setNoShowReason('');
+                },
+                onFinish: () => setFrontDeskSubmitting(false),
             },
         );
     };
@@ -802,10 +856,30 @@ export default function OwnerReservationShow({
                                     Guest Stay Lifecycle Status
                                 </p>
                                 <div className="flex flex-wrap items-center gap-2">
-                                    {reservation.is_checked_out ? (
+                                    {reservation.fulfillment?.is_no_show ||
+                                    reservation.is_no_show ? (
+                                        <Badge className="gap-1.5 border-amber-400 bg-amber-100 text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/70 dark:text-amber-200">
+                                            <AlertTriangle className="size-3.5" />
+                                            {reservation.fulfillment
+                                                ?.no_show_confirmed_at
+                                                ? 'No-Show Confirmed'
+                                                : 'No-Show Reported'}
+                                        </Badge>
+                                    ) : reservation.fulfillment
+                                          ?.fulfillment_status ===
+                                      'review_required' ? (
+                                        <Badge className="gap-1.5 border-orange-300 bg-orange-100 text-orange-950 dark:border-orange-400/40 dark:bg-orange-950/70 dark:text-orange-200">
+                                            <AlertTriangle className="size-3.5" />
+                                            Fulfillment Review Required
+                                        </Badge>
+                                    ) : reservation.is_checked_out ? (
                                         <Badge className="gap-1.5 border-indigo-300 bg-indigo-100 text-indigo-900 dark:border-indigo-400/40 dark:bg-indigo-950/70 dark:text-indigo-200">
                                             <DoorClosed className="size-3.5" />
-                                            Checked Out · Completed (
+                                            {reservation.fulfillment
+                                                ?.early_departure
+                                                ? 'Checked Out · Early Departure'
+                                                : 'Checked Out · Completed'}{' '}
+                                            (
                                             {formatDateTime(
                                                 reservation.checked_out_at,
                                             )}
@@ -821,84 +895,159 @@ export default function OwnerReservationShow({
                                             )
                                         </Badge>
                                     ) : (
-                                        <Badge className="gap-1.5 border-sky-300 bg-sky-100 text-sky-900 dark:border-sky-400/40 dark:bg-sky-950/70 dark:text-sky-200">
-                                            <CalendarCheck className="size-3.5" />
-                                            Confirmed · Awaiting Check-In
-                                            (Scheduled:{' '}
-                                            {reservation.check_in_date})
+                                        <Badge className="h-auto max-w-full whitespace-normal text-left gap-1.5 border-sky-300 bg-sky-100 py-1 text-sky-900 dark:border-sky-400/40 dark:bg-sky-950/70 dark:text-sky-200">
+                                            <CalendarCheck className="size-3.5 shrink-0" />
+                                            <span>
+                                                Confirmed · Awaiting Check-In
+                                                (Scheduled:{' '}
+                                                {reservation.check_in_date})
+                                            </span>
                                         </Badge>
                                     )}
 
                                     {reservation.early_check_in_requested && (
-                                        <Badge className="gap-1 border-amber-300 bg-amber-100 text-[11px] text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/60 dark:text-amber-200">
+                                        <Badge
+                                            className={cn(
+                                                'gap-1 text-[11px]',
+                                                reservation.fulfillment
+                                                    ?.early_check_in_approved ||
+                                                    reservation.early_check_in_approved
+                                                    ? 'border-emerald-300 bg-emerald-100 text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/60 dark:text-emerald-200'
+                                                    : 'border-amber-300 bg-amber-100 text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/60 dark:text-amber-200',
+                                            )}
+                                        >
                                             <Sparkles className="size-3" />
-                                            Early Arrival Requested{' '}
+                                            Early Arrival{' '}
                                             {reservation.requested_arrival_time &&
                                                 `(${reservation.requested_arrival_time})`}
+                                            {reservation.fulfillment
+                                                ?.early_check_in_approved ||
+                                            reservation.early_check_in_approved
+                                                ? ' · Approved'
+                                                : ' · Pending'}
                                         </Badge>
                                     )}
                                 </div>
                             </div>
 
-                            {!reservation.is_checked_out && (
-                                <form
-                                    onSubmit={
-                                        reservation.is_checked_in
-                                            ? handleCheckOut
-                                            : handleCheckIn
-                                    }
-                                    className="flex flex-col gap-2 sm:flex-row sm:items-center"
-                                >
-                                    <Input
-                                        type="text"
-                                        value={frontDeskNotes}
-                                        onChange={(e) =>
-                                            setFrontDeskNotes(e.target.value)
-                                        }
-                                        placeholder={
-                                            reservation.is_checked_in
-                                                ? 'Optional check-out note (key returned, etc.)'
-                                                : 'Optional check-in note (ID verified, etc.)'
-                                        }
-                                        className="h-9 min-w-[240px] bg-background text-xs"
-                                    />
+                            {!reservation.is_checked_out &&
+                                !reservation.fulfillment?.is_no_show &&
+                                !reservation.is_no_show && (
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        {reservation.fulfillment
+                                            ?.can_approve_early_check_in && (
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                disabled={approvingEarlyCheckIn}
+                                                onClick={
+                                                    handleApproveEarlyCheckIn
+                                                }
+                                                className="border-amber-300 text-amber-900 hover:bg-amber-50 dark:border-amber-500/40 dark:text-amber-200"
+                                            >
+                                                <Clock className="mr-1.5 size-4" />
+                                                {approvingEarlyCheckIn
+                                                    ? 'Approving…'
+                                                    : 'Approve Early Check-In'}
+                                            </Button>
+                                        )}
 
-                                    {!reservation.is_checked_in ? (
-                                        <Button
-                                            type="submit"
-                                            size="sm"
-                                            disabled={
-                                                frontDeskSubmitting ||
-                                                !isFullyAllocated
-                                            }
-                                            title={
-                                                !isFullyAllocated
-                                                    ? 'Allocate a physical room above before checking in the guest'
-                                                    : undefined
-                                            }
-                                            className="shrink-0 bg-emerald-600 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                                        >
-                                            <DoorOpen className="mr-1.5 size-4" />
-                                            {frontDeskSubmitting
-                                                ? 'Checking In…'
-                                                : 'Mark Guest Checked-In'}
-                                        </Button>
-                                    ) : (
-                                        <Button
-                                            type="submit"
-                                            size="sm"
-                                            disabled={frontDeskSubmitting}
-                                            className="shrink-0 bg-indigo-600 font-semibold text-white hover:bg-indigo-700"
-                                        >
-                                            <DoorClosed className="mr-1.5 size-4" />
-                                            {frontDeskSubmitting
-                                                ? 'Checking Out…'
-                                                : 'Mark Guest Checked-Out'}
-                                        </Button>
-                                    )}
-                                </form>
-                            )}
+                                        {!reservation.is_checked_in ? (
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                disabled={
+                                                    !isFullyAllocated ||
+                                                    reservation.fulfillment
+                                                        ?.can_check_in === false
+                                                }
+                                                title={
+                                                    !isFullyAllocated
+                                                        ? 'Allocate a physical room above before checking in the guest'
+                                                        : (reservation
+                                                              .fulfillment
+                                                              ?.check_in_block_reason ??
+                                                          undefined)
+                                                }
+                                                onClick={() =>
+                                                    setShowCheckInDialog(true)
+                                                }
+                                                className="shrink-0 bg-emerald-600 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                                            >
+                                                <DoorOpen className="mr-1.5 size-4" />
+                                                Mark Guest Checked-In
+                                            </Button>
+                                        ) : (
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                disabled={
+                                                    reservation.fulfillment
+                                                        ?.can_check_out ===
+                                                    false
+                                                }
+                                                onClick={() =>
+                                                    setShowCheckOutDialog(true)
+                                                }
+                                                className="shrink-0 bg-indigo-600 font-semibold text-white hover:bg-indigo-700"
+                                            >
+                                                <DoorClosed className="mr-1.5 size-4" />
+                                                Mark Guest Checked-Out
+                                            </Button>
+                                        )}
+
+                                        {reservation.fulfillment
+                                            ?.can_report_no_show && (
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={() =>
+                                                    setShowNoShowDialog(true)
+                                                }
+                                                className="border-amber-400 text-amber-900 hover:bg-amber-50 dark:border-amber-500/40 dark:text-amber-200"
+                                            >
+                                                <AlertTriangle className="mr-1.5 size-4" />
+                                                Report No-Show
+                                            </Button>
+                                        )}
+                                    </div>
+                                )}
                         </div>
+
+                        {reservation.fulfillment?.check_in_block_reason &&
+                            !reservation.is_checked_in &&
+                            !reservation.fulfillment?.is_no_show &&
+                            isFullyAllocated && (
+                                <p className="flex items-center gap-1.5 text-xs font-medium text-amber-800 dark:text-amber-300">
+                                    <Clock className="size-3.5 shrink-0" />
+                                    <span>
+                                        {
+                                            reservation.fulfillment
+                                                .check_in_block_reason
+                                        }
+                                    </span>
+                                </p>
+                            )}
+
+                        {reservation.fulfillment?.no_show_reason && (
+                            <div className="rounded-xl border border-amber-300 bg-amber-50/70 p-3 text-xs text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/35 dark:text-amber-100">
+                                <p className="font-semibold">
+                                    No-Show Reason:{' '}
+                                    {reservation.fulfillment.no_show_reason}
+                                </p>
+                                {reservation.fulfillment.no_show_reported_at && (
+                                    <p className="mt-0.5 text-amber-800 dark:text-amber-300">
+                                        Reported at:{' '}
+                                        {formatDateTime(
+                                            reservation.fulfillment
+                                                .no_show_reported_at,
+                                        )}
+                                    </p>
+                                )}
+                            </div>
+                        )}
 
                         {!reservation.is_checked_in &&
                             !reservation.is_checked_out &&
@@ -963,9 +1112,268 @@ export default function OwnerReservationShow({
                                 </div>
                             </div>
                         )}
+
+                        {reservation.cases && reservation.cases.length > 0 && (
+                            <div className="space-y-2 border-t pt-3">
+                                <p className="text-xs font-semibold text-tijum-plum dark:text-foreground">
+                                    Linked Support &amp; Fulfillment Cases
+                                </p>
+                                <div className="flex flex-wrap gap-2">
+                                    {reservation.cases.map((c) => (
+                                        <Button
+                                            key={c.id}
+                                            size="sm"
+                                            variant="outline"
+                                            asChild
+                                        >
+                                            <Link
+                                                href={`/owner/complaints/${c.case_reference}`}
+                                            >
+                                                #{c.case_reference} ·{' '}
+                                                {c.category_label} (
+                                                {c.status_label})
+                                            </Link>
+                                        </Button>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+
+                        {reservation.fulfillment_events &&
+                            reservation.fulfillment_events.length > 0 && (
+                                <div className="space-y-2 border-t pt-3">
+                                    <p className="text-xs font-semibold text-tijum-plum dark:text-foreground">
+                                        Fulfillment Audit History
+                                    </p>
+                                    <div className="space-y-1.5">
+                                        {reservation.fulfillment_events.map(
+                                            (ev) => (
+                                                <div
+                                                    key={ev.id}
+                                                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-xs"
+                                                >
+                                                    <div>
+                                                        <span className="font-semibold capitalize">
+                                                            {ev.event_type.replace(
+                                                                /_/g,
+                                                                ' ',
+                                                            )}
+                                                        </span>{' '}
+                                                        <span className="text-muted-foreground">
+                                                            ({ev.actor_type})
+                                                        </span>
+                                                        {ev.reason && (
+                                                            <p className="text-[11px] text-muted-foreground">
+                                                                {ev.reason}
+                                                            </p>
+                                                        )}
+                                                    </div>
+                                                    <span className="text-[11px] text-muted-foreground tabular-nums">
+                                                        {formatDateTime(
+                                                            ev.occurred_at,
+                                                        )}
+                                                    </span>
+                                                </div>
+                                            ),
+                                        )}
+                                    </div>
+                                </div>
+                            )}
                     </CardContent>
                 </Card>
             )}
+
+            {/* Check-In Confirmation Dialog */}
+            <Dialog
+                open={showCheckInDialog}
+                onOpenChange={(open) => !open && setShowCheckInDialog(false)}
+            >
+                <DialogContent className="max-w-md">
+                    <form onSubmit={handleCheckIn}>
+                        <DialogHeader>
+                            <DialogTitle>Confirm Guest Check-In</DialogTitle>
+                            <DialogDescription>
+                                Mark booking #{reservation.booking_reference}{' '}
+                                checked in now. Ensure physical ID verification
+                                and key handover are complete.
+                            </DialogDescription>
+                        </DialogHeader>
+                        <div className="space-y-3 py-4">
+                            <Label
+                                htmlFor="owner_checkin_notes"
+                                className="text-xs"
+                            >
+                                Reception Check-In Notes (Optional)
+                            </Label>
+                            <Textarea
+                                id="owner_checkin_notes"
+                                rows={2}
+                                value={frontDeskNotes}
+                                onChange={(e) =>
+                                    setFrontDeskNotes(e.target.value)
+                                }
+                                placeholder="e.g. Verified Aadhaar, keys handed over"
+                                className="text-xs"
+                            />
+                        </div>
+                        <DialogFooter>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => setShowCheckInDialog(false)}
+                            >
+                                Cancel
+                            </Button>
+                            <Button
+                                type="submit"
+                                disabled={frontDeskSubmitting}
+                                className="bg-emerald-600 text-white hover:bg-emerald-700"
+                            >
+                                {frontDeskSubmitting
+                                    ? 'Checking In…'
+                                    : 'Confirm Check-In'}
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
+            </Dialog>
+
+            {/* Check-Out Confirmation Dialog */}
+            <Dialog
+                open={showCheckOutDialog}
+                onOpenChange={(open) => !open && setShowCheckOutDialog(false)}
+            >
+                <DialogContent className="max-w-md">
+                    <form onSubmit={handleCheckOut}>
+                        <DialogHeader>
+                            <DialogTitle>Confirm Guest Check-Out</DialogTitle>
+                            <DialogDescription>
+                                Finalize departure for booking #
+                                {reservation.booking_reference}. Original
+                                booking dates and pricing remain preserved.
+                            </DialogDescription>
+                        </DialogHeader>
+                        <div className="space-y-3 py-4">
+                            {reservation.fulfillment
+                                ?.is_early_departure_now && (
+                                <div className="space-y-1">
+                                    <Label
+                                        htmlFor="owner_departure_reason"
+                                        className="text-xs"
+                                    >
+                                        Early Departure Reason (Recommended)
+                                    </Label>
+                                    <Input
+                                        id="owner_departure_reason"
+                                        value={departureReason}
+                                        onChange={(e) =>
+                                            setDepartureReason(e.target.value)
+                                        }
+                                        placeholder="e.g. Guest checked out ahead of schedule"
+                                        className="text-xs"
+                                    />
+                                </div>
+                            )}
+                            <div className="space-y-1">
+                                <Label
+                                    htmlFor="owner_checkout_notes"
+                                    className="text-xs"
+                                >
+                                    Departure &amp; Inspection Notes (Optional)
+                                </Label>
+                                <Textarea
+                                    id="owner_checkout_notes"
+                                    rows={2}
+                                    value={frontDeskNotes}
+                                    onChange={(e) =>
+                                        setFrontDeskNotes(e.target.value)
+                                    }
+                                    placeholder="e.g. Keys returned, room inspected"
+                                    className="text-xs"
+                                />
+                            </div>
+                        </div>
+                        <DialogFooter>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => setShowCheckOutDialog(false)}
+                            >
+                                Cancel
+                            </Button>
+                            <Button
+                                type="submit"
+                                disabled={frontDeskSubmitting}
+                                className="bg-indigo-600 text-white hover:bg-indigo-700"
+                            >
+                                {frontDeskSubmitting
+                                    ? 'Checking Out…'
+                                    : 'Confirm Check-Out'}
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
+            </Dialog>
+
+            {/* Report No-Show Dialog */}
+            <Dialog
+                open={showNoShowDialog}
+                onOpenChange={(open) => !open && setShowNoShowDialog(false)}
+            >
+                <DialogContent className="max-w-md">
+                    <form onSubmit={handleReportNoShow}>
+                        <DialogHeader>
+                            <DialogTitle>Report Guest No-Show</DialogTitle>
+                            <DialogDescription>
+                                Record that the guest did not arrive for #
+                                {reservation.booking_reference}. Allocated rooms
+                                will be released and support will be notified.
+                            </DialogDescription>
+                        </DialogHeader>
+                        <div className="space-y-2 py-4">
+                            <Label
+                                htmlFor="owner_noshow_reason"
+                                className="text-xs"
+                            >
+                                Detailed Reason (min. 10 characters)
+                            </Label>
+                            <Textarea
+                                id="owner_noshow_reason"
+                                rows={3}
+                                required
+                                minLength={10}
+                                value={noShowReason}
+                                onChange={(e) =>
+                                    setNoShowReason(e.target.value)
+                                }
+                                placeholder="e.g. Guest did not arrive after scheduled check-in time and could not be reached."
+                                className="text-xs"
+                            />
+                        </div>
+                        <DialogFooter>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => setShowNoShowDialog(false)}
+                            >
+                                Cancel
+                            </Button>
+                            <Button
+                                type="submit"
+                                disabled={
+                                    frontDeskSubmitting ||
+                                    noShowReason.trim().length < 10
+                                }
+                                className="bg-amber-600 text-white hover:bg-amber-700"
+                            >
+                                {frontDeskSubmitting
+                                    ? 'Submitting…'
+                                    : 'Confirm No-Show'}
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
+            </Dialog>
 
             {/* Payment Captured Summary Card */}
             {reservation.status === 'confirmed' &&

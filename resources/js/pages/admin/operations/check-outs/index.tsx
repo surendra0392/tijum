@@ -47,6 +47,10 @@ import {
 } from '@/components/ui/table';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
+import {
+    formatReservationDateTimeShort,
+    getTodayIsoIST,
+} from '@/lib/reservation-format';
 import { cn } from '@/lib/utils';
 import {
     index as checkOutsIndex,
@@ -54,6 +58,7 @@ import {
     undo as undoCheckOutRoute,
 } from '@/routes/admin/operations/check-outs';
 import { show as reservationShow } from '@/routes/admin/reservations';
+import type { ReservationFulfillmentSnapshot } from '@/types';
 
 interface CheckOutReservation {
     id: number;
@@ -79,6 +84,9 @@ interface CheckOutReservation {
     checked_out_at?: string | null;
     checked_out_by_type?: string | null;
     checkout_notes?: string | null;
+    early_departure?: boolean;
+    departure_reason?: string | null;
+    fulfillment?: ReservationFulfillmentSnapshot;
 }
 
 interface AdminCheckOutProps {
@@ -129,22 +137,26 @@ export default function AdminCheckOutIndex({
     const [selectedReservation, setSelectedReservation] =
         useState<CheckOutReservation | null>(null);
     const [checkOutNotes, setCheckOutNotes] = useState('');
+    const [departureReason, setDepartureReason] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
 
     // Undo confirmation modal state
     const [undoReservation, setUndoReservation] =
         useState<CheckOutReservation | null>(null);
+    const [undoReason, setUndoReason] = useState('');
     const [isUndoing, setIsUndoing] = useState(false);
 
-    const getTodayDate = () => {
-        const today = new Date();
-        return today.toISOString().split('T')[0];
-    };
+    const getTodayDate = () => getTodayIsoIST();
 
     const getRelativeDate = (offsetDays: number) => {
-        const d = new Date();
-        d.setDate(d.getDate() + offsetDays);
-        return d.toISOString().split('T')[0];
+        const d = new Date(`${getTodayIsoIST()}T00:00:00+05:30`);
+        d.setTime(d.getTime() + offsetDays * 86_400_000);
+        return new Intl.DateTimeFormat('en-CA', {
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            timeZone: 'Asia/Kolkata',
+        }).format(d);
     };
 
     const applyFilters = (
@@ -203,6 +215,7 @@ export default function AdminCheckOutIndex({
     const handleOpenCheckOut = (res: CheckOutReservation) => {
         setSelectedReservation(res);
         setCheckOutNotes(res.checkout_notes || '');
+        setDepartureReason(res.departure_reason || '');
     };
 
     const handleConfirmCheckOut = () => {
@@ -210,29 +223,38 @@ export default function AdminCheckOutIndex({
         setIsSubmitting(true);
         router.post(
             markCheckOutRoute.url(selectedReservation.booking_reference),
-            { notes: checkOutNotes },
+            {
+                notes: checkOutNotes,
+                departure_reason: departureReason.trim() || null,
+            },
             {
                 preserveScroll: true,
-                onFinish: () => {
-                    setIsSubmitting(false);
+                onSuccess: () => {
                     setSelectedReservation(null);
                     setCheckOutNotes('');
+                    setDepartureReason('');
+                },
+                onFinish: () => {
+                    setIsSubmitting(false);
                 },
             },
         );
     };
 
     const handleConfirmUndoCheckOut = () => {
-        if (!undoReservation) return;
+        if (!undoReservation || undoReason.trim().length < 10) return;
         setIsUndoing(true);
         router.post(
             undoCheckOutRoute.url(undoReservation.booking_reference),
-            {},
+            { reason: undoReason.trim() },
             {
                 preserveScroll: true,
+                onSuccess: () => {
+                    setUndoReservation(null);
+                    setUndoReason('');
+                },
                 onFinish: () => {
                     setIsUndoing(false);
-                    setUndoReservation(null);
                 },
             },
         );
@@ -756,18 +778,18 @@ export default function AdminCheckOutIndex({
                                                 <div className="space-y-1">
                                                     <StatusBadge
                                                         status="completed"
-                                                        label="Checked Out"
+                                                        label={
+                                                            res.early_departure ||
+                                                            res.fulfillment
+                                                                ?.early_departure
+                                                                ? 'Early Checkout'
+                                                                : 'Checked Out'
+                                                        }
                                                     />
                                                     {res.checked_out_at && (
                                                         <p className="text-[11px] text-tijum-plum-muted tabular-nums dark:text-muted-foreground">
-                                                            {new Date(
+                                                            {formatReservationDateTimeShort(
                                                                 res.checked_out_at,
-                                                            ).toLocaleTimeString(
-                                                                [],
-                                                                {
-                                                                    hour: '2-digit',
-                                                                    minute: '2-digit',
-                                                                },
                                                             )}
                                                             {res.checked_out_by_type ===
                                                             'owner'
@@ -783,6 +805,11 @@ export default function AdminCheckOutIndex({
                                                         </p>
                                                     )}
                                                 </div>
+                                            ) : !res.is_checked_in ? (
+                                                <StatusBadge
+                                                    status="warning"
+                                                    label="Not Checked In"
+                                                />
                                             ) : (
                                                 <StatusBadge
                                                     status="pending"
@@ -797,9 +824,10 @@ export default function AdminCheckOutIndex({
                                                     type="button"
                                                     variant="outline"
                                                     size="sm"
-                                                    onClick={() =>
-                                                        setUndoReservation(res)
-                                                    }
+                                                    onClick={() => {
+                                                        setUndoReason('');
+                                                        setUndoReservation(res);
+                                                    }}
                                                 >
                                                     <RotateCcw
                                                         className="size-3.5"
@@ -807,7 +835,7 @@ export default function AdminCheckOutIndex({
                                                     />
                                                     <span>Undo</span>
                                                 </Button>
-                                            ) : (
+                                            ) : res.is_checked_in ? (
                                                 <Button
                                                     type="button"
                                                     variant="plum"
@@ -823,6 +851,21 @@ export default function AdminCheckOutIndex({
                                                     <span>
                                                         Mark Checked-Out
                                                     </span>
+                                                </Button>
+                                            ) : (
+                                                <Button
+                                                    type="button"
+                                                    variant="outline"
+                                                    size="sm"
+                                                    asChild
+                                                >
+                                                    <Link
+                                                        href={reservationShow.url(
+                                                            res.booking_reference,
+                                                        )}
+                                                    >
+                                                        Inspect
+                                                    </Link>
                                                 </Button>
                                             )}
                                         </TableCell>
@@ -888,6 +931,26 @@ export default function AdminCheckOutIndex({
                             </p>
                         </div>
 
+                        {selectedReservation?.fulfillment
+                            ?.is_early_departure_now && (
+                            <div className="space-y-1.5">
+                                <Label
+                                    htmlFor="admin_departure_reason"
+                                    className="text-xs font-medium text-tijum-plum dark:text-foreground"
+                                >
+                                    Early Departure Reason (Recommended)
+                                </Label>
+                                <Input
+                                    id="admin_departure_reason"
+                                    placeholder="E.g. Guest completed stay ahead of scheduled checkout date."
+                                    value={departureReason}
+                                    onChange={(e) =>
+                                        setDepartureReason(e.target.value)
+                                    }
+                                />
+                            </div>
+                        )}
+
                         <div className="space-y-1.5">
                             <Label
                                 htmlFor="checkout_notes"
@@ -946,14 +1009,32 @@ export default function AdminCheckOutIndex({
                             <span>Reverse Check-Out Status</span>
                         </DialogTitle>
                         <DialogDescription className="text-tijum-plum-muted dark:text-muted-foreground">
-                            Are you sure you want to reverse the check-out
-                            status for{' '}
+                            Provide an audit reason to reverse check-out status
+                            for{' '}
                             <strong className="font-mono text-tijum-plum tabular-nums dark:text-foreground">
                                 {undoReservation?.booking_reference}
                             </strong>{' '}
-                            ({undoReservation?.guest_name})?
+                            ({undoReservation?.guest_name}).
                         </DialogDescription>
                     </DialogHeader>
+
+                    <div className="space-y-2 py-2">
+                        <Label
+                            htmlFor="undo_checkout_reason"
+                            className="text-xs font-medium text-tijum-plum dark:text-foreground"
+                        >
+                            Audit Reason (min. 10 characters)
+                        </Label>
+                        <Textarea
+                            id="undo_checkout_reason"
+                            rows={3}
+                            required
+                            minLength={10}
+                            placeholder="Explain why this check-out record is being reversed..."
+                            value={undoReason}
+                            onChange={(e) => setUndoReason(e.target.value)}
+                        />
+                    </div>
 
                     <DialogFooter className="pt-2">
                         <Button
@@ -968,6 +1049,9 @@ export default function AdminCheckOutIndex({
                             type="button"
                             variant="destructive"
                             loading={isUndoing}
+                            disabled={
+                                isUndoing || undoReason.trim().length < 10
+                            }
                             onClick={handleConfirmUndoCheckOut}
                         >
                             Reverse Check-Out

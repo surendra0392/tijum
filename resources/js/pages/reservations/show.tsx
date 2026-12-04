@@ -45,7 +45,10 @@ import {
     SelectValue,
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
-import { formatReservationDate } from '@/lib/reservation-format';
+import {
+    formatReservationDate,
+    formatReservationDateTimeShort,
+} from '@/lib/reservation-format';
 import { formatStayTime } from '@/lib/stay-timing';
 import { cancel, index } from '@/routes/reservations';
 import type { PaymentOrderResponse, ReservationDetail } from '@/types';
@@ -381,7 +384,7 @@ export default function ReservationShow({
     };
 
     const [showReportModal, setShowReportModal] = useState(false);
-    const [reportCategory, setReportCategory] = useState('room_type_mismatch');
+    const [reportCategory, setReportCategory] = useState('room_mismatch');
     const [reportDescription, setReportDescription] = useState('');
     const [reportingProblem, setReportingProblem] = useState(false);
     const [reportError, setReportError] = useState<string | null>(null);
@@ -803,37 +806,48 @@ export default function ReservationShow({
                                             >
                                                 <SelectTrigger
                                                     id="report_category"
-                                                    className="h-11 rounded-xl border-tijum-surface/80 bg-white dark:border-border dark:bg-card"
+                                                    className="h-11 w-full min-w-0 max-w-full rounded-xl border-tijum-surface/80 bg-white dark:border-border dark:bg-card [&>span]:truncate"
                                                 >
                                                     <SelectValue placeholder="Select issue category" />
                                                 </SelectTrigger>
                                                 <SelectContent>
-                                                    <SelectItem value="room_type_mismatch">
-                                                        Room Category / AC
-                                                        Mismatch
+                                                    <SelectItem value="fulfillment_dispute">
+                                                        Check-in, Checkout or
+                                                        No-Show Record Issue
+                                                    </SelectItem>
+                                                    <SelectItem value="room_mismatch">
+                                                        Room Category or
+                                                        AC/Non-AC Mismatch
                                                     </SelectItem>
                                                     <SelectItem value="food_not_provided">
-                                                        Food / Meals Not
-                                                        Provided
+                                                        Promised Meal Inclusions
+                                                        Not Provided
                                                     </SelectItem>
                                                     <SelectItem value="property_unavailable">
-                                                        Host / Property
-                                                        Unavailable
+                                                        Property Unavailable
+                                                        Upon Arrival
                                                     </SelectItem>
-                                                    <SelectItem value="cleanliness_hygiene">
-                                                        Severe Cleanliness or
-                                                        Hygiene Problem
+                                                    <SelectItem value="property_mismatch">
+                                                        Property Differs from
+                                                        Description
                                                     </SelectItem>
-                                                    <SelectItem value="safety_hazard">
-                                                        Safety / Security
-                                                        Concern
+                                                    <SelectItem value="safety_concern">
+                                                        Safety or Urgent
+                                                        Habitation Concern
                                                     </SelectItem>
-                                                    <SelectItem value="amenity_falsified">
-                                                        Promised Amenities
-                                                        Missing
+                                                    <SelectItem value="booking_problem">
+                                                        Stay Booking Issue
                                                     </SelectItem>
-                                                    <SelectItem value="other">
-                                                        Other Stay Dispute
+                                                    <SelectItem value="payment_problem">
+                                                        Payment or Transaction
+                                                        Problem
+                                                    </SelectItem>
+                                                    <SelectItem value="refund_request">
+                                                        Cancellation &amp;
+                                                        Refund Request
+                                                    </SelectItem>
+                                                    <SelectItem value="customer_other">
+                                                        General Stay Issue
                                                     </SelectItem>
                                                 </SelectContent>
                                             </Select>
@@ -892,7 +906,15 @@ export default function ReservationShow({
                             {isConfirmed && (
                                 <div className="flex flex-col gap-3 border-b border-tijum-surface/75 bg-tijum-cream/55 px-6 py-4 sm:flex-row sm:items-center sm:justify-between dark:border-border dark:bg-muted/35">
                                     <div className="flex items-start gap-3">
-                                        {reservation.is_checked_out ? (
+                                        {reservation.fulfillment?.is_no_show ||
+                                        reservation.is_no_show ? (
+                                            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
+                                                <AlertCircle
+                                                    className="size-4.5"
+                                                    aria-hidden="true"
+                                                />
+                                            </span>
+                                        ) : reservation.is_checked_out ? (
                                             <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
                                                 <DoorClosed
                                                     className="size-4.5"
@@ -917,25 +939,69 @@ export default function ReservationShow({
 
                                         <div className="min-w-0">
                                             <p className="font-heading text-sm font-semibold text-tijum-plum dark:text-foreground">
-                                                {reservation.is_checked_out
-                                                    ? 'Stay completed · Checked out'
-                                                    : reservation.is_checked_in
-                                                      ? 'Checked in · Welcome to your stay'
-                                                      : `Check-in on ${formattedCheckInDate}`}
+                                                {reservation.fulfillment
+                                                    ?.is_no_show ||
+                                                reservation.is_no_show
+                                                    ? reservation.fulfillment
+                                                          ?.no_show_confirmed_at
+                                                        ? 'Stay marked as No-Show (Confirmed)'
+                                                        : 'No-Show reported by property'
+                                                    : reservation.fulfillment
+                                                            ?.fulfillment_status ===
+                                                        'review_required'
+                                                      ? 'Stay fulfillment under support review'
+                                                      : reservation.is_checked_out
+                                                        ? reservation
+                                                              .early_departure
+                                                            ? 'Stay completed · Early checkout'
+                                                            : 'Stay completed · Checked out'
+                                                        : reservation.is_checked_in
+                                                          ? 'Checked in · Welcome to your stay'
+                                                          : `Check-in on ${formattedCheckInDate}`}
                                             </p>
                                             <p className="mt-0.5 text-xs leading-relaxed text-tijum-plum-muted dark:text-muted-foreground">
-                                                {reservation.is_checked_out
-                                                    ? `Departure finalized on ${formattedCheckoutDate}. Thank you for staying with ${reservation.property_name}.`
-                                                    : reservation.is_checked_in
-                                                      ? `Checked in at reception. Scheduled checkout on ${formattedCheckoutDate} by ${formattedCheckOutTime}.`
-                                                      : `Standard check-in begins at ${formattedCheckInTime}.${
-                                                            reservation.early_check_in_requested
-                                                                ? ` Early arrival requested (${reservation.requested_arrival_time ? formatStayTime(reservation.requested_arrival_time) : 'morning'}).`
-                                                                : ''
-                                                        }`}
+                                                {reservation.fulfillment
+                                                    ?.is_no_show ||
+                                                reservation.is_no_show
+                                                    ? `The host recorded that you did not arrive for this stay.${
+                                                          reservation.no_show_reason
+                                                              ? ` Reason: ${reservation.no_show_reason}.`
+                                                              : ''
+                                                      } If you arrived or contacted the property, you can dispute this record right away.`
+                                                    : reservation.is_checked_out
+                                                      ? `Checked out on ${formatReservationDateTimeShort(reservation.checked_out_at) ?? formattedCheckoutDate}. Thank you for staying with ${reservation.property_name}.`
+                                                      : reservation.is_checked_in
+                                                        ? `Checked in on ${formatReservationDateTimeShort(reservation.checked_in_at) ?? 'reception arrival'}. Scheduled checkout on ${formattedCheckoutDate} by ${formattedCheckOutTime}.`
+                                                        : `Standard check-in begins at ${formattedCheckInTime}.${
+                                                              reservation.early_check_in_requested
+                                                                  ? ` Early arrival requested (${reservation.requested_arrival_time ? formatStayTime(reservation.requested_arrival_time) : 'morning'})${
+                                                                        reservation.early_check_in_approved
+                                                                            ? ' — approved by property'
+                                                                            : ' — pending host approval'
+                                                                    }.`
+                                                                  : ''
+                                                          }`}
                                             </p>
                                         </div>
                                     </div>
+
+                                    {(reservation.fulfillment?.is_no_show ||
+                                        reservation.is_no_show) && (
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            onClick={() => {
+                                                setReportCategory(
+                                                    'fulfillment_dispute',
+                                                );
+                                                setShowReportModal(true);
+                                            }}
+                                            className="shrink-0 border-amber-400 bg-amber-50 text-amber-950 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-950/60 dark:text-amber-100"
+                                        >
+                                            Dispute No-Show
+                                        </Button>
+                                    )}
 
                                     {reservation.is_checked_in &&
                                         !reservation.is_checked_out && (
@@ -947,6 +1013,67 @@ export default function ReservationShow({
                                                 Active stay
                                             </span>
                                         )}
+                                </div>
+                            )}
+
+                            {isConfirmed && (
+                                <div className="flex flex-col gap-2 border-b border-tijum-surface/60 bg-white/70 px-6 py-3 text-xs sm:grid sm:grid-cols-3 dark:border-border dark:bg-card">
+                                    <div className="flex min-w-0 items-center gap-2">
+                                        <CheckCircle2
+                                            className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                                            aria-hidden="true"
+                                        />
+                                        <span className="font-medium text-tijum-plum dark:text-foreground">
+                                            Confirmed
+                                        </span>
+                                    </div>
+                                    <div className="flex min-w-0 items-center gap-2">
+                                        {reservation.is_checked_in ? (
+                                            <CheckCircle2
+                                                className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                                                aria-hidden="true"
+                                            />
+                                        ) : reservation.fulfillment
+                                              ?.is_no_show ||
+                                          reservation.is_no_show ? (
+                                            <AlertCircle
+                                                className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400"
+                                                aria-hidden="true"
+                                            />
+                                        ) : (
+                                            <Clock
+                                                className="size-3.5 shrink-0 text-tijum-plum-muted dark:text-muted-foreground"
+                                                aria-hidden="true"
+                                            />
+                                        )}
+                                        <span className="text-tijum-plum-muted dark:text-muted-foreground">
+                                            {reservation.checked_in_at
+                                                ? `In · ${formatReservationDateTimeShort(reservation.checked_in_at)}`
+                                                : reservation.fulfillment
+                                                        ?.is_no_show ||
+                                                    reservation.is_no_show
+                                                  ? 'No-Show'
+                                                  : 'Awaiting Check-In'}
+                                        </span>
+                                    </div>
+                                    <div className="flex min-w-0 items-center gap-2">
+                                        {reservation.is_checked_out ? (
+                                            <CheckCircle2
+                                                className="size-3.5 shrink-0 text-indigo-600 dark:text-indigo-400"
+                                                aria-hidden="true"
+                                            />
+                                        ) : (
+                                            <Clock
+                                                className="size-3.5 shrink-0 text-tijum-plum-muted dark:text-muted-foreground"
+                                                aria-hidden="true"
+                                            />
+                                        )}
+                                        <span className="text-tijum-plum-muted dark:text-muted-foreground">
+                                            {reservation.checked_out_at
+                                                ? `Out · ${formatReservationDateTimeShort(reservation.checked_out_at)}`
+                                                : 'Checkout'}
+                                        </span>
+                                    </div>
                                 </div>
                             )}
 
@@ -979,7 +1106,9 @@ export default function ReservationShow({
                                         detail={
                                             reservation.early_check_in_requested &&
                                             reservation.requested_arrival_time
-                                                ? `Early arrival requested for ${formatStayTime(reservation.requested_arrival_time)}, subject to room readiness.`
+                                                ? reservation.early_check_in_approved
+                                                    ? `Early arrival for ${formatStayTime(reservation.requested_arrival_time)} approved by property.`
+                                                    : `Early arrival requested for ${formatStayTime(reservation.requested_arrival_time)}, subject to host approval.`
                                                 : 'Standard check-in and checkout timing applies.'
                                         }
                                     />

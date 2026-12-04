@@ -1,15 +1,17 @@
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import {
+    AlertTriangle,
     ArrowLeft,
     ArrowRight,
     Building2,
+    Clock,
     CreditCard,
     DoorOpen,
     Layers,
     ShieldAlert,
     UserRound,
 } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { ReservationDetailGrid } from '@/components/reservations/reservation-detail-grid';
 import { EmptyState } from '@/components/shared/empty-state';
 import { PageHeader } from '@/components/shared/page-header';
@@ -23,7 +25,19 @@ import {
     CardHeader,
     CardTitle,
 } from '@/components/ui/card';
-import { formatReservationMoney } from '@/lib/reservation-format';
+import { Label } from '@/components/ui/label';
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
+import {
+    formatReservationDateTimeShort,
+    formatReservationMoney,
+} from '@/lib/reservation-format';
 import { show as caseShow } from '@/routes/admin/customer-cases';
 import { show as paymentShow } from '@/routes/admin/payments';
 import { show as propertyShow } from '@/routes/admin/properties';
@@ -37,6 +51,41 @@ export default function AdminReservationShow({
     reservation: ReservationDetail;
 }) {
     const allocations = reservation.allocations ?? [];
+    const fulfillment = reservation.fulfillment;
+    const [correctionAction, setCorrectionAction] = useState(
+        fulfillment?.is_no_show
+            ? 'confirm_no_show'
+            : fulfillment?.fulfillment_status === 'checked_out'
+              ? 'reverse_check_out'
+              : fulfillment?.fulfillment_status === 'checked_in'
+                ? 'reverse_check_in'
+                : 'override_check_in',
+    );
+    const [correctionReason, setCorrectionReason] = useState('');
+    const [correctionNotes, setCorrectionNotes] = useState('');
+    const [submittingCorrection, setSubmittingCorrection] = useState(false);
+
+    const handleCorrectionSubmit = (event: FormEvent) => {
+        event.preventDefault();
+        if (correctionReason.trim().length < 10) return;
+        setSubmittingCorrection(true);
+        router.post(
+            `/admin/reservations/${reservation.booking_reference}/fulfillment-correction`,
+            {
+                action: correctionAction,
+                reason: correctionReason.trim(),
+                notes: correctionNotes.trim() || null,
+            },
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setCorrectionReason('');
+                    setCorrectionNotes('');
+                },
+                onFinish: () => setSubmittingCorrection(false),
+            },
+        );
+    };
 
     return (
         <div className="space-y-6">
@@ -51,6 +100,12 @@ export default function AdminReservationShow({
                             status={reservation.status_semantic}
                             label={reservation.status_label}
                         />
+                        {fulfillment && (
+                            <StatusBadge
+                                status={fulfillment.fulfillment_semantic}
+                                label={fulfillment.fulfillment_status_label}
+                            />
+                        )}
                         {reservation.is_relocated_replacement && (
                             <Badge variant="peach">Relocated Replacement</Badge>
                         )}
@@ -310,6 +365,259 @@ export default function AdminReservationShow({
                     )}
                 </CardContent>
             </Card>
+
+            {reservation.status === 'confirmed' && (
+                <Card>
+                    <CardHeader>
+                        <CardTitle className="flex items-center gap-2 text-lg">
+                            <Clock
+                                className="size-4 text-tijum-coral"
+                                aria-hidden="true"
+                            />
+                            <span>
+                                Stay Fulfillment Oversight &amp; Audited
+                                Correction
+                            </span>
+                        </CardTitle>
+                        <CardDescription>
+                            Inspect verified stay fulfillment state and apply
+                            audited corrections when dispute or partner
+                            intervention is required.
+                        </CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-6">
+                        {fulfillment && (
+                            <div className="grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+                                <div className="rounded-xl border bg-muted/35 p-3">
+                                    <p className="text-muted-foreground">
+                                        Fulfillment Status
+                                    </p>
+                                    <p className="mt-1 font-semibold text-tijum-plum dark:text-foreground">
+                                        {fulfillment.fulfillment_status_label}
+                                    </p>
+                                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                        {fulfillment.stay_condition_label}
+                                    </p>
+                                </div>
+                                <div className="rounded-xl border bg-muted/35 p-3">
+                                    <p className="text-muted-foreground">
+                                        Actual Check-In (IST)
+                                    </p>
+                                    <p className="mt-1 font-semibold tabular-nums">
+                                        {formatReservationDateTimeShort(
+                                            reservation.checked_in_at,
+                                        ) ?? 'Not recorded'}
+                                    </p>
+                                    {fulfillment.early_check_in_approved && (
+                                        <p className="mt-0.5 text-[11px] text-emerald-700 dark:text-emerald-300">
+                                            Early check-in approved
+                                        </p>
+                                    )}
+                                </div>
+                                <div className="rounded-xl border bg-muted/35 p-3">
+                                    <p className="text-muted-foreground">
+                                        Actual Check-Out (IST)
+                                    </p>
+                                    <p className="mt-1 font-semibold tabular-nums">
+                                        {formatReservationDateTimeShort(
+                                            reservation.checked_out_at,
+                                        ) ?? 'Not recorded'}
+                                    </p>
+                                    {fulfillment.early_departure && (
+                                        <p className="mt-0.5 text-[11px] text-amber-800 dark:text-amber-300">
+                                            Early departure
+                                            {fulfillment.departure_reason
+                                                ? `: ${fulfillment.departure_reason}`
+                                                : ''}
+                                        </p>
+                                    )}
+                                </div>
+                                <div className="rounded-xl border bg-muted/35 p-3">
+                                    <p className="text-muted-foreground">
+                                        No-Show / Review Flags
+                                    </p>
+                                    <p className="mt-1 font-semibold">
+                                        {fulfillment.is_no_show
+                                            ? fulfillment.no_show_confirmed_at
+                                                ? 'No-Show Confirmed'
+                                                : 'No-Show Reported (Pending Review)'
+                                            : fulfillment.fulfillment_status ===
+                                                'review_required'
+                                              ? 'Review Required'
+                                              : 'Clear'}
+                                    </p>
+                                    {(fulfillment.no_show_reason ||
+                                        fulfillment.fulfillment_review_reason) && (
+                                        <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                            {fulfillment.no_show_reason ??
+                                                fulfillment.fulfillment_review_reason}
+                                        </p>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+
+                        <form
+                            onSubmit={handleCorrectionSubmit}
+                            className="space-y-4 rounded-xl border border-tijum-surface/80 bg-tijum-cream/30 p-4 dark:border-border dark:bg-muted/25"
+                        >
+                            <div className="flex items-center gap-2">
+                                <AlertTriangle
+                                    className="size-4 text-tijum-coral"
+                                    aria-hidden="true"
+                                />
+                                <p className="text-sm font-semibold text-tijum-plum dark:text-foreground">
+                                    Audited Fulfillment Correction
+                                </p>
+                            </div>
+
+                            <div className="grid gap-4 sm:grid-cols-2">
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="admin_correction_action">
+                                        Correction Action
+                                    </Label>
+                                    <Select
+                                        value={correctionAction}
+                                        onValueChange={setCorrectionAction}
+                                    >
+                                        <SelectTrigger id="admin_correction_action">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="reverse_check_in">
+                                                Reverse Check-In
+                                            </SelectItem>
+                                            <SelectItem value="reverse_check_out">
+                                                Reverse Check-Out
+                                            </SelectItem>
+                                            <SelectItem value="confirm_no_show">
+                                                Confirm No-Show
+                                            </SelectItem>
+                                            <SelectItem value="overturn_no_show">
+                                                Overturn No-Show
+                                            </SelectItem>
+                                            <SelectItem value="flag_review_required">
+                                                Flag Fulfillment Review
+                                            </SelectItem>
+                                            <SelectItem value="clear_review_required">
+                                                Clear Fulfillment Review
+                                            </SelectItem>
+                                            <SelectItem value="override_check_in">
+                                                Admin Override Check-In
+                                            </SelectItem>
+                                            <SelectItem value="override_check_out">
+                                                Admin Override Check-Out
+                                            </SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="admin_correction_notes">
+                                        Operational Notes (Optional)
+                                    </Label>
+                                    <Textarea
+                                        id="admin_correction_notes"
+                                        rows={2}
+                                        value={correctionNotes}
+                                        onChange={(e) =>
+                                            setCorrectionNotes(e.target.value)
+                                        }
+                                        placeholder="Optional operational note..."
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="space-y-1.5">
+                                <Label htmlFor="admin_correction_reason">
+                                    Mandatory Audit Reason (min. 10 characters)
+                                </Label>
+                                <Textarea
+                                    id="admin_correction_reason"
+                                    rows={2}
+                                    required
+                                    minLength={10}
+                                    value={correctionReason}
+                                    onChange={(e) =>
+                                        setCorrectionReason(e.target.value)
+                                    }
+                                    placeholder="Document verified evidence and dispute reference..."
+                                />
+                            </div>
+
+                            <Button
+                                type="submit"
+                                size="sm"
+                                disabled={
+                                    submittingCorrection ||
+                                    correctionReason.trim().length < 10
+                                }
+                            >
+                                {submittingCorrection
+                                    ? 'Applying Correction…'
+                                    : 'Apply Audited Correction'}
+                            </Button>
+                        </form>
+
+                        {reservation.fulfillment_events &&
+                            reservation.fulfillment_events.length > 0 && (
+                                <div className="space-y-2">
+                                    <p className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                                        Immutable Fulfillment Event Timeline
+                                    </p>
+                                    <div className="space-y-2">
+                                        {reservation.fulfillment_events.map(
+                                            (ev) => (
+                                                <div
+                                                    key={ev.id}
+                                                    className="flex flex-wrap items-start justify-between gap-2 rounded-lg border bg-background px-3.5 py-2.5 text-xs"
+                                                >
+                                                    <div className="space-y-0.5">
+                                                        <p className="font-semibold text-tijum-plum dark:text-foreground">
+                                                            {ev.event_type.replace(
+                                                                /_/g,
+                                                                ' ',
+                                                            )}{' '}
+                                                            <span className="font-normal text-muted-foreground">
+                                                                ({ev.actor_type}
+                                                                )
+                                                            </span>
+                                                        </p>
+                                                        {ev.previous_status && (
+                                                            <p className="text-[11px] text-muted-foreground">
+                                                                {
+                                                                    ev.previous_status
+                                                                }{' '}
+                                                                →{' '}
+                                                                {ev.new_status}
+                                                            </p>
+                                                        )}
+                                                        {ev.reason && (
+                                                            <p className="text-[11px] text-tijum-plum-muted dark:text-muted-foreground">
+                                                                Reason:{' '}
+                                                                {ev.reason}
+                                                            </p>
+                                                        )}
+                                                        {ev.notes && (
+                                                            <p className="text-[11px] text-muted-foreground italic">
+                                                                {ev.notes}
+                                                            </p>
+                                                        )}
+                                                    </div>
+                                                    <span className="text-[11px] text-muted-foreground tabular-nums">
+                                                        {formatReservationDateTimeShort(
+                                                            ev.occurred_at,
+                                                        )}
+                                                    </span>
+                                                </div>
+                                            ),
+                                        )}
+                                    </div>
+                                </div>
+                            )}
+                    </CardContent>
+                </Card>
+            )}
         </div>
     );
 }

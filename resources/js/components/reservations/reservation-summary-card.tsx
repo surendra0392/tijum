@@ -58,11 +58,14 @@ export function ReservationSummaryCard({
             ? DoorClosed
             : lifecycle.key === 'in_house'
               ? DoorOpen
-              : lifecycle.key === 'awaiting_check_in'
-                ? CalendarCheck
-                : lifecycle.key === 'awaiting_payment'
-                  ? Clock
-                  : XCircle;
+              : lifecycle.key === 'no_show' ||
+                  lifecycle.key === 'review_required'
+                ? AlertTriangle
+                : lifecycle.key === 'awaiting_check_in'
+                  ? CalendarCheck
+                  : lifecycle.key === 'awaiting_payment'
+                    ? Clock
+                    : XCircle;
 
     return (
         <Card className="gap-3.5 py-4 transition-all hover:border-tijum-coral/40 hover:shadow-md dark:hover:border-tijum-coral/40">

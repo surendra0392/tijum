@@ -48,11 +48,16 @@ import {
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import {
+    formatReservationDateTimeShort,
+    getTodayIsoIST,
+} from '@/lib/reservation-format';
+import {
     index as checkInsIndex,
     mark as markCheckInRoute,
     undo as undoCheckInRoute,
 } from '@/routes/admin/operations/check-ins';
 import { show as reservationShow } from '@/routes/admin/reservations';
+import type { ReservationFulfillmentSnapshot } from '@/types';
 
 interface CheckInReservation {
     id: number;
@@ -79,6 +84,10 @@ interface CheckInReservation {
     checked_in_at?: string | null;
     checked_in_by_type?: string | null;
     check_in_notes?: string | null;
+    is_no_show?: boolean;
+    is_overdue_arrival?: boolean;
+    early_check_in_approved?: boolean;
+    fulfillment?: ReservationFulfillmentSnapshot;
 }
 
 interface AdminCheckInProps {
@@ -96,6 +105,8 @@ interface AdminCheckInProps {
         checked_in: number;
         pending: number;
         early_requests: number;
+        overdue?: number;
+        no_show?: number;
     };
     filters: {
         date: string;
@@ -134,17 +145,20 @@ export default function AdminCheckInIndex({
     // Undo confirmation modal state
     const [undoReservation, setUndoReservation] =
         useState<CheckInReservation | null>(null);
+    const [undoReason, setUndoReason] = useState('');
     const [isUndoing, setIsUndoing] = useState(false);
 
-    const getTodayDate = () => {
-        const today = new Date();
-        return today.toISOString().split('T')[0];
-    };
+    const getTodayDate = () => getTodayIsoIST();
 
     const getRelativeDate = (offsetDays: number) => {
-        const d = new Date();
-        d.setDate(d.getDate() + offsetDays);
-        return d.toISOString().split('T')[0];
+        const d = new Date(`${getTodayIsoIST()}T00:00:00+05:30`);
+        d.setTime(d.getTime() + offsetDays * 86_400_000);
+        return new Intl.DateTimeFormat('en-CA', {
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            timeZone: 'Asia/Kolkata',
+        }).format(d);
     };
 
     const applyFilters = (
@@ -223,16 +237,19 @@ export default function AdminCheckInIndex({
     };
 
     const handleConfirmUndoCheckIn = () => {
-        if (!undoReservation) return;
+        if (!undoReservation || undoReason.trim().length < 10) return;
         setIsUndoing(true);
         router.post(
             undoCheckInRoute.url(undoReservation.booking_reference),
-            {},
+            { reason: undoReason.trim() },
             {
                 preserveScroll: true,
+                onSuccess: () => {
+                    setUndoReservation(null);
+                    setUndoReason('');
+                },
                 onFinish: () => {
                     setIsUndoing(false);
-                    setUndoReservation(null);
                 },
             },
         );
@@ -510,6 +527,12 @@ export default function AdminCheckInIndex({
                     <TabsTrigger value="checked_in">
                         Checked In ({stats.checked_in})
                     </TabsTrigger>
+                    <TabsTrigger value="overdue">
+                        Overdue ({stats.overdue ?? 0})
+                    </TabsTrigger>
+                    <TabsTrigger value="no_show">
+                        No-Show ({stats.no_show ?? 0})
+                    </TabsTrigger>
                 </TabsList>
             </Tabs>
 
@@ -715,7 +738,13 @@ export default function AdminCheckInIndex({
                                         </TableCell>
 
                                         <TableCell className="px-4 py-4 align-top">
-                                            {res.is_checked_in ? (
+                                            {res.is_no_show ||
+                                            res.fulfillment?.is_no_show ? (
+                                                <StatusBadge
+                                                    status="warning"
+                                                    label="No-Show"
+                                                />
+                                            ) : res.is_checked_in ? (
                                                 <div className="space-y-1">
                                                     <StatusBadge
                                                         status="completed"
@@ -723,14 +752,8 @@ export default function AdminCheckInIndex({
                                                     />
                                                     {res.checked_in_at && (
                                                         <p className="text-[11px] text-tijum-plum-muted tabular-nums dark:text-muted-foreground">
-                                                            {new Date(
+                                                            {formatReservationDateTimeShort(
                                                                 res.checked_in_at,
-                                                            ).toLocaleTimeString(
-                                                                [],
-                                                                {
-                                                                    hour: '2-digit',
-                                                                    minute: '2-digit',
-                                                                },
                                                             )}
                                                             {res.checked_in_by_type ===
                                                             'owner'
@@ -746,6 +769,13 @@ export default function AdminCheckInIndex({
                                                         </p>
                                                     )}
                                                 </div>
+                                            ) : res.is_overdue_arrival ||
+                                              res.fulfillment
+                                                  ?.is_overdue_arrival ? (
+                                                <StatusBadge
+                                                    status="rejected"
+                                                    label="Overdue Arrival"
+                                                />
                                             ) : (
                                                 <StatusBadge
                                                     status="pending"
@@ -755,14 +785,31 @@ export default function AdminCheckInIndex({
                                         </TableCell>
 
                                         <TableCell className="px-4 py-4 text-right align-top">
-                                            {res.is_checked_in ? (
+                                            {res.is_no_show ||
+                                            res.fulfillment?.is_no_show ? (
                                                 <Button
                                                     type="button"
                                                     variant="outline"
                                                     size="sm"
-                                                    onClick={() =>
-                                                        setUndoReservation(res)
-                                                    }
+                                                    asChild
+                                                >
+                                                    <Link
+                                                        href={reservationShow.url(
+                                                            res.booking_reference,
+                                                        )}
+                                                    >
+                                                        Review
+                                                    </Link>
+                                                </Button>
+                                            ) : res.is_checked_in ? (
+                                                <Button
+                                                    type="button"
+                                                    variant="outline"
+                                                    size="sm"
+                                                    onClick={() => {
+                                                        setUndoReason('');
+                                                        setUndoReservation(res);
+                                                    }}
                                                 >
                                                     <RotateCcw
                                                         className="size-3.5"
@@ -775,6 +822,16 @@ export default function AdminCheckInIndex({
                                                     type="button"
                                                     variant="default"
                                                     size="sm"
+                                                    disabled={
+                                                        res.fulfillment
+                                                            ?.can_check_in ===
+                                                        false
+                                                    }
+                                                    title={
+                                                        res.fulfillment
+                                                            ?.check_in_block_reason ??
+                                                        undefined
+                                                    }
                                                     onClick={() =>
                                                         handleOpenCheckIn(res)
                                                     }
@@ -906,14 +963,32 @@ export default function AdminCheckInIndex({
                             <span>Reverse Check-In Status</span>
                         </DialogTitle>
                         <DialogDescription className="text-tijum-plum-muted dark:text-muted-foreground">
-                            Are you sure you want to reverse the check-in status
+                            Provide an audit reason to reverse check-in status
                             for{' '}
                             <strong className="font-mono text-tijum-plum tabular-nums dark:text-foreground">
                                 {undoReservation?.booking_reference}
                             </strong>{' '}
-                            ({undoReservation?.guest_name})?
+                            ({undoReservation?.guest_name}).
                         </DialogDescription>
                     </DialogHeader>
+
+                    <div className="space-y-2 py-2">
+                        <Label
+                            htmlFor="undo_checkin_reason"
+                            className="text-xs font-medium text-tijum-plum dark:text-foreground"
+                        >
+                            Audit Reason (min. 10 characters)
+                        </Label>
+                        <Textarea
+                            id="undo_checkin_reason"
+                            rows={3}
+                            required
+                            minLength={10}
+                            placeholder="Explain why this check-in record is being reversed..."
+                            value={undoReason}
+                            onChange={(e) => setUndoReason(e.target.value)}
+                        />
+                    </div>
 
                     <DialogFooter className="pt-2">
                         <Button
@@ -928,6 +1003,9 @@ export default function AdminCheckInIndex({
                             type="button"
                             variant="destructive"
                             loading={isUndoing}
+                            disabled={
+                                isUndoing || undoReason.trim().length < 10
+                            }
                             onClick={handleConfirmUndoCheckIn}
                         >
                             Reverse Check-In

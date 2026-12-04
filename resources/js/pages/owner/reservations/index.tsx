@@ -86,6 +86,7 @@ type StayStage =
     | 'awaiting_arrival'
     | 'checked_in'
     | 'checked_out'
+    | 'no_show'
     | 'awaiting_payment'
     | 'cancelled';
 
@@ -108,6 +109,7 @@ type OwnerReservationIndexProps = {
         awaiting_arrival: number;
         checked_in: number;
         checked_out: number;
+        no_show?: number;
         awaiting_payment: number;
         cancelled: number;
     };
@@ -276,6 +278,18 @@ export default function OwnerReservationIndex({
             count: stageCounts.checked_out,
             dotClass: 'bg-indigo-500',
         },
+        ...(typeof stageCounts.no_show === 'number' &&
+        (stageCounts.no_show > 0 || stayStage === 'no_show')
+            ? [
+                  {
+                      key: 'no_show' as const,
+                      label: 'No-Show',
+                      count: stageCounts.no_show,
+                      dotClass: 'bg-amber-600',
+                      alertHighlight: stageCounts.no_show > 0,
+                  },
+              ]
+            : []),
         {
             key: 'awaiting_payment',
             label: 'Unpaid',

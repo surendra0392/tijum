@@ -38,6 +38,8 @@ type AdminReservationIndexProps = {
     reservations: ReservationListPayload;
     filters: {
         status?: string | null;
+        fulfillment_status?: string | null;
+        search?: string | null;
         property_id?: number | null;
         from?: string | null;
         to?: string | null;
@@ -53,6 +55,10 @@ export default function AdminReservationIndex({
     properties,
 }: AdminReservationIndexProps) {
     const [status, setStatus] = useState(filters.status ?? 'all');
+    const [fulfillmentStatus, setFulfillmentStatus] = useState(
+        filters.fulfillment_status ?? 'all',
+    );
+    const [searchText, setSearchText] = useState(filters.search ?? '');
     const [propertyId, setPropertyId] = useState(
         filters.property_id ? String(filters.property_id) : 'all',
     );
@@ -63,18 +69,26 @@ export default function AdminReservationIndex({
         page = 1,
         overrides: {
             status?: string;
+            fulfillmentStatus?: string;
+            search?: string;
             propertyId?: string;
             from?: string;
             to?: string;
         } = {},
     ) => {
         const nextStatus = overrides.status ?? status;
+        const nextFulfillment =
+            overrides.fulfillmentStatus ?? fulfillmentStatus;
+        const nextSearch = overrides.search ?? searchText;
         const nextPropertyId = overrides.propertyId ?? propertyId;
         const nextFrom = overrides.from ?? from;
         const nextTo = overrides.to ?? to;
 
         return {
             status: nextStatus === 'all' ? undefined : nextStatus,
+            fulfillment_status:
+                nextFulfillment === 'all' ? undefined : nextFulfillment,
+            search: nextSearch.trim() ? nextSearch.trim() : undefined,
             property_id: nextPropertyId === 'all' ? undefined : nextPropertyId,
             from: nextFrom || undefined,
             to: nextTo || undefined,
@@ -85,6 +99,8 @@ export default function AdminReservationIndex({
     const applyFilters = (
         overrides: {
             status?: string;
+            fulfillmentStatus?: string;
+            search?: string;
             propertyId?: string;
             from?: string;
             to?: string;
@@ -96,10 +112,17 @@ export default function AdminReservationIndex({
         });
 
     const hasActiveFilters =
-        status !== 'all' || propertyId !== 'all' || from !== '' || to !== '';
+        status !== 'all' ||
+        fulfillmentStatus !== 'all' ||
+        searchText.trim() !== '' ||
+        propertyId !== 'all' ||
+        from !== '' ||
+        to !== '';
 
     const resetFilters = () => {
         setStatus('all');
+        setFulfillmentStatus('all');
+        setSearchText('');
         setPropertyId('all');
         setFrom('');
         setTo('');
@@ -186,8 +209,47 @@ export default function AdminReservationIndex({
                             event.preventDefault();
                             applyFilters();
                         }}
-                        className="grid gap-4 md:grid-cols-2 xl:grid-cols-4"
+                        className="grid gap-4 md:grid-cols-2 xl:grid-cols-6"
                     >
+                        <div className="grid gap-2">
+                            <Label htmlFor="admin-reservation-search">
+                                Search
+                            </Label>
+                            <Input
+                                id="admin-reservation-search"
+                                placeholder="Booking ref, guest, phone..."
+                                value={searchText}
+                                onChange={(event) =>
+                                    setSearchText(event.target.value)
+                                }
+                                className="h-10"
+                            />
+                        </div>
+                        <AdminFilterSelect
+                            id="admin-reservation-fulfillment"
+                            label="Fulfillment"
+                            value={fulfillmentStatus}
+                            onChange={(nextFulfillment) => {
+                                setFulfillmentStatus(nextFulfillment);
+                                applyFilters({
+                                    fulfillmentStatus: nextFulfillment,
+                                });
+                            }}
+                            options={[
+                                { value: 'all', label: 'All fulfillment' },
+                                {
+                                    value: 'awaiting_arrival',
+                                    label: 'Awaiting Check-In',
+                                },
+                                { value: 'checked_in', label: 'Checked In' },
+                                { value: 'checked_out', label: 'Checked Out' },
+                                { value: 'no_show', label: 'No-Show' },
+                                {
+                                    value: 'review_required',
+                                    label: 'Review Required',
+                                },
+                            ]}
+                        />
                         <AdminFilterSelect
                             id="admin-reservation-property"
                             label="Property"

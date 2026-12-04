@@ -67,6 +67,9 @@ type OwnerDashboardProps = {
         pendingReviews: number;
         openComplaints: number;
         unsettledPayoutMinor: number;
+        overdueArrivals?: number;
+        overdueDepartures?: number;
+        noShowsCount?: number;
     };
     propertySummary?: {
         propertiesTotal: number;
@@ -242,76 +245,99 @@ export default function OwnerDashboard({
                 {showOperationsOverview && operationsSummary && (
                     <div className="space-y-5">
                         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                            <StatCard
-                                label="Today's Arrivals"
-                                value={String(operationsSummary.todayArrivals)}
-                                helperText={
-                                    operationsSummary.todayArrivals > 0
-                                        ? 'Scheduled check-ins today'
-                                        : 'No pending arrivals today'
-                                }
-                                icon={DoorOpen}
-                                badge={
-                                    <Badge
-                                        variant={
-                                            operationsSummary.todayArrivals > 0
-                                                ? 'default'
-                                                : 'outline'
-                                        }
-                                    >
-                                        {operationsSummary.todayArrivals > 0
-                                            ? 'Check-ins'
-                                            : 'Clear'}
-                                    </Badge>
-                                }
-                            />
+                            <Link href="/owner/front-desk?tab=arrivals" className="block transition-opacity hover:opacity-90">
+                                <StatCard
+                                    label="Today's Arrivals"
+                                    value={String(operationsSummary.todayArrivals)}
+                                    helperText={
+                                        (operationsSummary.overdueArrivals ?? 0) > 0
+                                            ? `${operationsSummary.overdueArrivals} overdue arrival(s)`
+                                            : operationsSummary.todayArrivals > 0
+                                              ? 'Scheduled check-ins today'
+                                              : 'No pending arrivals today'
+                                    }
+                                    icon={DoorOpen}
+                                    badge={
+                                        <Badge
+                                            variant={
+                                                (operationsSummary.overdueArrivals ?? 0) > 0
+                                                    ? 'destructive'
+                                                    : operationsSummary.todayArrivals > 0
+                                                      ? 'default'
+                                                      : 'outline'
+                                            }
+                                        >
+                                            {(operationsSummary.overdueArrivals ?? 0) > 0
+                                                ? `${operationsSummary.overdueArrivals} Overdue`
+                                                : operationsSummary.todayArrivals > 0
+                                                  ? 'Check-ins'
+                                                  : 'Clear'}
+                                        </Badge>
+                                    }
+                                />
+                            </Link>
 
-                            <StatCard
-                                label="Today's Departures"
-                                value={String(
-                                    operationsSummary.todayDepartures,
-                                )}
-                                helperText={
-                                    operationsSummary.todayDepartures > 0
-                                        ? 'Guests checking out today'
-                                        : 'No checkouts remaining'
-                                }
-                                icon={DoorClosed}
-                                badge={
-                                    <Badge
-                                        variant={
-                                            operationsSummary.todayDepartures >
-                                            0
-                                                ? 'secondary'
-                                                : 'outline'
-                                        }
-                                    >
-                                        {operationsSummary.todayDepartures > 0
-                                            ? 'Check-outs'
-                                            : 'Done'}
-                                    </Badge>
-                                }
-                            />
+                            <Link href="/owner/front-desk?tab=departures" className="block transition-opacity hover:opacity-90">
+                                <StatCard
+                                    label="Today's Departures"
+                                    value={String(
+                                        operationsSummary.todayDepartures,
+                                    )}
+                                    helperText={
+                                        (operationsSummary.overdueDepartures ?? 0) > 0
+                                            ? `${operationsSummary.overdueDepartures} overdue checkout(s)`
+                                            : operationsSummary.todayDepartures > 0
+                                              ? 'Guests checking out today'
+                                              : 'No checkouts remaining'
+                                    }
+                                    icon={DoorClosed}
+                                    badge={
+                                        <Badge
+                                            variant={
+                                                (operationsSummary.overdueDepartures ?? 0) > 0
+                                                    ? 'destructive'
+                                                    : operationsSummary.todayDepartures > 0
+                                                      ? 'secondary'
+                                                      : 'outline'
+                                            }
+                                        >
+                                            {(operationsSummary.overdueDepartures ?? 0) > 0
+                                                ? `${operationsSummary.overdueDepartures} Overdue`
+                                                : operationsSummary.todayDepartures > 0
+                                                  ? 'Check-outs'
+                                                  : 'Done'}
+                                        </Badge>
+                                    }
+                                />
+                            </Link>
 
-                            <StatCard
-                                label="In-House Guests"
-                                value={String(operationsSummary.inHouseGuests)}
-                                helperText={`${operationsSummary.activeReservations} active confirmed bookings`}
-                                icon={Users}
-                                badge={<Badge variant="plum">Occupied</Badge>}
-                            />
+                            <Link href="/owner/front-desk?tab=in_house" className="block transition-opacity hover:opacity-90">
+                                <StatCard
+                                    label="In-House Guests"
+                                    value={String(operationsSummary.inHouseGuests)}
+                                    helperText={
+                                        (operationsSummary.noShowsCount ?? 0) > 0
+                                            ? `${operationsSummary.activeReservations} active · ${operationsSummary.noShowsCount} no-show(s)`
+                                            : `${operationsSummary.activeReservations} active confirmed bookings`
+                                    }
+                                    icon={Users}
+                                    badge={<Badge variant="plum">Occupied</Badge>}
+                                />
+                            </Link>
 
-                            <StatCard
-                                label="Unsettled Payouts"
-                                value={formatInr(
-                                    operationsSummary.unsettledPayoutMinor,
-                                )}
-                                helperText="Pending & approved settlements"
-                                icon={Wallet}
-                                badge={
-                                    <Badge variant="outline">Net Balance</Badge>
-                                }
-                            />
+                            <Link href="/owner/payouts" className="block transition-opacity hover:opacity-90">
+                                <StatCard
+                                    label="Unsettled Payouts"
+                                    value={formatInr(
+                                        operationsSummary.unsettledPayoutMinor,
+                                    )}
+                                    helperText="Pending & approved settlements"
+                                    icon={Wallet}
+                                    badge={
+                                        <Badge variant="outline">Net Balance</Badge>
+                                    }
+                                />
+                            </Link>
                         </div>
 
                         {(operationsSummary.pendingReviews > 0 ||

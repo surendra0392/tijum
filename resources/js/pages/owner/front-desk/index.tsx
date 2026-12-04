@@ -58,7 +58,9 @@ import {
 } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
+import { formatReservationDateTimeShort } from '@/lib/reservation-format';
 import { dashboard } from '@/routes/owner';
+import type { ReservationFulfillmentSnapshot } from '@/types';
 
 type FrontDeskReservation = {
     id: number;
@@ -108,6 +110,9 @@ type FrontDeskReservation = {
     is_allocated: boolean;
     is_overdue_arrival: boolean;
     is_overdue_departure: boolean;
+    is_overdue_checkout?: boolean;
+    fulfillment?: ReservationFulfillmentSnapshot;
+    case_reference?: string | null;
 };
 
 type Props = {
@@ -128,6 +133,9 @@ type Props = {
         in_house_count: number;
         upcoming_count: number;
         checked_out_count?: number;
+        no_shows_count?: number;
+        overdue_arrivals_count?: number;
+        overdue_departures_count?: number;
         unallocated_count: number;
     };
     arrivals: FrontDeskReservation[];
@@ -135,6 +143,7 @@ type Props = {
     inHouse: FrontDeskReservation[];
     upcoming: FrontDeskReservation[];
     history: FrontDeskReservation[];
+    noShows?: FrontDeskReservation[];
     status?: string;
 };
 
@@ -147,6 +156,7 @@ export default function OwnerFrontDeskIndex({
     inHouse,
     upcoming,
     history,
+    noShows = [],
     status,
 }: Props) {
     const [selectedTab, setSelectedTab] = useState(filters.tab || 'arrivals');
@@ -155,7 +165,13 @@ export default function OwnerFrontDeskIndex({
 
     const renderPaginatedList = (
         items: FrontDeskReservation[],
-        type: 'arrival' | 'departure' | 'in_house' | 'upcoming' | 'history',
+        type:
+            | 'arrival'
+            | 'departure'
+            | 'in_house'
+            | 'upcoming'
+            | 'history'
+            | 'no_show',
         label: string,
     ) => {
         const totalPages = Math.max(
@@ -195,6 +211,11 @@ export default function OwnerFrontDeskIndex({
         useState<FrontDeskReservation | null>(null);
     const [checkOutModalRes, setCheckOutModalRes] =
         useState<FrontDeskReservation | null>(null);
+    const [noShowModalRes, setNoShowModalRes] =
+        useState<FrontDeskReservation | null>(null);
+    const [approvingEarlyRef, setApprovingEarlyRef] = useState<string | null>(
+        null,
+    );
 
     // Check-in form
     const checkInForm = useForm({
@@ -208,6 +229,12 @@ export default function OwnerFrontDeskIndex({
         key_returned: false,
         room_inspected: false,
         notes: '',
+        departure_reason: '',
+    });
+
+    // No-show form
+    const noShowForm = useForm({
+        reason: '',
     });
 
     const updateFilter = (key: string, value: string | number | null) => {
@@ -261,9 +288,43 @@ export default function OwnerFrontDeskIndex({
         );
     };
 
+    const submitNoShow = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!noShowModalRes) return;
+
+        noShowForm.post(
+            `/owner/front-desk/${noShowModalRes.booking_reference}/no-show`,
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setNoShowModalRes(null);
+                    noShowForm.reset();
+                },
+            },
+        );
+    };
+
+    const handleApproveEarlyCheckIn = (res: FrontDeskReservation) => {
+        setApprovingEarlyRef(res.booking_reference);
+        router.post(
+            `/owner/front-desk/${res.booking_reference}/approve-early-check-in`,
+            {},
+            {
+                preserveScroll: true,
+                onFinish: () => setApprovingEarlyRef(null),
+            },
+        );
+    };
+
     const renderReservationCard = (
         res: FrontDeskReservation,
-        type: 'arrival' | 'departure' | 'in_house' | 'upcoming' | 'history',
+        type:
+            | 'arrival'
+            | 'departure'
+            | 'in_house'
+            | 'upcoming'
+            | 'history'
+            | 'no_show',
     ) => (
         <Card
             key={res.id}
@@ -291,10 +352,25 @@ export default function OwnerFrontDeskIndex({
                                 {res.guests_count} Guest
                                 {res.guests_count === 1 ? '' : 's'}
                             </Badge>
-                            {res.checked_out_at ? (
+                            {res.fulfillment?.is_no_show ? (
+                                <Badge className="border-amber-400 bg-amber-100 text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/70 dark:text-amber-200">
+                                    <AlertTriangle className="mr-1 size-3" />
+                                    {res.fulfillment?.no_show_confirmed_at
+                                        ? 'No-Show Confirmed'
+                                        : 'No-Show Reported'}
+                                </Badge>
+                            ) : res.fulfillment?.fulfillment_status ===
+                              'review_required' ? (
+                                <Badge className="border-orange-300 bg-orange-100 text-orange-950 dark:border-orange-400/40 dark:bg-orange-950/70 dark:text-orange-200">
+                                    <AlertTriangle className="mr-1 size-3" />
+                                    Under Review
+                                </Badge>
+                            ) : res.checked_out_at ? (
                                 <Badge className="border-indigo-300 bg-indigo-100 text-indigo-900 dark:border-indigo-400/40 dark:bg-indigo-950/70 dark:text-indigo-200">
                                     <DoorClosed className="mr-1 size-3" />
-                                    Checked Out
+                                    {res.fulfillment?.early_departure
+                                        ? 'Checked Out (Early)'
+                                        : 'Checked Out'}
                                 </Badge>
                             ) : res.checked_in_at ? (
                                 <Badge className="border-emerald-300 bg-emerald-100 text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/70 dark:text-emerald-200">
@@ -308,10 +384,19 @@ export default function OwnerFrontDeskIndex({
                                 </Badge>
                             )}
                             {res.early_check_in_requested && (
-                                <Badge className="border-amber-300 bg-amber-100 text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/60 dark:text-amber-200">
+                                <Badge
+                                    className={
+                                        res.fulfillment?.early_check_in_approved
+                                            ? 'border-emerald-300 bg-emerald-100 text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/60 dark:text-emerald-200'
+                                            : 'border-amber-300 bg-amber-100 text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/60 dark:text-amber-200'
+                                    }
+                                >
                                     <Clock className="mr-1 size-3" /> Early
                                     Arrival (
                                     {res.requested_arrival_time || 'Morning'})
+                                    {res.fulfillment?.early_check_in_approved
+                                        ? ' · Approved'
+                                        : ''}
                                 </Badge>
                             )}
                             {res.is_overdue_arrival && (
@@ -409,14 +494,8 @@ export default function OwnerFrontDeskIndex({
                         {res.checked_in_at && (
                             <p className="text-[11px] text-status-success-fg">
                                 Checked in on{' '}
-                                {new Date(res.checked_in_at).toLocaleTimeString(
-                                    [],
-                                    {
-                                        hour: '2-digit',
-                                        minute: '2-digit',
-                                        day: 'numeric',
-                                        month: 'short',
-                                    },
+                                {formatReservationDateTimeShort(
+                                    res.checked_in_at,
                                 )}{' '}
                                 {res.check_in_notes &&
                                     `— "${res.check_in_notes}"`}
@@ -426,25 +505,54 @@ export default function OwnerFrontDeskIndex({
                         {res.checked_out_at && (
                             <p className="text-[11px] font-medium text-indigo-700 dark:text-indigo-300">
                                 Checked out on{' '}
-                                {new Date(
+                                {formatReservationDateTimeShort(
                                     res.checked_out_at,
-                                ).toLocaleTimeString([], {
-                                    hour: '2-digit',
-                                    minute: '2-digit',
-                                    day: 'numeric',
-                                    month: 'short',
-                                })}{' '}
+                                )}{' '}
+                                {res.fulfillment?.departure_reason &&
+                                    `(${res.fulfillment.departure_reason}) `}
                                 {res.checkout_notes &&
                                     `— "${res.checkout_notes}"`}
+                            </p>
+                        )}
+
+                        {res.fulfillment?.no_show_reason && (
+                            <p className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                                No-show reason: {res.fulfillment.no_show_reason}
                             </p>
                         )}
                     </div>
 
                     {/* Operational action buttons */}
                     <div className="flex flex-wrap items-center gap-2 pt-2 lg:pt-0">
+                        {type === 'arrival' &&
+                            res.fulfillment?.can_approve_early_check_in && (
+                                <Button
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={
+                                        approvingEarlyRef ===
+                                        res.booking_reference
+                                    }
+                                    onClick={() =>
+                                        handleApproveEarlyCheckIn(res)
+                                    }
+                                    className="border-amber-300 text-amber-900 hover:bg-amber-50 dark:border-amber-500/40 dark:text-amber-200"
+                                >
+                                    <Clock className="mr-1.5 size-4" />
+                                    {approvingEarlyRef === res.booking_reference
+                                        ? 'Approving...'
+                                        : 'Approve Early Check-In'}
+                                </Button>
+                            )}
+
                         {type === 'arrival' && res.is_allocated && (
                             <Button
                                 size="sm"
+                                disabled={res.fulfillment?.can_check_in === false}
+                                title={
+                                    res.fulfillment?.check_in_block_reason ??
+                                    undefined
+                                }
                                 onClick={() => {
                                     setCheckInModalRes(res);
                                     checkInForm.reset();
@@ -456,46 +564,65 @@ export default function OwnerFrontDeskIndex({
                             </Button>
                         )}
 
-                        {type === 'departure' && (
-                            <Button
-                                size="sm"
-                                onClick={() => {
-                                    setCheckOutModalRes(res);
-                                    checkOutForm.reset();
-                                }}
-                                className="bg-indigo-600 font-medium text-white hover:bg-indigo-700"
-                            >
-                                <LogOut className="mr-1.5 size-4" /> Check Out
-                                Guest
-                            </Button>
-                        )}
-
-                        {type === 'in_house' && (
+                        {res.fulfillment?.can_report_no_show && (
                             <Button
                                 size="sm"
                                 variant="outline"
                                 onClick={() => {
+                                    setNoShowModalRes(res);
+                                    noShowForm.reset();
+                                }}
+                                className="border-amber-400 text-amber-900 hover:bg-amber-50 dark:border-amber-500/50 dark:text-amber-200"
+                            >
+                                <AlertTriangle className="mr-1.5 size-4" />
+                                Report No-Show
+                            </Button>
+                        )}
+
+                        {(type === 'departure' || type === 'in_house') && (
+                            <Button
+                                size="sm"
+                                variant={
+                                    type === 'departure' ? 'default' : 'outline'
+                                }
+                                onClick={() => {
                                     setCheckOutModalRes(res);
                                     checkOutForm.reset();
                                 }}
-                                className="border-indigo-300 text-indigo-700 hover:bg-indigo-600 hover:text-white dark:border-indigo-500/60 dark:text-indigo-300 dark:hover:bg-indigo-600 dark:hover:text-white"
+                                className={
+                                    type === 'departure'
+                                        ? 'bg-indigo-600 font-medium text-white hover:bg-indigo-700'
+                                        : 'border-indigo-300 text-indigo-700 hover:bg-indigo-600 hover:text-white dark:border-indigo-500/60 dark:text-indigo-300 dark:hover:bg-indigo-600 dark:hover:text-white'
+                                }
                             >
                                 <LogOut className="mr-1.5 size-4" /> Check Out
                                 Guest
                             </Button>
                         )}
 
-                        {!res.is_allocated && type !== 'history' && (
-                            <Button
-                                size="sm"
-                                asChild
-                                className="bg-tijum-coral font-medium text-white hover:bg-tijum-coral/90"
-                            >
-                                <Link
-                                    href={`/owner/reservations/${res.booking_reference}#room-allocation-card`}
+                        {!res.is_allocated &&
+                            type !== 'history' &&
+                            type !== 'no_show' && (
+                                <Button
+                                    size="sm"
+                                    asChild
+                                    className="bg-tijum-coral font-medium text-white hover:bg-tijum-coral/90"
                                 >
-                                    <KeyRound className="mr-1.5 size-4" />{' '}
-                                    Assign Room First
+                                    <Link
+                                        href={`/owner/reservations/${res.booking_reference}#room-allocation-card`}
+                                    >
+                                        <KeyRound className="mr-1.5 size-4" />{' '}
+                                        Assign Room First
+                                    </Link>
+                                </Button>
+                            )}
+
+                        {res.case_reference && (
+                            <Button size="sm" variant="outline" asChild>
+                                <Link
+                                    href={`/owner/complaints/${res.case_reference}`}
+                                >
+                                    Case #{res.case_reference}
                                 </Link>
                             </Button>
                         )}
@@ -775,6 +902,12 @@ export default function OwnerFrontDeskIndex({
                                 {stats.checked_out_count ?? history.length})
                             </span>
                         </TabsTrigger>
+                        <TabsTrigger value="no_shows" className="gap-2">
+                            <AlertTriangle className="size-4" />
+                            <span>
+                                No-Shows ({stats.no_shows_count ?? noShows.length})
+                            </span>
+                        </TabsTrigger>
                     </TabsList>
 
                     {/* Search bar */}
@@ -896,6 +1029,26 @@ export default function OwnerFrontDeskIndex({
                         </Card>
                     ) : (
                         renderPaginatedList(history, 'history', 'log(s)')
+                    )}
+                </TabsContent>
+
+                <TabsContent value="no_shows" className="space-y-3">
+                    {noShows.length === 0 ? (
+                        <Card className="border-dashed py-10 text-center">
+                            <CardContent className="space-y-2">
+                                <CheckCircle2 className="mx-auto size-8 text-emerald-600 dark:text-emerald-400" />
+                                <h4 className="font-heading text-sm font-semibold text-tijum-plum dark:text-foreground">
+                                    No no-show records
+                                </h4>
+                                <p className="text-xs text-tijum-plum-muted dark:text-muted-foreground">
+                                    Reported or confirmed no-show bookings will
+                                    appear here for tracking and dispute
+                                    resolution.
+                                </p>
+                            </CardContent>
+                        </Card>
+                    ) : (
+                        renderPaginatedList(noShows, 'no_show', 'no-show(s)')
                     )}
                 </TabsContent>
             </Tabs>
@@ -1121,6 +1274,38 @@ export default function OwnerFrontDeskIndex({
 
                                     <div className="space-y-1">
                                         <Label
+                                            htmlFor="departure_reason"
+                                            className="text-xs"
+                                        >
+                                            {checkOutModalRes.fulfillment
+                                                ?.is_early_departure_now
+                                                ? 'Early Departure Reason (Recommended)'
+                                                : 'Departure Type Reason (Optional)'}
+                                        </Label>
+                                        <Input
+                                            id="departure_reason"
+                                            placeholder={
+                                                checkOutModalRes.fulfillment
+                                                    ?.is_early_departure_now
+                                                    ? 'e.g. Guest completed work early and checked out ahead of schedule'
+                                                    : 'Optional note if guest departed early'
+                                            }
+                                            value={
+                                                checkOutForm.data
+                                                    .departure_reason
+                                            }
+                                            onChange={(e) =>
+                                                checkOutForm.setData(
+                                                    'departure_reason',
+                                                    e.target.value,
+                                                )
+                                            }
+                                            className="text-xs"
+                                        />
+                                    </div>
+
+                                    <div className="space-y-1">
+                                        <Label
                                             htmlFor="checkout_notes"
                                             className="text-xs"
                                         >
@@ -1159,6 +1344,83 @@ export default function OwnerFrontDeskIndex({
                                     {checkOutForm.processing
                                         ? 'Processing...'
                                         : 'Complete Check-Out'}
+                                </Button>
+                            </DialogFooter>
+                        </form>
+                    )}
+                </DialogContent>
+            </Dialog>
+
+            {/* Report No-Show Modal Dialog */}
+            <Dialog
+                open={Boolean(noShowModalRes)}
+                onOpenChange={(open) => !open && setNoShowModalRes(null)}
+            >
+                <DialogContent className="max-w-md">
+                    {noShowModalRes && (
+                        <form onSubmit={submitNoShow}>
+                            <DialogHeader>
+                                <DialogTitle className="flex items-center gap-2">
+                                    <AlertTriangle className="size-5 text-amber-600" />
+                                    Report No-Show: {noShowModalRes.guest_name}
+                                </DialogTitle>
+                                <DialogDescription>
+                                    Record that guest #{noShowModalRes.booking_reference}{' '}
+                                    did not arrive. Allocated rooms will be
+                                    released and support review will be flagged.
+                                </DialogDescription>
+                            </DialogHeader>
+
+                            <div className="space-y-3 py-4">
+                                <div className="space-y-1.5">
+                                    <Label
+                                        htmlFor="noshow_reason"
+                                        className="text-xs"
+                                    >
+                                        Detailed reason (min. 10 characters)
+                                    </Label>
+                                    <Textarea
+                                        id="noshow_reason"
+                                        rows={3}
+                                        required
+                                        minLength={10}
+                                        placeholder="e.g. Guest did not arrive after scheduled check-in time and did not answer calls."
+                                        value={noShowForm.data.reason}
+                                        onChange={(e) =>
+                                            noShowForm.setData(
+                                                'reason',
+                                                e.target.value,
+                                            )
+                                        }
+                                        className="text-xs"
+                                    />
+                                    {noShowForm.errors.reason && (
+                                        <p className="text-xs text-destructive">
+                                            {noShowForm.errors.reason}
+                                        </p>
+                                    )}
+                                </div>
+                            </div>
+
+                            <DialogFooter>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    onClick={() => setNoShowModalRes(null)}
+                                >
+                                    Cancel
+                                </Button>
+                                <Button
+                                    type="submit"
+                                    disabled={
+                                        noShowForm.processing ||
+                                        noShowForm.data.reason.trim().length < 10
+                                    }
+                                    className="bg-amber-600 font-semibold text-white hover:bg-amber-700"
+                                >
+                                    {noShowForm.processing
+                                        ? 'Submitting...'
+                                        : 'Confirm No-Show'}
                                 </Button>
                             </DialogFooter>
                         </form>

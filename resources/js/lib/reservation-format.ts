@@ -39,6 +39,15 @@ export function formatReservationDateShort(value: string): string {
     }).format(new Date(`${value}T00:00:00+05:30`));
 }
 
+export function getTodayIsoIST(): string {
+    return new Intl.DateTimeFormat('en-CA', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        timeZone: 'Asia/Kolkata',
+    }).format(new Date());
+}
+
 export function formatReservationDateTimeShort(
     iso?: string | null,
 ): string | null {
@@ -52,6 +61,7 @@ export function formatReservationDateTimeShort(
             month: 'short',
             hour: '2-digit',
             minute: '2-digit',
+            timeZone: 'Asia/Kolkata',
         });
     } catch {
         return null;
@@ -61,6 +71,8 @@ export function formatReservationDateTimeShort(
 export type UnifiedLifecycleKey =
     | 'checked_out'
     | 'in_house'
+    | 'no_show'
+    | 'review_required'
     | 'awaiting_check_in'
     | 'awaiting_payment'
     | 'cancelled'
@@ -77,7 +89,12 @@ export type UnifiedLifecycleMeta = {
 export function getUnifiedStayLifecycle(
     reservation: Pick<
         ReservationSummary,
-        'status' | 'is_checked_in' | 'is_checked_out'
+        | 'status'
+        | 'is_checked_in'
+        | 'is_checked_out'
+        | 'is_no_show'
+        | 'fulfillment_status'
+        | 'fulfillment'
     >,
 ): UnifiedLifecycleMeta {
     if (reservation.status === 'cancelled') {
@@ -110,6 +127,32 @@ export function getUnifiedStayLifecycle(
             badgeClass:
                 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/60 dark:text-amber-200',
             dotClass: 'bg-amber-500',
+        };
+    }
+
+    const fulfillmentStatus =
+        reservation.fulfillment?.fulfillment_status ??
+        reservation.fulfillment_status;
+
+    if (fulfillmentStatus === 'no_show' || reservation.is_no_show) {
+        return {
+            key: 'no_show',
+            label: 'No-Show',
+            shortLabel: 'No-Show',
+            badgeClass:
+                'border-amber-400 bg-amber-100 text-amber-950 dark:border-amber-500/50 dark:bg-amber-950/70 dark:text-amber-200',
+            dotClass: 'bg-amber-600',
+        };
+    }
+
+    if (fulfillmentStatus === 'review_required') {
+        return {
+            key: 'review_required',
+            label: 'Fulfillment Review',
+            shortLabel: 'Review',
+            badgeClass:
+                'border-orange-300 bg-orange-100 text-orange-950 dark:border-orange-500/40 dark:bg-orange-950/70 dark:text-orange-200',
+            dotClass: 'bg-orange-600',
         };
     }
 
@@ -154,6 +197,7 @@ export function getRoomTrailSummary(
         | 'allocated_rooms'
         | 'room_history'
         | 'is_checked_out'
+        | 'is_no_show'
     >,
 ) {
     const historyEntries = reservation.room_history ?? [];
@@ -164,6 +208,7 @@ export function getRoomTrailSummary(
     const needsRoom =
         reservation.status === 'confirmed' &&
         !reservation.is_checked_out &&
+        !reservation.is_no_show &&
         !isFullyAllocated;
 
     const historyTrail: string[] = [];

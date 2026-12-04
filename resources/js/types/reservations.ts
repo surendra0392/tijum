@@ -23,6 +23,59 @@ export type ReservationPaginationMeta = {
     to: number | null;
 };
 
+export type ReservationFulfillmentStatus =
+    | 'awaiting_arrival'
+    | 'checked_in'
+    | 'checked_out'
+    | 'no_show'
+    | 'review_required';
+
+export type ReservationFulfillmentSnapshot = {
+    fulfillment_status: ReservationFulfillmentStatus;
+    fulfillment_status_label: string;
+    fulfillment_semantic: SemanticStatus;
+    stay_condition: string;
+    stay_condition_label: string;
+    is_legacy_unrecorded: boolean;
+    is_overdue_arrival: boolean;
+    is_overdue_checkout: boolean;
+    hours_overdue_arrival: number;
+    hours_overdue_checkout: number;
+    scheduled_check_in_at: string;
+    scheduled_checkout_at: string;
+    earliest_permitted_check_in_at: string;
+    early_check_in_approved: boolean;
+    early_check_in_approved_at?: string | null;
+    can_approve_early_check_in: boolean;
+    can_check_in: boolean;
+    check_in_block_reason?: string | null;
+    can_check_out: boolean;
+    check_out_block_reason?: string | null;
+    can_report_no_show: boolean;
+    no_show_block_reason?: string | null;
+    is_early_departure_now: boolean;
+    early_departure: boolean;
+    departure_classification?: string | null;
+    departure_reason?: string | null;
+    is_no_show: boolean;
+    no_show_reported_at?: string | null;
+    no_show_confirmed_at?: string | null;
+    no_show_reason?: string | null;
+    fulfillment_review_reason?: string | null;
+    fulfillment_corrected_at?: string | null;
+};
+
+export type ReservationFulfillmentEvent = {
+    id: number;
+    event_type: string;
+    previous_status?: string | null;
+    new_status: string;
+    actor_type: string;
+    reason?: string | null;
+    notes?: string | null;
+    occurred_at: string;
+};
+
 export type ReservationSummary = {
     booking_reference: string;
     status: ReservationStatus;
@@ -58,6 +111,17 @@ export type ReservationSummary = {
     checked_out_at?: string | null;
     checked_out_by_type?: string | null;
     checkout_notes?: string | null;
+    fulfillment_status?: ReservationFulfillmentStatus | null;
+    is_no_show?: boolean;
+    early_check_in_approved?: boolean;
+    early_check_in_approved_at?: string | null;
+    early_departure?: boolean;
+    departure_classification?: string | null;
+    departure_reason?: string | null;
+    no_show_reported_at?: string | null;
+    no_show_confirmed_at?: string | null;
+    no_show_reason?: string | null;
+    fulfillment?: ReservationFulfillmentSnapshot;
     allocated_quantity?: number;
     allocated_rooms?: string[];
     room_history?: ReservationRoomHistoryEntry[];
@@ -189,6 +253,7 @@ export type ReservationDetail = ReservationSummary & {
     available_rooms?: ReservationAvailableRoom[];
     allocated_quantity?: number;
     remaining_quantity?: number;
+    fulfillment_events?: ReservationFulfillmentEvent[];
 };
 
 export type ReservationListPayload = {
