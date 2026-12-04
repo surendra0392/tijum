@@ -22,6 +22,7 @@ class AdminPaymentController extends Controller
 {
     public function index(Request $request): Response
     {
+        $this->authorizePaymentView($request);
         $status = $request->query('status');
         $search = $request->query('search');
 
@@ -82,6 +83,7 @@ class AdminPaymentController extends Controller
 
     public function show(Request $request, ReservationPayment $payment): Response
     {
+        $admin = $this->authorizePaymentView($request);
         $payment->loadMissing([
             'reservation.property.city',
             'reservation.roomType',
@@ -95,6 +97,7 @@ class AdminPaymentController extends Controller
         return Inertia::render('admin/payments/show', [
             'status' => $request->session()->get('status'),
             'refund_request_key' => (string) Str::uuid(),
+            'can_view_reservation' => $admin->hasPermission('bookings.view') || $admin->hasPermission('bookings.manage'),
             'payment' => [
                 'id' => $payment->id,
                 'gateway' => $payment->gateway,
@@ -112,7 +115,7 @@ class AdminPaymentController extends Controller
                 'failed_at' => $payment->failed_at?->toISOString(),
                 'created_at' => $payment->created_at?->toISOString(),
                 'has_unresolved_refund' => $hasUnresolvedRefund,
-                'can_refund' => $refundableBalance > 0 && $payment->isCaptured() && ! $hasUnresolvedRefund,
+                'can_refund' => $admin->canRefundPayments() && $refundableBalance > 0 && $payment->isCaptured() && ! $hasUnresolvedRefund,
             ],
             'reservation' => [
                 'id' => $payment->reservation->id,
@@ -156,10 +159,6 @@ class AdminPaymentController extends Controller
             abort(403);
         }
 
-        if (! $admin->hasPermission('bookings.manage') && ! $admin->hasPermission('refunds.manage')) {
-            abort(403, 'You do not have permission to process refunds.');
-        }
-
         $validated = $request->validated();
         $amountMinor = (int) $validated['amount_minor'];
         $reason = (string) $validated['reason'];
@@ -172,5 +171,13 @@ class AdminPaymentController extends Controller
             RefundStatus::Processed => 'Razorpay confirmed that the refund was processed.',
             default => 'Razorpay is processing the refund.',
         });
+    }
+
+    private function authorizePaymentView(Request $request): Admin
+    {
+        $admin = $request->user('admin');
+        abort_unless($admin instanceof Admin && $admin->hasPermission('payments.view'), 403);
+
+        return $admin;
     }
 }

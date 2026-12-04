@@ -109,7 +109,7 @@ class AdminGlobalSearchService
         }
 
         // 4. Payments
-        if ($canViewFinance) {
+        if ($canViewFinance && $admin->hasPermission('payments.view')) {
             $payments = ReservationPayment::query()
                 ->where('gateway_payment_id', 'like', "%{$clean}%")
                 ->orWhere('gateway_order_id', 'like', "%{$clean}%")
@@ -121,7 +121,7 @@ class AdminGlobalSearchService
                 'id' => $p->id,
                 'title' => $p->gateway_payment_id ?? "Payment #{$p->id}",
                 'subtitle' => "Booking: {$p->reservation?->booking_reference} • ₹".number_format($p->amount_minor / 100, 2),
-                'url' => "/admin/payments/{$p->id}",
+                'url' => route('admin.payments.show', $p),
                 'badge' => ucfirst($p->status->value),
             ])->all();
         }

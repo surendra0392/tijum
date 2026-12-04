@@ -37,7 +37,7 @@ import {
 export default function CreatePropertyScreen() {
     const router = useRouter();
     const { owner } = useAuth();
-    const canPublishProperties = Boolean(owner?.is_verified);
+    const canPublishProperties = Boolean(owner?.can_publish_properties);
     const [step, setStep] = useState<1 | 2 | 3>(1);
     const [loadingRefData, setLoadingRefData] = useState(true);
     const [submitting, setSubmitting] = useState(false);

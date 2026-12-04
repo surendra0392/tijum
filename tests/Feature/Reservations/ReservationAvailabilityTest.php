@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature\Reservations;
 
 use App\Actions\Owner\Availability\CreatePropertyAvailabilityBlock;
+use App\Actions\Owner\Properties\SavePropertyRoom;
 use App\Actions\Owner\Properties\UpdatePropertyRoomOperationalStatus;
 use App\Enums\PropertyAvailabilityBlockScope;
 use App\Enums\PropertyAvailabilityBlockStatus;
@@ -229,6 +230,37 @@ class ReservationAvailabilityTest extends TestCase
         } catch (ValidationException $exception) {
             $this->assertArrayHasKey('room', $exception->errors());
         }
+    }
+
+    public function test_editing_an_active_room_cannot_remove_booked_inventory(): void
+    {
+        $owner = $this->createActiveOwner();
+        $property = $this->createBookableProperty($owner);
+        $roomType = $this->createBookableRoomType($property);
+        $otherType = $this->createBookableRoomType($property, name: 'Alternative');
+        $room = $this->createActiveRoom($property, $roomType);
+        $customer = $this->createCustomerUser();
+
+        $this->submitReservation($customer, $this->validReservationPayload($property, $roomType))->assertRedirect();
+
+        foreach ([
+            [$roomType->id, PropertyRoomStatus::Maintenance],
+            [$otherType->id, PropertyRoomStatus::Active],
+        ] as [$typeId, $status]) {
+            try {
+                app(SavePropertyRoom::class)->execute($owner, $property, [
+                    'property_room_type_id' => $typeId,
+                    'room_number' => $room->room_number,
+                    'operational_status' => $status->value,
+                ], $room);
+                $this->fail('A booked room must remain available.');
+            } catch (ValidationException $exception) {
+                $this->assertArrayHasKey('room', $exception->errors());
+            }
+        }
+
+        $this->assertSame($roomType->id, $room->fresh()->property_room_type_id);
+        $this->assertSame(PropertyRoomStatus::Active, $room->fresh()->operational_status);
     }
 
     public function test_public_search_and_detail_report_remaining_reservation_aware_quantity(): void

@@ -21,6 +21,7 @@ use App\Services\Protection\RelocationMatchingService;
 use App\Services\ReservationAvailabilityService;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Inertia\Testing\AssertableInertia;
 use Tests\Support\ReservationTestHelpers;
 use Tests\TestCase;
 
@@ -147,6 +148,11 @@ class RelocationWorkflowTest extends TestCase
         $this->assertSame(RelocationStatus::Draft, $relocation->status);
         $this->assertNull($relocation->destination_owner_accepted_at);
 
+        $this->actingAs($owner2, 'owner')
+            ->get(route('owner.complaints.index'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('relocationRequests.0.id', $relocation->id));
+
         // 2. Destination owner accepts relocation
         $this->actingAs($owner2, 'owner')
             ->post(route('owner.relocations.respond', $relocation->id), [
@@ -158,6 +164,12 @@ class RelocationWorkflowTest extends TestCase
         $relocation->refresh();
         $this->assertSame(RelocationStatus::Offered, $relocation->status);
         $this->assertNotNull($relocation->destination_owner_accepted_at);
+
+        $this->withToken($customer->createToken('relocation-test')->plainTextToken)
+            ->getJson('/api/v1/customer/cases/'.$case->case_reference)
+            ->assertOk()
+            ->assertJsonPath('data.relocation_offers.0.id', $relocation->id);
+        $this->flushHeaders();
 
         // 3. Customer accepts relocation offer
         $this->actingAs($customer, 'web')
@@ -187,6 +199,6 @@ class RelocationWorkflowTest extends TestCase
 
         // Case status advanced
         $case->refresh();
-        $this->assertSame(CaseStatus::Resolved, $case->status);
+        $this->assertSame(CaseStatus::RefundReview, $case->status);
     }
 }

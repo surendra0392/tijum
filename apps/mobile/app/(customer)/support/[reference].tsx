@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
     ActivityIndicator,
+    Linking,
     Alert,
     KeyboardAvoidingView,
     Platform,
@@ -16,7 +17,7 @@ import {
     SafeAreaView,
     useSafeAreaInsets,
 } from 'react-native-safe-area-context';
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { CustomerApi } from '../../../src/api/customer';
 import { AppHeader } from '../../../src/components/AppHeader';
 import { Badge } from '../../../src/components/Badge';
@@ -35,8 +36,21 @@ import {
     ShieldCheck,
 } from 'lucide-react-native';
 
+type RelocationOffer = {
+    id: number;
+    property_name: string;
+    locality: string | null;
+    room_type: string;
+    check_in: string;
+    checkout: string;
+    expires_at: string;
+    price_difference_minor: number;
+};
+
 export default function CustomerCaseDetailScreen() {
     const insets = useSafeAreaInsets();
+    const router = useRouter();
+    const [deciding, setDeciding] = useState(false);
     const { reference } = useLocalSearchParams<{ reference: string }>();
 
     const [loading, setLoading] = useState(true);
@@ -99,6 +113,24 @@ export default function CustomerCaseDetailScreen() {
     const onRefresh = () => {
         setRefreshing(true);
         void fetchCase({ silent: true });
+    };
+
+    const decideRelocation = async (id: number, decision: 'accepted' | 'declined') => {
+        setDeciding(true);
+        try {
+            const result = await CustomerApi.decideRelocation(id, decision);
+            const booking = result.data?.booking_reference;
+            if (booking) {
+                router.replace({ pathname: '/(customer)/bookings/[reference]', params: { reference: booking } });
+            } else {
+                await fetchCase({ silent: true });
+            }
+        } catch (error) {
+            Alert.alert('Unable to respond', error instanceof Error ? error.message : 'Please try again.');
+            await fetchCase({ silent: true });
+        } finally {
+            setDeciding(false);
+        }
     };
 
     const handleSendMessage = async () => {
@@ -391,6 +423,19 @@ export default function CustomerCaseDetailScreen() {
                             </Text>
                         </View>
 
+                        {caseData.relocation_offers?.map((offer: RelocationOffer) => (
+                            <View key={offer.id} style={{ gap: Spacing.sm }}>
+                                <Text>Alternative stay at {offer.property_name}</Text>
+                                <Text>{offer.room_type}{offer.locality ? ` · ${offer.locality}` : ''}</Text>
+                                <Text>{offer.check_in} to {offer.checkout}</Text>
+                                <Text>{offer.price_difference_minor > 0
+                                    ? `Eligible price-difference refund: ₹${(offer.price_difference_minor / 100).toFixed(2)}`
+                                    : 'No additional charge.'}</Text>
+                                <Text>Respond by {new Date(offer.expires_at).toLocaleString()}.</Text>
+                                <Button title="Accept alternative stay" disabled={deciding} onPress={() => void decideRelocation(offer.id, 'accepted')} />
+                                <Button title="Decline offer" variant="outline" disabled={deciding} onPress={() => void decideRelocation(offer.id, 'declined')} />
+                            </View>
+                        ))}
                         {messages.length === 0 ? (
                             <View style={styles.emptyTimeline}>
                                 <Text style={styles.emptyTimelineText}>
@@ -449,6 +494,9 @@ export default function CustomerCaseDetailScreen() {
                                         <Text style={styles.messageContent}>
                                             {msg.message}
                                         </Text>
+                                        {msg.attachment_url && (
+                                            <Button title="Download attachment" variant="outline" onPress={() => void Linking.openURL(msg.attachment_url).catch(() => Alert.alert('Unable to open attachment'))} />
+                                        )}
                                         <Text style={styles.messageTime}>
                                             {msg.created_at
                                                 ? new Date(

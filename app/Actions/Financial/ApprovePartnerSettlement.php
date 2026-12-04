@@ -111,7 +111,11 @@ class ApprovePartnerSettlement
                     ->lockForUpdate()
                     ->first();
 
+                $fundingReservationId = $reservation->is_relocated_replacement
+                    ? $reservation->original_reservation_id
+                    : $reservation->id;
                 if ($payment === null
+                    || $payment->reservation_id !== $fundingReservationId
                     || ! in_array($payment->status, [PaymentStatus::Captured, PaymentStatus::PartiallyRefunded], true)
                     || strtoupper((string) $payment->currency) !== strtoupper((string) $locked->currency)) {
                     throw ValidationException::withMessages([

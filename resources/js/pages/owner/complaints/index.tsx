@@ -1,4 +1,5 @@
-import { Head, Link, router } from '@inertiajs/react';
+import { respond as respondToRelocation } from '@/routes/owner/relocations';
+import { Form, Head, Link, router } from '@inertiajs/react';
 import {
     AlertCircle,
     AlertTriangle,
@@ -84,6 +85,14 @@ type Props = {
         property_id?: number | null;
         search?: string | null;
     };
+    relocationRequests: Array<{
+        id: number;
+        property: string;
+        roomType: string;
+        start: string;
+        end: string;
+        quantity: number;
+    }>;
     stats: {
         total_complaints: number;
         action_required_count: number;
@@ -132,6 +141,7 @@ export default function OwnerComplaintsIndex({
     categories,
     filters,
     stats,
+    relocationRequests,
 }: Props) {
     const updateFilter = (key: string, value: string | number | null) => {
         router.get(
@@ -155,6 +165,71 @@ export default function OwnerComplaintsIndex({
     return (
         <div className="space-y-6">
             <Head title="Guest Complaints & Disputes · Partner Portal" />
+            {relocationRequests.length > 0 && (
+                <section
+                    aria-labelledby="relocation-requests"
+                    className="space-y-3"
+                >
+                    <h2
+                        id="relocation-requests"
+                        className="text-lg font-semibold"
+                    >
+                        Relocation requests
+                    </h2>
+                    {relocationRequests.map((offer) => (
+                        <div
+                            key={offer.id}
+                            className="space-y-3 rounded-lg border p-4"
+                        >
+                            <p>
+                                {offer.property} · {offer.roomType} ·{' '}
+                                {offer.quantity} · {offer.start} – {offer.end}
+                            </p>
+                            <div className="flex gap-2">
+                                {(['accept', 'decline'] as const).map(
+                                    (decision) => (
+                                        <Form
+                                            key={decision}
+                                            {...respondToRelocation.form(
+                                                offer.id,
+                                            )}
+                                        >
+                                            {({ processing, errors }) => (
+                                                <>
+                                                    <input
+                                                        type="hidden"
+                                                        name="decision"
+                                                        value={decision}
+                                                    />
+                                                    <Button
+                                                        type="submit"
+                                                        variant={
+                                                            decision ===
+                                                            'accept'
+                                                                ? 'default'
+                                                                : 'outline'
+                                                        }
+                                                        disabled={processing}
+                                                    >
+                                                        {decision === 'accept'
+                                                            ? 'Accept'
+                                                            : 'Decline'}
+                                                    </Button>
+                                                    {errors.decision && (
+                                                        <p role="alert">
+                                                            {errors.decision}
+                                                        </p>
+                                                    )}
+                                                </>
+                                            )}
+                                        </Form>
+                                    ),
+                                )}
+                            </div>
+                        </div>
+                    ))}
+                </section>
+            )}
 
             <OwnerSectionTabs
                 items={OWNER_SUPPORT_TABS}
@@ -169,7 +244,7 @@ export default function OwnerComplaintsIndex({
             />
 
             {/* KPI Cards */}
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 tabular-nums">
+            <div className="grid grid-cols-2 gap-4 tabular-nums sm:grid-cols-4">
                 <Card
                     onClick={() => updateFilter('status', 'action_required')}
                     className={`cursor-pointer border-tijum-surface/80 transition-all hover:border-rose-400 hover:shadow-md dark:border-border ${
@@ -425,7 +500,7 @@ export default function OwnerComplaintsIndex({
                             key={c.id}
                             className={`border-tijum-surface/80 transition-all hover:border-tijum-coral/40 hover:shadow-md dark:border-border ${
                                 c.is_sla_breached
-                                    ? 'border-status-error-border border-l-4 border-l-destructive bg-card'
+                                    ? 'border-l-4 border-status-error-border border-l-destructive bg-card'
                                     : ''
                             }`}
                         >
@@ -517,7 +592,7 @@ export default function OwnerComplaintsIndex({
                                     </div>
 
                                     <div className="flex items-center gap-3 pt-2 lg:pt-0">
-                                        <div className="flex items-center gap-1 text-xs tabular-nums text-tijum-plum-muted dark:text-muted-foreground">
+                                        <div className="flex items-center gap-1 text-xs text-tijum-plum-muted tabular-nums dark:text-muted-foreground">
                                             <MessageSquare className="size-3.5" />
                                             <span>
                                                 {c.messages_count}{' '}
@@ -526,10 +601,7 @@ export default function OwnerComplaintsIndex({
                                                     : 'replies'}
                                             </span>
                                         </div>
-                                        <Button
-                                            size="sm"
-                                            asChild
-                                        >
+                                        <Button size="sm" asChild>
                                             <Link
                                                 href={`/owner/complaints/${c.case_reference}`}
                                             >

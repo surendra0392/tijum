@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Api\V1\Public;
 use App\Enums\AccommodationCategory;
 use App\Enums\AmenityAvailability;
 use App\Enums\AmenityVerificationStatus;
+use App\Enums\OwnerStatus;
 use App\Enums\PropertyAvailabilityBlockScope;
 use App\Enums\PropertyAvailabilityBlockStatus;
 use App\Enums\PropertyGenderPolicy;
@@ -40,11 +41,12 @@ class PublicPropertyController extends ApiController
             ->where('status', PropertyOperationalStatus::Active)
             ->where('is_verified', true)
             ->where('booking_eligible', true)
+            ->whereHas('owner', fn ($owner) => $owner->where('status', OwnerStatus::Active)->whereNotNull('email_verified_at'))
+            ->whereRelation('city', 'is_active', true)
+            ->whereRelation('category', 'is_active', true)
             ->with([
                 'city',
                 'category',
-                'roomTypes' => static fn ($q) => $q->where('is_active', true)->orderBy('display_order')->orderBy('id'),
-                'media',
                 'ratingSummary',
             ]);
 
@@ -135,8 +137,9 @@ class PublicPropertyController extends ApiController
             }
 
             try {
-                $checkIn = CarbonImmutable::parse((string) $checkInVal)->startOfDay();
-                $checkOut = CarbonImmutable::parse((string) $checkOutVal)->startOfDay();
+                $timezone = (string) config('tijum.pricing.timezone', 'Asia/Kolkata');
+                $checkIn = CarbonImmutable::parse((string) $checkInVal, $timezone)->startOfDay();
+                $checkOut = CarbonImmutable::parse((string) $checkOutVal, $timezone)->startOfDay();
             } catch (\Throwable) {
                 return $this->error(
                     'Invalid date format provided for check-in or check-out.',
@@ -146,7 +149,7 @@ class PublicPropertyController extends ApiController
                 );
             }
 
-            $today = CarbonImmutable::now()->startOfDay();
+            $today = CarbonImmutable::now($timezone)->startOfDay();
             if ($checkIn->lessThan($today)) {
                 return $this->error(
                     'Check-in date cannot be in the past.',
@@ -211,30 +214,6 @@ class PublicPropertyController extends ApiController
             $query->where('dinner_included', true);
         }
 
-        if ($request->filled('ac')) {
-            $acInput = $request->query('ac');
-            if (is_array($acInput) || (is_string($acInput) && (str_contains($acInput, 'ac') || str_contains($acInput, 'non_ac')))) {
-                $acValues = $this->parseCsvOrArray($acInput);
-                $wantAc = in_array('ac', $acValues, true);
-                $wantNonAc = in_array('non_ac', $acValues, true);
-                if ($wantAc !== $wantNonAc) {
-                    $query->whereHas('roomTypes', static fn ($q) => $q->where('is_active', true)->where('is_air_conditioned', $wantAc));
-                }
-            } else {
-                $isAc = $request->boolean('ac');
-                $query->whereHas('roomTypes', static fn ($q) => $q->where('is_active', true)->where('is_air_conditioned', $isAc));
-            }
-        }
-
-        if ($request->boolean('early_check_in')) {
-            $query->whereHas('roomTypes', static fn ($q) => $q->where('is_active', true)->where('early_check_in_enabled', true));
-        }
-
-        $sharingCapacities = array_values(array_filter(array_map('intval', $this->parseCsvOrArray($request->query('sharing_capacity'))), static fn (int $v): bool => $v > 0));
-        if ($sharingCapacities !== []) {
-            $query->whereHas('roomTypes', static fn ($q) => $q->where('is_active', true)->whereIn('sharing_capacity', $sharingCapacities));
-        }
-
         $amenityIds = array_values(array_filter(array_map('intval', $this->parseCsvOrArray($request->query('amenities'))), static fn (int $v): bool => $v > 0));
         foreach ($amenityIds as $amenityId) {
             $query->whereHas('currentAmenityAssignments', static function ($q) use ($amenityId): void {
@@ -245,26 +224,40 @@ class PublicPropertyController extends ApiController
             });
         }
 
-        if ($request->filled('gender') || $request->filled('gender_preference')) {
-            $gender = strtolower(trim((string) ($request->query('gender') ?? $request->query('gender_preference'))));
-            if ($gender === 'male' || $gender === 'male_only') {
-                $query->whereHas('roomTypes', static fn ($q) => $q->where('is_active', true)->where('gender_policy', PropertyGenderPolicy::MaleOnly));
-            } elseif ($gender === 'female' || $gender === 'female_only') {
-                $query->whereHas('roomTypes', static fn ($q) => $q->where('is_active', true)->where('gender_policy', PropertyGenderPolicy::FemaleOnly));
-            } elseif (in_array($gender, ['both', 'all_genders', 'mixed'], true)) {
-                $query->whereHas('roomTypes', static fn ($q) => $q->where('is_active', true)->where('gender_policy', PropertyGenderPolicy::AllGenders));
-            }
+        $acInput = $request->query('ac');
+        $ac = $this->parseCsvOrArray($acInput);
+        $airConditioned = null;
+        if ($request->filled('ac')) {
+            $hasAc = in_array('ac', $ac, true);
+            $hasNonAc = in_array('non_ac', $ac, true);
+            $airConditioned = match (true) {
+                $hasAc && $hasNonAc => null,
+                $hasAc => true,
+                $hasNonAc => false,
+                default => $request->boolean('ac'),
+            };
         }
 
-        if ($request->filled('min_price')) {
-            $minPrice = (int) $request->query('min_price');
-            $query->whereHas('roomTypes', static fn ($q) => $q->where('is_active', true)->where('monthly_rate_minor', '>=', $minPrice));
-        }
+        $genderPolicy = match (strtolower((string) ($request->query('gender') ?? $request->query('gender_preference')))) {
+            'male', 'male_only' => PropertyGenderPolicy::MaleOnly,
+            'female', 'female_only' => PropertyGenderPolicy::FemaleOnly,
+            'both', 'all_genders', 'mixed' => PropertyGenderPolicy::AllGenders,
+            default => null,
+        };
+        $sharingCapacities = array_values(array_filter(array_map('intval', $this->parseCsvOrArray($request->query('sharing_capacity'))), static fn (int $value): bool => $value > 0));
 
-        if ($request->filled('max_price')) {
-            $maxPrice = (int) $request->query('max_price');
-            $query->whereHas('roomTypes', static fn ($q) => $q->where('is_active', true)->where('monthly_rate_minor', '<=', $maxPrice));
-        }
+        $applyRoomFilters = static function ($rooms) use ($request, $airConditioned, $genderPolicy, $sharingCapacities): void {
+            $rooms->where('is_active', true)
+                ->whereRelation('rooms', 'operational_status', PropertyRoomStatus::Active)
+                ->when($airConditioned !== null, fn ($query) => $query->where('is_air_conditioned', $airConditioned))
+                ->when($request->boolean('early_check_in'), fn ($query) => $query->where('early_check_in_enabled', true))
+                ->when($genderPolicy !== null, fn ($query) => $query->where('gender_policy', $genderPolicy))
+                ->when($sharingCapacities !== [], fn ($query) => $query->whereIn('sharing_capacity', $sharingCapacities))
+                ->when($request->filled('min_price'), fn ($query) => $query->where('monthly_rate_minor', '>=', $request->integer('min_price')))
+                ->when($request->filled('max_price'), fn ($query) => $query->where('monthly_rate_minor', '<=', $request->integer('max_price')));
+        };
+
+        $query->withWhereHas('roomTypes', $applyRoomFilters);
 
         if ($request->filled('min_rating') && is_numeric($request->query('min_rating'))) {
             $minRating = (float) $request->query('min_rating');
@@ -280,28 +273,34 @@ class PublicPropertyController extends ApiController
         $page = max(1, (int) ($request->query('page', 1)));
         $sort = (string) ($request->query('sort', ($searchedLocality !== null || $refCoords !== null) ? 'relevant' : 'recent'));
 
+        if ($stayFilterCheckIn === null && $refCoords === null && $searchedLocality === null && $sort === 'recent') {
+            $paginated = $query->with('media')->latest('id')->paginate($perPage, page: $page);
+
+            return $this->propertyPage($paginated, $searchedLocality, $refCoords);
+        }
+
         $properties = $query->latest('id')->get();
 
         if ($stayFilterCheckIn !== null) {
-            $properties = $properties->filter(function (Property $property) use ($stayFilterCheckIn, $stayFilterCheckOut, $requestedQuantity, $availabilityService): bool {
-                foreach ($property->roomTypes as $roomType) {
-                    if (! $roomType->is_active) {
-                        continue;
-                    }
-
-                    $stay = $availabilityService->stayCapacity(
+            $inventory = $availabilityService->loadSearchInventory(
+                $properties->flatMap(fn (Property $property) => $property->roomTypes),
+                $stayFilterCheckIn->toDateString(),
+                $stayFilterCheckOut->toDateString(),
+            );
+            $properties = $properties->filter(function (Property $property) use ($stayFilterCheckIn, $stayFilterCheckOut, $requestedQuantity, $availabilityService, $inventory): bool {
+                $availableRoomTypes = $property->roomTypes->filter(function (PropertyRoomType $roomType) use ($availabilityService, $stayFilterCheckIn, $stayFilterCheckOut, $requestedQuantity, $inventory): bool {
+                    return $availabilityService->stayCapacity(
                         $roomType,
                         $stayFilterCheckIn->toDateString(),
                         $stayFilterCheckOut->toDateString(),
                         $requestedQuantity,
-                    );
+                        searchInventory: $inventory[$roomType->id] ?? null,
+                    )['available'];
+                })->values();
 
-                    if ($stay['available']) {
-                        return true;
-                    }
-                }
+                $property->setRelation('roomTypes', $availableRoomTypes);
 
-                return false;
+                return $availableRoomTypes->isNotEmpty();
             })->values();
         }
 
@@ -370,6 +369,17 @@ class PublicPropertyController extends ApiController
             ['path' => $request->url(), 'query' => $request->query()],
         );
 
+        $paginated->getCollection()->load('media');
+
+        return $this->propertyPage($paginated, $searchedLocality, $refCoords);
+    }
+
+    /**
+     * @param  LengthAwarePaginator<int, Property>  $paginated
+     * @param  array{lat: float, lng: float, source: string, label: ?string}|null  $refCoords
+     */
+    private function propertyPage(LengthAwarePaginator $paginated, ?string $searchedLocality, ?array $refCoords): JsonResponse
+    {
         return $this->success(
             PropertyCardResource::collection($paginated->items()),
             'Properties retrieved successfully',
@@ -391,6 +401,9 @@ class PublicPropertyController extends ApiController
             ->where('status', PropertyOperationalStatus::Active)
             ->where('is_verified', true)
             ->where('booking_eligible', true)
+            ->whereHas('owner', fn ($owner) => $owner->where('status', OwnerStatus::Active)->whereNotNull('email_verified_at'))
+            ->whereRelation('city', 'is_active', true)
+            ->whereRelation('category', 'is_active', true)
             ->where(function ($q) use ($slug): void {
                 $q->where('slug', $slug)
                     ->orWhere('id', is_numeric($slug) ? (int) $slug : 0);

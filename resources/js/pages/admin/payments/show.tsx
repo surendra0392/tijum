@@ -1,3 +1,5 @@
+import { refund as refundPayment } from '@/routes/admin/payments';
+import { show as showReservation } from '@/routes/admin/reservations';
 import { Form, Head, Link } from '@inertiajs/react';
 import {
     ArrowLeft,
@@ -42,6 +44,7 @@ function formatPrice(minor: number, currency = 'INR'): string {
 
 type PaymentDetailProps = {
     refund_request_key: string;
+    can_view_reservation: boolean;
     payment: {
         id: number;
         gateway: string;
@@ -119,6 +122,7 @@ export default function AdminPaymentShow({
     customer,
     refunds,
     refund_request_key,
+    can_view_reservation,
     status,
 }: PaymentDetailProps) {
     const [refundRupees, setRefundRupees] = useState<string>(
@@ -221,16 +225,24 @@ export default function AdminPaymentShow({
                                 Linked Reservation
                             </CardDescription>
                             <CardTitle className="text-lg">
-                                <Link
-                                    href={`/admin/reservations/${reservation.booking_reference}`}
-                                    className="inline-flex items-center gap-1.5 font-mono text-base font-bold text-tijum-coral tabular-nums hover:underline"
-                                >
+                                {can_view_reservation ? (
+                                    <Link
+                                        href={showReservation(
+                                            reservation.booking_reference,
+                                        )}
+                                        className="inline-flex items-center gap-1.5 font-mono text-base font-bold text-tijum-coral tabular-nums hover:underline"
+                                    >
+                                        <span>
+                                            {reservation.booking_reference}
+                                        </span>
+                                        <ArrowRight
+                                            className="size-3.5 shrink-0"
+                                            aria-hidden="true"
+                                        />
+                                    </Link>
+                                ) : (
                                     <span>{reservation.booking_reference}</span>
-                                    <ArrowRight
-                                        className="size-3.5 shrink-0"
-                                        aria-hidden="true"
-                                    />
-                                </Link>
+                                )}
                             </CardTitle>
                         </div>
                         <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-tijum-peach/80 bg-tijum-cream text-tijum-coral dark:border-tijum-coral/35 dark:bg-tijum-coral/15 dark:text-tijum-coral">
@@ -457,8 +469,7 @@ export default function AdminPaymentShow({
                             </CardHeader>
                             <CardContent>
                                 <Form
-                                    action={`/admin/payments/${payment.id}/refunds`}
-                                    method="post"
+                                    {...refundPayment.form(payment.id)}
                                     className="space-y-4"
                                     resetOnSuccess={['reason']}
                                     onSuccess={(page) => {

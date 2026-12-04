@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
-    Image,
+    Linking,
     KeyboardAvoidingView,
     Platform,
     RefreshControl,
@@ -561,18 +561,10 @@ export default function CaseDetailScreen() {
                                             {msg.message}
                                         </Text>
                                         {msg.attachment_url ? (
-                                            <Image
-                                                source={{
-                                                    uri: msg.attachment_url,
-                                                }}
-                                                style={{
-                                                    width: '100%',
-                                                    height: 160,
-                                                    borderRadius:
-                                                        BorderRadius.sm,
-                                                    marginTop: Spacing.xs,
-                                                }}
-                                                resizeMode="cover"
+                                            <Button
+                                                title="Download attachment"
+                                                variant="outline"
+                                                onPress={() => void Linking.openURL(msg.attachment_url ?? '').catch(() => Alert.alert('Unable to open attachment'))}
                                             />
                                         ) : null}
                                         <Text style={styles.messageTime}>

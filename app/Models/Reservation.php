@@ -11,6 +11,7 @@ use App\Enums\ReservationQuantityBasis;
 use App\Enums\ReservationRateUnit;
 use App\Enums\ReservationStatus;
 use Carbon\CarbonImmutable;
+use Closure;
 use Database\Factories\ReservationFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -19,6 +20,8 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 /**
  * @property int $id
@@ -476,42 +479,87 @@ class Reservation extends Model
 
     public function markCheckedIn(string $byType, int $byId, ?string $notes = null): void
     {
-        $this->forceFill([
-            'checked_in_at' => now(),
-            'checked_in_by_type' => $byType,
-            'checked_in_by_id' => $byId,
-            'check_in_notes' => $notes ?: $this->check_in_notes,
-        ])->save();
+        $this->updateAttendance(function (Reservation $locked) use ($byType, $byId, $notes): void {
+            if ($locked->isCheckedIn()) {
+                return;
+            }
+
+            if ($locked->isCheckedOut()) {
+                throw ValidationException::withMessages(['reservation' => 'Reverse check-out before marking check-in.']);
+            }
+
+            $locked->forceFill([
+                'checked_in_at' => now(),
+                'checked_in_by_type' => $byType,
+                'checked_in_by_id' => $byId,
+                'check_in_notes' => $notes ?: $locked->check_in_notes,
+            ])->save();
+        });
     }
 
     public function undoCheckIn(): void
     {
-        $this->forceFill([
-            'checked_in_at' => null,
-            'checked_in_by_type' => null,
-            'checked_in_by_id' => null,
-            'check_in_notes' => null,
-        ])->save();
+        $this->updateAttendance(function (Reservation $locked): void {
+            if ($locked->isCheckedOut()) {
+                throw ValidationException::withMessages(['reservation' => 'Reverse check-out before reversing check-in.']);
+            }
+
+            $locked->forceFill([
+                'checked_in_at' => null,
+                'checked_in_by_type' => null,
+                'checked_in_by_id' => null,
+                'check_in_notes' => null,
+            ])->save();
+        });
     }
 
     public function markCheckedOut(string $byType, int $byId, ?string $notes = null): void
     {
-        $this->forceFill([
-            'checked_out_at' => now(),
-            'checked_out_by_type' => $byType,
-            'checked_out_by_id' => $byId,
-            'checkout_notes' => $notes ?: $this->checkout_notes,
-        ])->save();
+        $this->updateAttendance(function (Reservation $locked) use ($byType, $byId, $notes): void {
+            if ($locked->isCheckedOut()) {
+                return;
+            }
+
+            if (! $locked->isCheckedIn()) {
+                throw ValidationException::withMessages(['reservation' => 'Guest must be checked in before marking check-out.']);
+            }
+
+            $locked->forceFill([
+                'checked_out_at' => now(),
+                'checked_out_by_type' => $byType,
+                'checked_out_by_id' => $byId,
+                'checkout_notes' => $notes ?: $locked->checkout_notes,
+            ])->save();
+        });
     }
 
     public function undoCheckOut(): void
     {
-        $this->forceFill([
-            'checked_out_at' => null,
-            'checked_out_by_type' => null,
-            'checked_out_by_id' => null,
-            'checkout_notes' => null,
-        ])->save();
+        $this->updateAttendance(function (Reservation $locked): void {
+            $locked->forceFill([
+                'checked_out_at' => null,
+                'checked_out_by_type' => null,
+                'checked_out_by_id' => null,
+                'checkout_notes' => null,
+            ])->save();
+        });
+    }
+
+    /** @param Closure(Reservation): void $change */
+    private function updateAttendance(Closure $change): void
+    {
+        $locked = DB::transaction(function () use ($change): Reservation {
+            $reservation = static::query()->whereKey($this->id)->lockForUpdate()->firstOrFail();
+            if ($reservation->status !== ReservationStatus::Confirmed) {
+                throw ValidationException::withMessages(['reservation' => 'Only confirmed reservations can have attendance updated.']);
+            }
+
+            $change($reservation);
+
+            return $reservation;
+        }, 3);
+
+        $this->setRawAttributes($locked->getAttributes(), true);
     }
 
     /**

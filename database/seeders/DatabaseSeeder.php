@@ -22,12 +22,12 @@ class DatabaseSeeder extends Seeder
             CategoryRedirectSeeder::class,
             RewardsSettingsSeeder::class,
             PromotionalCampaignSeeder::class,
-            AdminSeeder::class,
         ]);
 
         // 2. Full Test & Demo Ecosystem (Properties, Owners, Customers, Bookings, Reviews, Media, and Content)
-        if (! app()->isProduction()) {
+        if (app()->environment(['local', 'testing'])) {
             $this->call([
+                AdminSeeder::class,
                 OwnerSeeder::class,
                 CustomerSeeder::class,
                 PropertySeeder::class,

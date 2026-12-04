@@ -18,12 +18,12 @@ class AdminActivityFeedService
     /**
      * @return list<array<string, mixed>>
      */
-    public function getRecentActivities(int $limit = 20): array
+    public function getRecentActivities(int $limit = 20, bool $canViewFinance = true, bool $canViewReservations = true, bool $canViewProtection = true, bool $canViewPartners = true, bool $canViewReviews = true): array
     {
         $activities = collect();
 
         // 1. Recent Reservations
-        $reservations = Reservation::query()
+        $reservations = ! $canViewReservations ? [] : Reservation::query()
             ->with(['property'])
             ->latest('created_at')
             ->limit(10)
@@ -50,7 +50,7 @@ class AdminActivityFeedService
         }
 
         // 2. Recent Payments
-        $payments = ReservationPayment::query()
+        $payments = ! $canViewFinance ? [] : ReservationPayment::query()
             ->with(['reservation.property'])
             ->latest('created_at')
             ->limit(10)
@@ -73,7 +73,7 @@ class AdminActivityFeedService
         }
 
         // 3. Recent Customer Protection Cases
-        $cases = CustomerProtectionCase::query()
+        $cases = ! $canViewProtection ? [] : CustomerProtectionCase::query()
             ->with(['reservation'])
             ->latest('created_at')
             ->limit(10)
@@ -96,7 +96,7 @@ class AdminActivityFeedService
         }
 
         // 4. Recent Settlements
-        $settlements = PartnerSettlement::query()
+        $settlements = ! $canViewFinance ? [] : PartnerSettlement::query()
             ->with('owner')
             ->latest('created_at')
             ->limit(10)
@@ -123,7 +123,7 @@ class AdminActivityFeedService
         }
 
         // 5. Recent Partners
-        $partners = Owner::query()
+        $partners = ! $canViewPartners ? [] : Owner::query()
             ->with('latestVerificationApplication')
             ->latest('created_at')
             ->limit(5)
@@ -150,7 +150,7 @@ class AdminActivityFeedService
         }
 
         // 6. Recent Reviews
-        $reviews = PropertyReview::query()
+        $reviews = ! $canViewReviews ? [] : PropertyReview::query()
             ->with(['property'])
             ->latest('created_at')
             ->limit(5)

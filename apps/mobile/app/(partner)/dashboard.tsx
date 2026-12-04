@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
     ActivityIndicator,
+    Linking,
     RefreshControl,
     ScrollView,
     StyleSheet,
@@ -23,6 +24,7 @@ import {
     ShieldAlert,
     Star,
 } from 'lucide-react-native';
+import { resolveApiOrigin } from '../../src/api/client';
 import { OwnerApi } from '../../src/api/owner';
 import { useAuth } from '../../src/auth/AuthContext';
 import { Colors } from '../../src/theme/colors';
@@ -399,7 +401,7 @@ export default function PartnerDashboardScreen() {
                     <TouchableOpacity
                         style={styles.onboardingCard}
                         onPress={() =>
-                            router.push('/(partner)/financial-profile')
+                            void Linking.openURL(new URL('/owner/onboarding', resolveApiOrigin()).href).catch(() => setErrorMessage('Unable to open partner onboarding.'))
                         }
                         activeOpacity={0.85}
                         accessibilityRole="button"
@@ -423,8 +425,7 @@ export default function PartnerDashboardScreen() {
                             />
                         </View>
                         <Text style={styles.onboardingText}>
-                            Complete partner KYC & financial verification before
-                            publishing properties. Tap to review.
+                            Complete your business profile and submit verification documents in the partner web portal.
                         </Text>
                     </TouchableOpacity>
                 ) : null}

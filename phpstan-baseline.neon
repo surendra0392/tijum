@@ -919,12 +919,6 @@ parameters:
 			path: app/Services/Protection/RelocationMatchingService.php
 
 		-
-			message: '#^Property App\\Services\\Protection\\RelocationMatchingService\:\:\$pricing is never read, only written\.$#'
-			identifier: property.onlyWritten
-			count: 1
-			path: app/Services/Protection/RelocationMatchingService.php
-
-		-
 			message: '#^Method App\\Services\\ReservationData\:\:refundsSummary\(\) should return list\<array\<string, mixed\>\> but returns array\<int, array\{id\: int, gateway_refund_id\: string\|null, amount_minor\: int, currency_code\: string, status\: string, status_label\: string, reason\: string, admin_name\: string, \.\.\.\}\>\.$#'
 			identifier: return.type
 			count: 1

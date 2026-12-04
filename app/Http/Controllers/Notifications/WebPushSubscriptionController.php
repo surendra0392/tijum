@@ -9,6 +9,8 @@ use App\Models\Admin;
 use App\Models\Owner;
 use App\Models\User;
 use App\Models\WebPushSubscription;
+use App\Support\WebPushEndpoint;
+use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -21,7 +23,17 @@ class WebPushSubscriptionController extends Controller
         abort_unless($recipient !== null, 403);
 
         $validated = $request->validate([
-            'endpoint' => ['required', 'url:http,https', 'max:2048'],
+            'endpoint' => [
+                'bail',
+                'required',
+                'url:https',
+                'max:2048',
+                function (string $attribute, string $endpoint, Closure $fail): void {
+                    if (! WebPushEndpoint::isAllowed($endpoint)) {
+                        $fail('The browser push service is unsupported.');
+                    }
+                },
+            ],
             'keys' => ['required', 'array'],
             'keys.p256dh' => ['required', 'string', 'max:255'],
             'keys.auth' => ['required', 'string', 'max:255'],

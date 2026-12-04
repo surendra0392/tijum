@@ -11,6 +11,7 @@ use App\Models\MarketingSubscriber;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -87,35 +88,47 @@ class NewsletterSubscriptionController extends Controller
 
     public function unsubscribe(Request $request, string $token): Response|JsonResponse
     {
-        /** @var MarketingSubscriber $subscriber */
-        $subscriber = MarketingSubscriber::query()->where('unsubscribe_token', $token)->firstOrFail();
+        $subscribers = MarketingSubscriber::query()->where('unsubscribe_token', $token);
 
-        if ($subscriber->status !== SubscriberStatus::Unsubscribed) {
-            $subscriber->update([
-                'status' => SubscriberStatus::Unsubscribed,
-                'unsubscribed_at' => now(),
-            ]);
+        $subscriber = $request->isMethod('POST')
+            ? DB::transaction(function () use ($subscribers, $request): MarketingSubscriber {
+                $subscriber = $subscribers->lockForUpdate()->firstOrFail();
 
-            MarketingConsentRecord::query()->create([
-                'marketing_subscriber_id' => $subscriber->id,
-                'action' => 'opt_out',
-                'channel' => 'email',
-                'source' => 'unsubscribe_link',
-                'ip_address' => $request->ip(),
-                'user_agent' => substr((string) $request->userAgent(), 0, 500),
-                'created_at' => now(),
-            ]);
-        }
+                if ($subscriber->status !== SubscriberStatus::Unsubscribed) {
+                    $subscriber->update([
+                        'status' => SubscriberStatus::Unsubscribed,
+                        'unsubscribed_at' => now(),
+                    ]);
+
+                    MarketingConsentRecord::query()->create([
+                        'marketing_subscriber_id' => $subscriber->id,
+                        'action' => 'opt_out',
+                        'channel' => 'email',
+                        'source' => 'unsubscribe_link',
+                        'ip_address' => $request->ip(),
+                        'user_agent' => substr((string) $request->userAgent(), 0, 500),
+                        'created_at' => now(),
+                    ]);
+                }
+
+                return $subscriber;
+            }, 3)
+            : $subscribers->firstOrFail();
+
+        $unsubscribed = $subscriber->status === SubscriberStatus::Unsubscribed;
 
         if ($request->wantsJson()) {
             return response()->json([
                 'success' => true,
-                'message' => 'You have been successfully unsubscribed from TIJUM marketing emails.',
+                'unsubscribed' => $unsubscribed,
+                'message' => $unsubscribed ? 'You have been successfully unsubscribed from TIJUM marketing emails.' : 'Confirm to unsubscribe from TIJUM marketing emails.',
             ]);
         }
 
         return Inertia::render('public/newsletter/unsubscribed', [
             'email' => $subscriber->email,
+            'unsubscribed' => $unsubscribed,
+            'token' => $token,
         ]);
     }
 }

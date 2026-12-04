@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace App\Http\Requests\Admin\Payments;
 
+use App\Models\Admin;
 use Illuminate\Foundation\Http\FormRequest;
 
 class CreateAdminRefundRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user('admin') !== null;
+        $admin = $this->user('admin');
+
+        return $admin instanceof Admin && $admin->hasPermission('payments.view') && $admin->canRefundPayments();
     }
 
     protected function prepareForValidation(): void

@@ -20,6 +20,7 @@ use App\Models\PropertyRoomType;
 use App\Models\PropertyRoomTypeAmenity;
 use Carbon\CarbonImmutable;
 
+/** @phpstan-import-type SearchInventory from ReservationAvailabilityService */
 class PropertySearchCustomerData
 {
     public function __construct(
@@ -32,11 +33,12 @@ class PropertySearchCustomerData
      * Build a customer-safe search card for an eligible property, or null if no qualifying room type remains.
      *
      * @param  array<string, mixed>  $filters
+     * @param  array<int, SearchInventory>  $inventory
      * @return array<string, mixed>|null
      */
-    public function searchCard(Property $property, array $filters, CarbonImmutable $checkIn, CarbonImmutable $checkOut): ?array
+    public function searchCard(Property $property, array $filters, CarbonImmutable $checkIn, CarbonImmutable $checkOut, array $inventory = []): ?array
     {
-        $qualifying = $this->qualifyingRoomTypes($property, $filters, $checkIn, $checkOut);
+        $qualifying = $this->qualifyingRoomTypes($property, $filters, $checkIn, $checkOut, $inventory);
         if ($qualifying === []) {
             return null;
         }
@@ -129,9 +131,10 @@ class PropertySearchCustomerData
 
     /**
      * @param  array<string, mixed>  $filters
+     * @param  array<int, SearchInventory>  $inventory
      * @return array<int, array<string, mixed>>
      */
-    public function qualifyingRoomTypes(Property $property, array $filters, CarbonImmutable $checkIn, CarbonImmutable $checkOut): array
+    public function qualifyingRoomTypes(Property $property, array $filters, CarbonImmutable $checkIn, CarbonImmutable $checkOut, array $inventory = []): array
     {
         $guests = max(1, (int) ($filters['guests'] ?? 1));
         $durationType = (string) ($filters['duration_type'] ?? 'daily');
@@ -240,6 +243,7 @@ class PropertySearchCustomerData
                 $checkIn->toDateString(),
                 $checkOut->toDateString(),
                 $guests,
+                searchInventory: $inventory[$roomType->id] ?? null,
             );
 
             if (! $stayAvailability['available']) {

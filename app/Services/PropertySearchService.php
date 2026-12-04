@@ -21,6 +21,7 @@ class PropertySearchService
         private readonly PropertySearchEligibility $eligibility,
         private readonly PropertySearchCustomerData $customerData,
         private readonly StayTimingPolicy $timing,
+        private readonly ReservationAvailabilityService $availability,
     ) {}
 
     /**
@@ -48,20 +49,6 @@ class PropertySearchService
             ->when($sort === 'recent', static fn (Builder $q) => $q->orderByDesc('approved_at')->orderByDesc('id'), static fn (Builder $q) => $q->orderBy('name')->orderBy('id'))
             ->pluck('id');
 
-        $localityFallback = false;
-        if ($candidateIds->isEmpty() && ! empty($filters['locality'])) {
-            $fallbackFilters = $filters;
-            unset($fallbackFilters['locality']);
-            $fallbackCandidateIds = $this->eligibility->basePropertyQuery($fallbackFilters)
-                ->when($sort === 'recent', static fn (Builder $q) => $q->orderByDesc('approved_at')->orderByDesc('id'), static fn (Builder $q) => $q->orderBy('name')->orderBy('id'))
-                ->pluck('id');
-
-            if ($fallbackCandidateIds->isNotEmpty()) {
-                $candidateIds = $fallbackCandidateIds;
-                $localityFallback = true;
-            }
-        }
-
         // Phase 1: Retrieve candidate properties with only the lightweight ranking relations
         // Heavy relations (media photos, amenity assignments) are deferred until after pagination
         $candidateModels = Property::query()
@@ -88,6 +75,12 @@ class PropertySearchService
                 },
             ])->get()->keyBy('id');
 
+        $inventory = $this->availability->loadSearchInventory(
+            $candidateModels->flatMap(fn (Property $property) => $property->roomTypes),
+            $checkIn->toDateString(),
+            $checkOut->toDateString(),
+        );
+
         $scoredCandidates = [];
         foreach ($candidateIds as $id) {
             $property = $candidateModels->get($id);
@@ -95,7 +88,7 @@ class PropertySearchService
                 continue;
             }
 
-            $qualifying = $this->customerData->qualifyingRoomTypes($property, $filters, $checkIn, $checkOut);
+            $qualifying = $this->customerData->qualifyingRoomTypes($property, $filters, $checkIn, $checkOut, $inventory);
             if ($qualifying === []) {
                 continue;
             }
@@ -218,7 +211,7 @@ class PropertySearchService
             if (! $property instanceof Property) {
                 continue;
             }
-            $card = $this->customerData->searchCard($property, $filters, $checkIn, $checkOut);
+            $card = $this->customerData->searchCard($property, $filters, $checkIn, $checkOut, $inventory);
             if ($card !== null) {
                 $distKm = $item['distance_km'];
                 $card['distance_km'] = $distKm;
@@ -244,7 +237,7 @@ class PropertySearchService
             'check_out' => $checkOut->toDateString(),
             'check_in' => $checkIn->toDateString(),
             'total' => $total,
-            'locality_fallback' => $localityFallback,
+            'locality_fallback' => false,
             'searched_locality' => $filters['locality'] ?? null,
         ];
     }

@@ -5,13 +5,17 @@ declare(strict_types=1);
 namespace App\Actions\Payments;
 
 use App\Contracts\PaymentGateway;
+use App\Enums\CaseStatus;
 use App\Enums\PaymentStatus;
 use App\Enums\RefundStatus;
+use App\Enums\RelocationStatus;
 use App\Enums\SettlementStatus;
+use App\Models\CustomerProtectionCase;
 use App\Models\PartnerSettlementItem;
 use App\Models\Reservation;
 use App\Models\ReservationPayment;
 use App\Models\ReservationRefund;
+use App\Models\ReservationRelocation;
 use App\Services\Financial\FinancialLedgerService;
 use App\Services\Notifications\NotificationDispatcher;
 use Carbon\CarbonImmutable;
@@ -172,6 +176,21 @@ class ReconcilePaymentRefund
                         ? CarbonImmutable::instance($locked->gateway_processed_at)
                         : CarbonImmutable::now(),
                 );
+            }
+
+            if ($status === RefundStatus::Processed && $locked->customer_protection_case_id !== null
+                && ReservationRelocation::query()->where('difference_refund_id', $locked->id)
+                    ->where('status', RelocationStatus::Accepted)
+                    ->where('customer_protection_case_id', $locked->customer_protection_case_id)
+                    ->exists()) {
+                CustomerProtectionCase::query()->whereKey($locked->customer_protection_case_id)
+                    ->where('status', CaseStatus::RefundReview)
+                    ->where('resolution_type', 'relocation_refund_pending')
+                    ->update([
+                        'status' => CaseStatus::Resolved,
+                        'resolution_type' => 'relocation_completed',
+                        'resolved_at' => now(),
+                    ]);
             }
 
             DB::afterCommit(fn () => $this->notify($locked));

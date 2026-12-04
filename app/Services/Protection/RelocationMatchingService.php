@@ -4,19 +4,27 @@ declare(strict_types=1);
 
 namespace App\Services\Protection;
 
+use App\Enums\CaseCategory;
+use App\Enums\OwnerStatus;
 use App\Enums\PropertyGenderPolicy;
 use App\Enums\PropertyOperationalStatus;
+use App\Enums\RelocationStatus;
+use App\Enums\ReservationQuantityBasis;
+use App\Enums\ReservationStatus;
+use App\Models\CustomerProtectionCase;
 use App\Models\Property;
 use App\Models\PropertyRoomType;
 use App\Models\Reservation;
 use App\Services\ReservationAvailabilityService;
-use App\Services\ReservationPricingService;
+use App\Services\StayTimingPolicy;
+use Carbon\CarbonImmutable;
+use Illuminate\Validation\ValidationException;
 
 class RelocationMatchingService
 {
     public function __construct(
         private readonly ReservationAvailabilityService $availability,
-        private readonly ReservationPricingService $pricing,
+        private readonly StayTimingPolicy $timing,
     ) {}
 
     /**
@@ -39,25 +47,14 @@ class RelocationMatchingService
             ->where('is_verified', true)
             ->where('booking_eligible', true)
             ->where('food_provided', true)
-            ->with(['city', 'category', 'roomTypes.rooms'])
+            ->with(['city', 'category', 'owner', 'roomTypes.rooms'])
             ->get();
 
         $alternatives = [];
 
         foreach ($candidateProperties as $property) {
             foreach ($property->roomTypes as $roomType) {
-                if (! $roomType->is_active) {
-                    continue;
-                }
-
-                // Check guest gender policy compatibility
-                if (! $this->isGenderEligible($roomType, $reservation->guest_gender)) {
-                    continue;
-                }
-
-                // Check guest composition compatibility
-                $allowedCompositions = array_map('strval', (array) $roomType->guest_composition_policy);
-                if (! in_array((string) $reservation->guest_composition, $allowedCompositions, true)) {
+                if (! $this->destinationEligible($reservation, $property, $roomType)) {
                     continue;
                 }
 
@@ -116,6 +113,56 @@ class RelocationMatchingService
         return $alternatives;
     }
 
+    public function assertSource(
+        Reservation $reservation,
+        ?CustomerProtectionCase $case,
+        ?CarbonImmutable $offeredAt = null,
+    ): void {
+        if ($case !== null && ($case->reservation_id !== $reservation->id
+            || $case->user_id !== $reservation->user_id || $case->status->isTerminal())) {
+            throw ValidationException::withMessages(['case' => 'Select an open protection case for this reservation.']);
+        }
+
+        $hostCancelled = $reservation->status === ReservationStatus::Cancelled
+            && $reservation->cancelled_by_owner_id !== null
+            && $reservation->cancelled_by_user_id === null
+            && $case?->category === CaseCategory::OwnerCancelled
+            && ($offeredAt === null || $reservation->cancelled_at?->lte($offeredAt) === true);
+        if ((! $hostCancelled && $reservation->status !== ReservationStatus::Confirmed)
+            || $reservation->is_relocated_replacement
+            || $reservation->relocations()->where('status', RelocationStatus::Accepted)->exists()
+            || $reservation->checkout_date->toDateString() <= CarbonImmutable::now($this->timing->timezone())->toDateString()) {
+            throw ValidationException::withMessages(['reservation' => 'This reservation is no longer eligible for relocation.']);
+        }
+    }
+
+    public function destinationEligible(Reservation $source, Property $property, PropertyRoomType $roomType): bool
+    {
+        $source->loadMissing('property');
+        $property->loadMissing(['owner', 'city', 'category']);
+
+        $quantityBasis = $roomType->pricingBasis() === 'per_guest'
+            ? ReservationQuantityBasis::GuestPlaces
+            : ReservationQuantityBasis::PrivateRooms;
+        $capacity = $quantityBasis === ReservationQuantityBasis::GuestPlaces
+            ? $source->quantity
+            : $source->quantity * $roomType->max_guests_per_room;
+
+        return $property->id !== $source->property_id
+            && $property->city_id === $source->property?->city_id
+            && $roomType->property_id === $property->id
+            && $property->status === PropertyOperationalStatus::Active
+            && $property->is_verified && $property->booking_eligible && $property->food_provided
+            && $property->city?->is_active && $property->category?->is_active
+            && $property->owner?->status === OwnerStatus::Active
+            && $property->owner->hasVerifiedEmail()
+            && $roomType->is_active
+            && $source->quantity_basis === $quantityBasis
+            && $source->guest_count <= $capacity
+            && $this->isGenderEligible($roomType, $source->guest_gender)
+            && in_array($source->guest_composition, (array) $roomType->guest_composition_policy, true);
+    }
+
     private function isGenderEligible(PropertyRoomType $roomType, string $gender): bool
     {
         $policy = $roomType->gender_policy instanceof PropertyGenderPolicy
@@ -129,7 +176,7 @@ class RelocationMatchingService
         };
     }
 
-    private function calculateStayPrice(
+    public function calculateStayPrice(
         PropertyRoomType $roomType,
         string $durationType,
         int $durationQuantity,

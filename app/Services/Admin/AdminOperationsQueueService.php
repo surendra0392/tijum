@@ -39,15 +39,15 @@ class AdminOperationsQueueService
     /**
      * @return array<string, mixed>
      */
-    public function getQueues(): array
+    public function getQueues(bool $canViewFinance = true, bool $canViewPayments = true): array
     {
         return [
             'partner_onboarding' => $this->getPartnerOnboardingQueue(),
             'property_approval' => $this->getPropertyApprovalQueue(),
             'reservation_operations' => $this->getReservationOperationsQueue(),
             'customer_protection' => $this->getCustomerProtectionQueue(),
-            'payment_operations' => $this->getPaymentOperationsQueue(),
-            'financial_operations' => $this->getFinancialOperationsQueue(),
+            'payment_operations' => $canViewPayments ? $this->getPaymentOperationsQueue() : [],
+            'financial_operations' => $canViewFinance ? $this->getFinancialOperationsQueue() : [],
             'review_moderation' => $this->getReviewModerationQueue(),
         ];
     }

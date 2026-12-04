@@ -7,6 +7,7 @@ namespace App\Services\Notifications\Channels;
 use App\Enums\NotificationDeliveryStatus;
 use App\Models\NotificationDelivery;
 use App\Models\WebPushSubscription;
+use App\Support\WebPushEndpoint;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -84,6 +85,13 @@ class WebPushChannel
         $lastError = null;
 
         foreach ($subscriptions as $subscription) {
+            if (! WebPushEndpoint::isAllowed($subscription->endpoint)) {
+                $subscription->markRevoked();
+                $lastError = 'Subscription push service is unsupported.';
+
+                continue;
+            }
+
             try {
                 $encryptedBody = $this->encryptPayload(
                     $payloadJson,
@@ -94,6 +102,7 @@ class WebPushChannel
                 $jwt = $this->buildVapidJwt($subscription->endpoint, $subject, $publicKey, $privateKey);
 
                 $response = Http::timeout(8)
+                    ->withoutRedirecting()
                     ->withHeaders([
                         'Authorization' => "vapid t={$jwt}, k={$publicKey}",
                         'Content-Encoding' => 'aes128gcm',

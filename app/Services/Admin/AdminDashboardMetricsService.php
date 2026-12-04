@@ -74,8 +74,8 @@ class AdminDashboardMetricsService
                 'This Month',
             ],
             'previous_month' => [
-                $now->subMonth()->startOfMonth(),
-                $now->subMonth()->endOfMonth(),
+                $now->subMonthNoOverflow()->startOfMonth(),
+                $now->subMonthNoOverflow()->endOfMonth(),
                 'Previous Month',
             ],
             'custom' => [
@@ -113,6 +113,7 @@ class AdminDashboardMetricsService
         ?int $categoryId = null,
         ?string $customFrom = null,
         ?string $customTo = null,
+        bool $canViewFinance = true,
     ): array {
         [$periodStart, $periodEnd, $rangeLabel] = $this->resolveDateRange($range, $customFrom, $customTo);
 
@@ -130,12 +131,12 @@ class AdminDashboardMetricsService
             ],
             'marketplace_overview' => $this->getMarketplaceOverview($cityId, $categoryId),
             'reservation_metrics' => $this->getReservationMetrics($periodStart, $periodEnd, $cityId, $categoryId),
-            'payment_metrics' => $this->getPaymentMetrics($periodStart, $periodEnd, $cityId, $categoryId),
-            'revenue_breakdown' => $this->getRevenueBreakdown($periodStart, $periodEnd, $cityId, $categoryId),
+            'payment_metrics' => ! $canViewFinance ? null : $this->getPaymentMetrics($periodStart, $periodEnd, $cityId, $categoryId),
+            'revenue_breakdown' => ! $canViewFinance ? null : $this->getRevenueBreakdown($periodStart, $periodEnd, $cityId, $categoryId),
             'customer_protection_metrics' => $this->getCustomerProtectionMetrics($periodStart, $periodEnd, $cityId),
-            'financial_operations' => $this->getFinancialOperationsMetrics($periodStart, $periodEnd),
-            'trends' => $this->getPerformanceTrends($periodStart, $periodEnd, $cityId, $categoryId),
-            'city_distribution' => $this->getCityDistribution($periodStart, $periodEnd),
+            'financial_operations' => ! $canViewFinance ? null : $this->getFinancialOperationsMetrics($periodStart, $periodEnd),
+            'trends' => $this->getPerformanceTrends($periodStart, $periodEnd, $cityId, $categoryId, $canViewFinance),
+            'city_distribution' => $this->getCityDistribution($periodStart, $periodEnd, $canViewFinance),
         ];
     }
 
@@ -494,8 +495,13 @@ class AdminDashboardMetricsService
         CarbonImmutable $end,
         ?int $cityId = null,
         ?int $categoryId = null,
+        bool $canViewFinance = true,
     ): array {
         $days = (int) $start->diffInDays($end) + 1;
+        if ($end->lessThan($start)) {
+            return [];
+        }
+
         $maxPoints = min($days, 31); // Limit to 31 points for readable charts
 
         $points = [];
@@ -524,7 +530,7 @@ class AdminDashboardMetricsService
                 })
                 ->count();
 
-            $payments = (int) (ReservationPayment::query()
+            $payments = ! $canViewFinance ? 0 : (int) (ReservationPayment::query()
                 ->where('status', PaymentStatus::Captured)
                 ->whereBetween('captured_at', [$cursorUtc, $nextUtc])
                 ->when($cityId !== null || $categoryId !== null, function (Builder $q) use ($cityId, $categoryId): void {
@@ -539,7 +545,7 @@ class AdminDashboardMetricsService
                 })
                 ->sum('amount_minor') ?? 0);
 
-            $commission = (int) (Reservation::query()
+            $commission = ! $canViewFinance ? 0 : (int) (Reservation::query()
                 ->whereBetween('created_at', [$cursorUtc, $nextUtc])
                 ->where('status', ReservationStatus::Confirmed)
                 ->when($cityId !== null || $categoryId !== null, function (Builder $q) use ($cityId, $categoryId): void {
@@ -573,7 +579,7 @@ class AdminDashboardMetricsService
      *
      * @return list<array{city_id: int, city_name: string, active_properties: int, bookings_count: int, payments_amount_minor: int}>
      */
-    public function getCityDistribution(CarbonImmutable $start, CarbonImmutable $end): array
+    public function getCityDistribution(CarbonImmutable $start, CarbonImmutable $end, bool $canViewFinance = true): array
     {
         $startUtc = $start->utc();
         $cities = City::query()->orderBy('name')->get();
@@ -593,7 +599,7 @@ class AdminDashboardMetricsService
 
             $bookingsCount = (clone $resQuery)->count();
 
-            $payments = (int) (ReservationPayment::query()
+            $payments = ! $canViewFinance ? 0 : (int) (ReservationPayment::query()
                 ->where('status', PaymentStatus::Captured)
                 ->whereBetween('captured_at', [$startUtc, $end])
                 ->whereHas('reservation.property', fn (Builder $q) => $q->where('city_id', $city->id))

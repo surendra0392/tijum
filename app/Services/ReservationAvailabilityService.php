@@ -9,16 +9,22 @@ use App\Enums\PropertyAvailabilityBlockStatus;
 use App\Enums\PropertyRoomStatus;
 use App\Enums\ReservationStatus;
 use App\Models\Property;
+use App\Models\PropertyAvailabilityBlock;
 use App\Models\PropertyRoom;
 use App\Models\PropertyRoomType;
 use App\Models\Reservation;
 use App\Models\ReservationRoomAllocation;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Derives bookable capacity from active physical rooms only and measures it
  * against consuming (pending/confirmed) reservations over half-open stays.
+ */
+/**
+ * @phpstan-type SearchInventory array{Collection<int, PropertyAvailabilityBlock>, Collection<int, PropertyAvailabilityBlock>, Collection<int, PropertyRoom>, Collection<int, Reservation>}
  */
 class ReservationAvailabilityService
 {
@@ -55,6 +61,7 @@ class ReservationAvailabilityService
     }
 
     /**
+     * @param  SearchInventory|null  $searchInventory
      * @return array{
      *     dates: array<string, array{capacity: int, occupied: int, remaining: int}>,
      *     capacity: int,
@@ -70,6 +77,7 @@ class ReservationAvailabilityService
         string $checkoutDate,
         int $requestedQuantity,
         ?int $excludingReservationId = null,
+        ?array $searchInventory = null,
     ): array {
         $checkIn = CarbonImmutable::parse($checkInDate, $this->timing->timezone())->startOfDay();
         $checkout = CarbonImmutable::parse($checkoutDate, $this->timing->timezone())->startOfDay();
@@ -85,34 +93,38 @@ class ReservationAvailabilityService
             ];
         }
 
-        $roomType->loadMissing('property');
-        $propertyBlocks = $roomType->property->availabilityBlocks()
-            ->where('scope', PropertyAvailabilityBlockScope::Property->value)
-            ->where('status', PropertyAvailabilityBlockStatus::Active->value)
-            ->whereDate('start_date', '<', $checkout->toDateString())
-            ->whereDate('end_date', '>=', $checkIn->toDateString())
-            ->get();
-        $roomTypeBlocks = $roomType->availabilityBlocks()
-            ->where('scope', PropertyAvailabilityBlockScope::RoomType->value)
-            ->where('status', PropertyAvailabilityBlockStatus::Active->value)
-            ->whereDate('start_date', '<', $checkout->toDateString())
-            ->whereDate('end_date', '>=', $checkIn->toDateString())
-            ->get();
-        $rooms = $roomType->rooms()
-            ->where('operational_status', PropertyRoomStatus::Active->value)
-            ->with(['availabilityBlocks' => function ($query) use ($checkIn, $checkout): void {
-                $query->where('scope', PropertyAvailabilityBlockScope::Room->value)
-                    ->where('status', PropertyAvailabilityBlockStatus::Active->value)
-                    ->whereDate('start_date', '<', $checkout->toDateString())
-                    ->whereDate('end_date', '>=', $checkIn->toDateString());
-            }])
-            ->get();
-        $reservations = $this->consumingOverlapping(
-            $roomType,
-            $checkIn->toDateString(),
-            $checkout->toDateString(),
-        )->when($excludingReservationId !== null, fn (Builder $query) => $query->whereKeyNot($excludingReservationId))
-            ->get(['check_in_date', 'checkout_date', 'quantity']);
+        if ($searchInventory !== null && $excludingReservationId === null) {
+            [$propertyBlocks, $roomTypeBlocks, $rooms, $reservations] = $searchInventory;
+        } else {
+            $roomType->loadMissing('property');
+            $propertyBlocks = $roomType->property->availabilityBlocks()
+                ->where('scope', PropertyAvailabilityBlockScope::Property->value)
+                ->where('status', PropertyAvailabilityBlockStatus::Active->value)
+                ->whereDate('start_date', '<', $checkout->toDateString())
+                ->whereDate('end_date', '>=', $checkIn->toDateString())
+                ->get();
+            $roomTypeBlocks = $roomType->availabilityBlocks()
+                ->where('scope', PropertyAvailabilityBlockScope::RoomType->value)
+                ->where('status', PropertyAvailabilityBlockStatus::Active->value)
+                ->whereDate('start_date', '<', $checkout->toDateString())
+                ->whereDate('end_date', '>=', $checkIn->toDateString())
+                ->get();
+            $rooms = $roomType->rooms()
+                ->where('operational_status', PropertyRoomStatus::Active->value)
+                ->with(['availabilityBlocks' => function ($query) use ($checkIn, $checkout): void {
+                    $query->where('scope', PropertyAvailabilityBlockScope::Room->value)
+                        ->where('status', PropertyAvailabilityBlockStatus::Active->value)
+                        ->whereDate('start_date', '<', $checkout->toDateString())
+                        ->whereDate('end_date', '>=', $checkIn->toDateString());
+                }])
+                ->get();
+            $reservations = $this->consumingOverlapping(
+                $roomType,
+                $checkIn->toDateString(),
+                $checkout->toDateString(),
+            )->when($excludingReservationId !== null, fn (Builder $query) => $query->whereKeyNot($excludingReservationId))
+                ->get(['check_in_date', 'checkout_date', 'quantity']);
+        }
 
         $dates = [];
         $minimumRemaining = null;
@@ -169,6 +181,48 @@ class ReservationAvailabilityService
     }
 
     /**
+     * @param  Collection<int, PropertyRoomType>  $roomTypes
+     * @return array<int, SearchInventory>
+     */
+    public function loadSearchInventory(Collection $roomTypes, string $checkIn, string $checkout): array
+    {
+        if ($roomTypes->isEmpty()) {
+            return [];
+        }
+
+        $typeIds = $roomTypes->pluck('id');
+        $propertyIds = $roomTypes->pluck('property_id')->unique();
+        $blocks = PropertyAvailabilityBlock::query()
+            ->whereIn('property_id', $propertyIds)
+            ->where('status', PropertyAvailabilityBlockStatus::Active)
+            ->whereDate('start_date', '<', $checkout)
+            ->whereDate('end_date', '>=', $checkIn)
+            ->get();
+        $propertyBlocks = $blocks->where('scope', PropertyAvailabilityBlockScope::Property)->groupBy('property_id');
+        $typeBlocks = $blocks->where('scope', PropertyAvailabilityBlockScope::RoomType)->groupBy('property_room_type_id');
+        $roomBlocks = $blocks->where('scope', PropertyAvailabilityBlockScope::Room)->groupBy('property_room_id');
+        $rooms = PropertyRoom::query()->whereIn('property_room_type_id', $typeIds)
+            ->where('operational_status', PropertyRoomStatus::Active)->get();
+        foreach ($rooms as $room) {
+            $room->setRelation('availabilityBlocks', $roomBlocks->get($room->id, collect()));
+        }
+        $roomsByType = $rooms->groupBy('property_room_type_id');
+        $reservations = Reservation::query()->whereIn('property_room_type_id', $typeIds)
+            ->consuming()->overlapping($checkIn, $checkout)
+            ->get(['property_room_type_id', 'check_in_date', 'checkout_date', 'quantity'])
+            ->groupBy('property_room_type_id');
+
+        return $roomTypes->mapWithKeys(fn (PropertyRoomType $type): array => [
+            $type->id => [
+                $propertyBlocks->get($type->property_id, collect()),
+                $typeBlocks->get($type->id, collect()),
+                $roomsByType->get($type->id, collect()),
+                $reservations->get($type->id, collect()),
+            ],
+        ])->all();
+    }
+
+    /**
      * Consuming reservations for a room type overlapping a stay interval.
      *
      * @return Builder<Reservation>
@@ -207,6 +261,28 @@ class ReservationAvailabilityService
         }
 
         return $query->exists();
+    }
+
+    public function assertRoomCanBeRemovedFromInventory(PropertyRoom $room): void
+    {
+        $today = CarbonImmutable::now($this->timing->timezone())->startOfDay();
+        $lastCheckout = Reservation::query()
+            ->where('property_room_type_id', $room->property_room_type_id)
+            ->consuming()
+            ->max('checkout_date');
+
+        if ($lastCheckout === null) {
+            return;
+        }
+
+        $lastOccupiedDate = CarbonImmutable::parse($lastCheckout, $this->timing->timezone())->subDay();
+
+        if ($lastOccupiedDate->gte($today)
+            && ! $this->roomExclusionCoversOccupancy($room, $today->toDateString(), $lastOccupiedDate->toDateString())) {
+            throw ValidationException::withMessages([
+                'room' => 'Cannot remove this room from inventory: remaining capacity or room allocations would not cover existing reservations.',
+            ]);
+        }
     }
 
     /**

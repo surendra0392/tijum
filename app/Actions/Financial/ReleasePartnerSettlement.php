@@ -221,7 +221,11 @@ class ReleasePartnerSettlement
                 }
 
                 $payment = $payments->get($item->reservation_payment_id);
-                if ($payment === null || $payment->gateway !== 'razorpay' || $payment->currency !== 'INR' || blank($payment->gateway_payment_id)) {
+                $fundingReservationId = $reservation->is_relocated_replacement
+                    ? $reservation->original_reservation_id
+                    : $reservation->id;
+                if ($payment === null
+                    || $payment->reservation_id !== $fundingReservationId || $payment->gateway !== 'razorpay' || $payment->currency !== 'INR' || blank($payment->gateway_payment_id)) {
                     throw ValidationException::withMessages(['settlement' => "Payment for reservation {$item->reservation_id} is missing an eligible INR Razorpay payment reference."]);
                 }
 

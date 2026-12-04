@@ -36,7 +36,7 @@ class OwnerRelocationController extends Controller
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if ($locked->status !== RelocationStatus::Draft || $locked->isExpired()) {
+            if ($locked->status !== RelocationStatus::Draft || $locked->offer_expires_at->isPast()) {
                 throw ValidationException::withMessages([
                     'decision' => 'This relocation request is no longer pending host confirmation or has expired.',
                 ]);

@@ -13,6 +13,7 @@ use App\Services\Admin\AdminDashboardMetricsService;
 use App\Services\Admin\AdminOperationsQueueService;
 use App\Services\Admin\AdminSystemHealthService;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -30,11 +31,21 @@ class DashboardController extends Controller
         /** @var Admin $admin */
         $admin = $request->user('admin');
 
-        $range = (string) $request->query('range', 'last_30_days');
+        $validated = $request->validate([
+            'range' => ['sometimes', 'in:today,last_7_days,last_30_days,this_month,previous_month,custom'],
+            'city_id' => ['nullable', 'integer'],
+            'category_id' => ['nullable', 'integer'],
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d'],
+        ]);
+        $range = $validated['range'] ?? 'last_30_days';
         $cityId = $request->filled('city_id') ? (int) $request->query('city_id') : null;
         $categoryId = $request->filled('category_id') ? (int) $request->query('category_id') : null;
-        $customFrom = $request->query('from') ? (string) $request->query('from') : null;
-        $customTo = $request->query('to') ? (string) $request->query('to') : null;
+        $customFrom = $validated['from'] ?? null;
+        $customTo = $validated['to'] ?? null;
+        if ($range === 'custom' && $customFrom !== null && $customTo !== null && $customFrom > $customTo) {
+            throw ValidationException::withMessages(['to' => 'Choose an end date on or after the start date.']);
+        }
 
         // Permissions
         $canViewFinance = $admin->hasPermission('*') || $admin->hasPermission('settlements.view') || $admin->hasPermission('partners.financial.view');
@@ -51,21 +62,11 @@ class DashboardController extends Controller
             categoryId: $categoryId,
             customFrom: $customFrom,
             customTo: $customTo,
+            canViewFinance: $canViewFinance,
         );
 
-        // Sanitize financial metrics if admin is not authorized to view finance
-        if (! $canViewFinance) {
-            $metrics['revenue_breakdown'] = null;
-            $metrics['payment_metrics'] = null;
-            $metrics['financial_operations'] = null;
-        }
-
         // Operational queues
-        $queues = $this->queueService->getQueues();
-        if (! $canViewFinance) {
-            $queues['financial_operations'] = [];
-            $queues['payment_operations'] = [];
-        }
+        $queues = $this->queueService->getQueues($canViewFinance, $canViewFinance && $admin->hasPermission('payments.view'));
         if (! $canViewOperations && ! $canViewPartners) {
             $queues['partner_onboarding'] = [];
             $queues['property_approval'] = [];
@@ -78,7 +79,7 @@ class DashboardController extends Controller
         }
 
         // Activity feed & System health
-        $activities = $this->activityFeedService->getRecentActivities(20);
+        $activities = $this->activityFeedService->getRecentActivities(20, $canViewFinance, $canViewReservations, $canViewProtection, $canViewPartners, $admin->hasPermission('reviews.view'));
         $systemHealth = $this->healthService->getHealthSummary();
 
         // Reference lists for filter controls

@@ -10,10 +10,7 @@ use App\Models\Owner;
 use App\Models\Property;
 use App\Models\PropertyRoom;
 use App\Models\PropertyVerificationEvent;
-use App\Models\Reservation;
 use App\Services\ReservationAvailabilityService;
-use App\Services\StayTimingPolicy;
-use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -21,7 +18,6 @@ class UpdatePropertyRoomOperationalStatus
 {
     public function __construct(
         private readonly ReservationAvailabilityService $availability,
-        private readonly StayTimingPolicy $timing,
     ) {}
 
     public function execute(
@@ -56,22 +52,7 @@ class UpdatePropertyRoomOperationalStatus
                 ->firstOrFail();
 
             if ($targetStatus !== PropertyRoomStatus::Active) {
-                $today = CarbonImmutable::now($this->timing->timezone())->toDateString();
-                $lastCheckout = Reservation::query()->where('property_room_type_id', $lockedRoom->property_room_type_id)
-                    ->consuming()
-                    ->max('checkout_date');
-
-                if ($lastCheckout !== null && CarbonImmutable::parse($lastCheckout)->greaterThan($today)) {
-                    $lastOccupiedDate = CarbonImmutable::parse($lastCheckout, $this->timing->timezone())
-                        ->subDay()
-                        ->toDateString();
-
-                    if (! $this->availability->roomExclusionCoversOccupancy($lockedRoom, $today, $lastOccupiedDate)) {
-                        throw ValidationException::withMessages([
-                            'room' => 'Cannot deactivate this room: remaining capacity would not cover pending or confirmed reservations.',
-                        ]);
-                    }
-                }
+                $this->availability->assertRoomCanBeRemovedFromInventory($lockedRoom);
             }
 
             $previous = $lockedRoom->operational_status;

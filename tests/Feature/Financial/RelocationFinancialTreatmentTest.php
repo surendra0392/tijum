@@ -57,6 +57,43 @@ class RelocationFinancialTreatmentTest extends TestCase
         $this->assertCount(0, $eligible);
     }
 
+    public function test_replacement_settlement_uses_original_capture(): void
+    {
+        $originalHost = $this->createActiveOwner();
+        $destinationHost = $this->createActiveOwner();
+        $originalProperty = $this->createBookableProperty($originalHost);
+        $destinationProperty = $this->createBookableProperty($destinationHost);
+        $customer = $this->createCustomerUser();
+
+        $original = Reservation::factory()->create([
+            'user_id' => $customer->id,
+            'property_id' => $originalProperty->id,
+            'property_room_type_id' => $this->createBookableRoomType($originalProperty)->id,
+            'status' => ReservationStatus::Cancelled,
+            'total_amount_minor' => 100000,
+        ]);
+        $payment = $this->createCapturedPayment($original);
+        $replacement = Reservation::factory()->create([
+            'user_id' => $customer->id,
+            'property_id' => $destinationProperty->id,
+            'property_room_type_id' => $this->createBookableRoomType($destinationProperty)->id,
+            'status' => ReservationStatus::Confirmed,
+            'original_reservation_id' => $original->id,
+            'is_relocated_replacement' => true,
+            'check_in_date' => now()->subDays(5),
+            'checkout_date' => now()->subDays(3),
+            'total_amount_minor' => 100000,
+        ]);
+
+        $service = app(SettlementCalculationService::class);
+        $this->assertTrue($service->getEligibleReservations($originalHost)->isEmpty());
+        $eligible = $service->getEligibleReservations($destinationHost);
+        $this->assertSame([$replacement->id], $eligible->modelKeys());
+        $summary = $service->calculateSettlementSummary($destinationHost, $eligible, CarbonImmutable::now());
+        $this->assertSame($payment->id, $summary['items'][0]['reservation_payment_id']);
+        $this->assertFalse($summary['funding_review_required']);
+    }
+
     public function test_more_expensive_destination_records_platform_subsidy(): void
     {
         $admin = $this->createFinanceAdmin();

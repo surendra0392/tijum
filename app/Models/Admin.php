@@ -108,6 +108,11 @@ class Admin extends Authenticatable
         return $this->role->hasPermission($permission);
     }
 
+    public function canRefundPayments(): bool
+    {
+        return $this->hasPermission('refunds.manage') || $this->hasPermission('bookings.manage');
+    }
+
     /**
      * @return list<string>
      */

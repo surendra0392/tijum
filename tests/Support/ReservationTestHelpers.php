@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
+use App\Enums\PaymentStatus;
 use App\Enums\PropertyOperationalStatus;
 use App\Enums\PropertyRoomStatus;
 use App\Enums\PropertyRoomTypeMode;
@@ -14,6 +15,7 @@ use App\Models\Property;
 use App\Models\PropertyRoom;
 use App\Models\PropertyRoomType;
 use App\Models\Reservation;
+use App\Models\ReservationPayment;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Str;
@@ -21,6 +23,23 @@ use Illuminate\Support\Str;
 trait ReservationTestHelpers
 {
     use PropertyTestHelpers;
+
+    protected function createCapturedPayment(Reservation $reservation): ReservationPayment
+    {
+        $reference = (string) Str::lower(Str::random(24));
+
+        return $reservation->payments()->create([
+            'user_id' => $reservation->user_id,
+            'gateway' => 'razorpay',
+            'gateway_order_id' => 'order_'.$reference,
+            'gateway_payment_id' => 'pay_'.$reference,
+            'idempotency_key' => $reference,
+            'amount_minor' => $reservation->total_amount_minor,
+            'currency' => $reservation->currency_code,
+            'status' => PaymentStatus::Captured,
+            'captured_at' => now(),
+        ]);
+    }
 
     protected function createBookableProperty(Owner $owner, bool $foodProvided = true): Property
     {

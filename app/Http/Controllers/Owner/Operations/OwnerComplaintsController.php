@@ -7,12 +7,14 @@ namespace App\Http\Controllers\Owner\Operations;
 use App\Actions\Protection\AddCaseMessage;
 use App\Enums\CaseCategory;
 use App\Enums\CaseStatus;
+use App\Enums\RelocationStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Protection\AddCaseMessageRequest;
 use App\Models\CustomerProtectionCase;
 use App\Models\CustomerProtectionCaseMessage;
 use App\Models\Owner;
 use App\Models\Property;
+use App\Models\ReservationRelocation;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -130,6 +132,21 @@ class OwnerComplaintsController extends Controller
                 'search' => $search,
             ],
             'stats' => $stats,
+            'relocationRequests' => ReservationRelocation::query()
+                ->where('destination_owner_id', $owner->id)
+                ->where('status', RelocationStatus::Draft)
+                ->where('offer_expires_at', '>', now())
+                ->with(['destinationProperty', 'destinationRoomType'])
+                ->orderBy('offer_expires_at')
+                ->get()
+                ->map(fn (ReservationRelocation $offer): array => [
+                    'id' => $offer->id,
+                    'property' => $offer->destinationProperty->name,
+                    'roomType' => $offer->destinationRoomType->name,
+                    'start' => $offer->offered_check_in_date->toDateString(),
+                    'end' => $offer->offered_checkout_date->toDateString(),
+                    'quantity' => $offer->offered_quantity,
+                ]),
         ]);
     }
 

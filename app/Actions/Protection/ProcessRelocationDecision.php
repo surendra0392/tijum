@@ -8,13 +8,16 @@ use App\Actions\Financial\RecordRelocationSubsidy;
 use App\Actions\Payments\InitiateAdminRefund;
 use App\Enums\CaseStatus;
 use App\Enums\PaymentStatus;
+use App\Enums\RefundStatus;
 use App\Enums\RelocationStatus;
 use App\Enums\ReservationStatus;
 use App\Models\Admin;
+use App\Models\CustomerProtectionCase;
 use App\Models\Reservation;
 use App\Models\ReservationPayment;
 use App\Models\ReservationRelocation;
 use App\Models\User;
+use App\Services\Protection\RelocationMatchingService;
 use App\Services\ReservationAvailabilityService;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -34,12 +37,6 @@ class ProcessRelocationDecision
         User $user,
         string $decision, // 'accepted' or 'declined'
     ): ReservationRelocation {
-        if ($relocation->sourceReservation->user_id !== $user->id) {
-            throw ValidationException::withMessages([
-                'relocation' => 'You are not authorised to respond to this relocation offer.',
-            ]);
-        }
-
         if (! in_array($decision, ['accepted', 'declined'], true)) {
             throw ValidationException::withMessages([
                 'decision' => 'Decision must be either accepted or declined.',
@@ -52,18 +49,10 @@ class ProcessRelocationDecision
             ]);
         }
 
-        if ($relocation->isExpired()) {
-            $relocation->forceFill(['status' => RelocationStatus::Expired])->save();
-
-            throw ValidationException::withMessages([
-                'relocation' => 'This relocation offer has expired. Our team will coordinate your refund review.',
-            ]);
-        }
-
         $now = CarbonImmutable::now();
         $capacityUnavailable = false;
 
-        $result = DB::transaction(function () use ($relocation, $decision, $now, &$capacityUnavailable): ReservationRelocation {
+        $result = DB::transaction(function () use ($relocation, $user, $decision, $now, &$capacityUnavailable): ReservationRelocation {
             $lockedRelocation = ReservationRelocation::query()->whereKey($relocation->id)->lockForUpdate()->firstOrFail();
 
             if ($lockedRelocation->status !== RelocationStatus::Offered) {
@@ -72,13 +61,26 @@ class ProcessRelocationDecision
                 ]);
             }
 
+            $source = Reservation::query()->whereKey($lockedRelocation->source_reservation_id)->lockForUpdate()->firstOrFail();
+            if ($source->user_id !== $user->id) {
+                throw ValidationException::withMessages(['relocation' => 'You are not authorised to respond to this relocation offer.']);
+            }
+
+            $case = $lockedRelocation->customer_protection_case_id !== null
+                ? CustomerProtectionCase::query()->whereKey($lockedRelocation->customer_protection_case_id)->lockForUpdate()->firstOrFail()
+                : null;
+            $lockedRelocation->setRelation('case', $case);
+            $matching = app(RelocationMatchingService::class);
+            $matching->assertSource($source, $case, $lockedRelocation->created_at->toImmutable());
+
             if ($lockedRelocation->isExpired()) {
                 $lockedRelocation->forceFill(['status' => RelocationStatus::Expired])->save();
+                $source->forceFill(['requires_refund_review' => true])->save();
+                $case?->forceFill(['status' => CaseStatus::RefundReview])->save();
 
                 return $lockedRelocation;
             }
 
-            $source = Reservation::query()->whereKey($lockedRelocation->source_reservation_id)->lockForUpdate()->firstOrFail();
             $destinationProperty = $lockedRelocation->destinationProperty()->lockForUpdate()->firstOrFail();
             $destinationRoomType = $lockedRelocation->destinationRoomType()->lockForUpdate()->firstOrFail();
 
@@ -111,7 +113,14 @@ class ProcessRelocationDecision
                 $source->quantity,
             );
 
-            if (! $capacity['available']) {
+            if ($source->quantity !== $lockedRelocation->offered_quantity
+                || ! $source->check_in_date->isSameDay($lockedRelocation->offered_check_in_date)
+                || ! $source->checkout_date->isSameDay($lockedRelocation->offered_checkout_date)
+                || ! $matching->destinationEligible($source, $destinationProperty, $destinationRoomType)
+                || $destinationProperty->owner_id !== $lockedRelocation->destination_owner_id
+                || ! $capacity['available']) {
+                $source->forceFill(['requires_refund_review' => true])->save();
+                $case?->forceFill(['status' => CaseStatus::RefundReview])->save();
                 $lockedRelocation->forceFill([
                     'status' => RelocationStatus::Cancelled,
                     'admin_notes' => 'Alternative capacity became unavailable prior to customer acceptance.',
@@ -190,9 +199,11 @@ class ProcessRelocationDecision
             ])->save();
 
             // 5. If alternative is cheaper, trigger difference refund if an action is available and payment exists
+            $refundNeedsReview = false;
             if ($lockedRelocation->price_difference_minor > 0) {
+                $refundNeedsReview = true;
                 /** @var ReservationPayment|null $capturedPayment */
-                $capturedPayment = $source->payments()->where('status', PaymentStatus::Captured)->first();
+                $capturedPayment = $source->payments()->whereIn('status', [PaymentStatus::Captured, PaymentStatus::PartiallyRefunded])->first();
                 if ($capturedPayment !== null && $this->refundAction !== null) {
                     $systemAdmin = Admin::query()->where('is_active', true)->where('role', 'super_admin')->first();
                     if ($systemAdmin !== null) {
@@ -206,6 +217,7 @@ class ProcessRelocationDecision
                                 $lockedRelocation->customer_protection_case_id,
                             );
                             $lockedRelocation->forceFill(['difference_refund_id' => $refund->id])->save();
+                            $refundNeedsReview = $refund->status !== RefundStatus::Processed;
                         } catch (\Throwable $e) {
                             Log::error('Relocation price difference refund failed and requires admin follow-up: '.$e->getMessage(), [
                                 'exception' => $e,
@@ -226,20 +238,25 @@ class ProcessRelocationDecision
                         case: $lockedRelocation->case,
                     );
                 } catch (\Throwable $e) {
-                    Log::error('Relocation subsidy recording failed and requires finance review: '.$e->getMessage(), [
+                    Log::error('Relocation subsidy recording failed: '.$e->getMessage(), [
                         'exception' => $e,
                         'relocation_id' => $lockedRelocation->id,
                         'replacement_reservation_id' => $replacement->id,
                     ]);
+                    throw $e;
                 }
+            }
+
+            if ($refundNeedsReview) {
+                $source->forceFill(['requires_refund_review' => true])->save();
             }
 
             // 6. Update linked protection case
             if ($lockedRelocation->case !== null) {
                 $lockedRelocation->case->forceFill([
-                    'status' => CaseStatus::Resolved,
-                    'resolved_at' => $now,
-                    'resolution_type' => 'relocation_completed',
+                    'status' => $refundNeedsReview ? CaseStatus::RefundReview : CaseStatus::Resolved,
+                    'resolved_at' => $refundNeedsReview ? null : $now,
+                    'resolution_type' => $refundNeedsReview ? 'relocation_refund_pending' : 'relocation_completed',
                     'resolution_summary' => "Customer accepted relocation to {$destinationProperty->name} ({$replacement->booking_reference}).",
                 ])->save();
             }

@@ -16,6 +16,10 @@ class AdminSeeder extends Seeder
      */
     public function run(): void
     {
+        if (! app()->environment(['local', 'testing'])) {
+            return;
+        }
+
         $admins = [
             [
                 'name' => 'TIJUM Super Administrator',
@@ -50,7 +54,7 @@ class AdminSeeder extends Seeder
         ];
 
         foreach ($admins as $adminData) {
-            Admin::query()->updateOrCreate(
+            Admin::query()->firstOrCreate(
                 ['email' => $adminData['email']],
                 [
                     'name' => $adminData['name'],

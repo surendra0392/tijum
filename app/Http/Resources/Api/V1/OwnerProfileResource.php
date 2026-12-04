@@ -28,6 +28,7 @@ class OwnerProfileResource extends JsonResource
             'status_label' => $this->status->label(),
             'is_verified' => $this->hasVerifiedEmail(),
             'can_sign_in' => $this->canSignIn(),
+            'can_publish_properties' => $this->canPublishProperties(),
             'account_type' => 'partner',
             'created_at' => $this->created_at?->toIso8601String(),
         ];

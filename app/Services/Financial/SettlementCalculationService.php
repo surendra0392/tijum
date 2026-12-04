@@ -48,14 +48,25 @@ class SettlementCalculationService
             ->where('requires_refund_review', false)
             ->where(function (Builder $query): void {
                 $query->whereHas('payments', function (Builder $payQuery): void {
-                    $payQuery->whereIn('status', [
-                        PaymentStatus::Captured,
-                        PaymentStatus::PartiallyRefunded,
-                    ]);
+                    $payQuery->whereIn('status', [PaymentStatus::Captured, PaymentStatus::PartiallyRefunded]);
+                })->orWhere(function (Builder $relocated): void {
+                    $relocated->where('is_relocated_replacement', true)
+                        ->whereHas('originalReservation.payments', fn (Builder $payment) => $payment->whereIn('status', [
+                            PaymentStatus::Captured,
+                            PaymentStatus::PartiallyRefunded,
+                        ]));
                 })->orWhere(function (Builder $zeroPayQuery): void {
                     $zeroPayQuery->where('total_amount_minor', 0)
                         ->whereRaw('COALESCE(original_amount_minor, 0) > COALESCE(coupon_property_share_minor, 0)');
                 });
+            })
+            ->where(function (Builder $query): void {
+                $query->where('is_relocated_replacement', false)
+                    ->orWhereHas('originalReservation', function (Builder $source): void {
+                        $source->whereDoesntHave('refunds', fn (Builder $refunds) => $refunds->whereIn('status', [
+                            RefundStatus::Requested, RefundStatus::Approved, RefundStatus::Pending, RefundStatus::Processing, RefundStatus::Uncertain,
+                        ]))->whereDoesntHave('cases', fn (Builder $cases) => $cases->whereNotIn('status', [CaseStatus::Resolved, CaseStatus::Closed]));
+                    });
             })
             // Exclude already settled items
             ->whereDoesntHave('settlementItems', function (Builder $query): void {
@@ -82,7 +93,7 @@ class SettlementCalculationService
             ->whereDoesntHave('cases', function (Builder $query): void {
                 $query->whereNotIn('status', [CaseStatus::Resolved, CaseStatus::Closed]);
             })
-            ->with(['payments', 'refunds', 'cases', 'property'])
+            ->with(['payments', 'refunds', 'cases', 'property', 'originalReservation.payments.refunds'])
             ->get();
 
         // Filter by StayTimingPolicy standard checkout time (08:00 AM IST) + hold hours
@@ -198,7 +209,8 @@ class SettlementCalculationService
             $refundTotal += $completedRefunds;
 
             /** @var ReservationPayment|null $payment */
-            $payment = $reservation->payments->first(function (ReservationPayment $payment): bool {
+            $fundingReservation = $reservation->is_relocated_replacement ? $reservation->originalReservation : $reservation;
+            $payment = $fundingReservation?->payments->first(function (ReservationPayment $payment): bool {
                 return in_array($payment->status, [
                     PaymentStatus::Captured,
                     PaymentStatus::PartiallyRefunded,
@@ -208,7 +220,10 @@ class SettlementCalculationService
             $platformDiscountMinor = max(0, $bookingGross - $reservation->total_amount_minor);
             $platformDiscountTotal += $platformDiscountMinor;
 
-            $availablePaymentFunds = max(0, ($payment !== null ? $payment->amount_minor : 0) - $completedRefunds);
+            $fundingRefunds = $reservation->is_relocated_replacement
+                ? (int) $payment?->refunds->where('status', RefundStatus::Processed)->sum('amount_minor')
+                : $completedRefunds;
+            $availablePaymentFunds = max(0, ($payment->amount_minor ?? 0) - $fundingRefunds);
             $lineShortfall = $lineNet > 0 ? max(0, $lineNet - $availablePaymentFunds) : 0;
             $paymentFundingShortfallTotal += $lineShortfall;
 

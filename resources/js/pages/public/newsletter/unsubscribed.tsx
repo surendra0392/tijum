@@ -1,18 +1,25 @@
-import { Head, Link } from '@inertiajs/react';
+import { Form, Head, Link } from '@inertiajs/react';
 import { ArrowLeft, MailCheck, ShieldCheck } from 'lucide-react';
 import { ResponsiveContainer } from '@/components/shared/responsive-container';
 import { Button } from '@/components/ui/button';
 import { home } from '@/routes';
 import { search as publicSearch } from '@/routes/public';
+import { unsubscribe } from '@/routes/public/newsletter';
 
 interface Props {
     email: string;
+    unsubscribed: boolean;
+    token: string;
 }
 
-export default function NewsletterUnsubscribed({ email }: Props) {
+export default function NewsletterUnsubscribed({
+    email,
+    unsubscribed,
+    token,
+}: Props) {
     return (
         <>
-            <Head title="Unsubscribed — TIJUM Email Preferences" />
+            <Head title="TIJUM Email Preferences" />
 
             <section className="bg-tijum-cream py-16 sm:py-24">
                 <ResponsiveContainer width="narrow">
@@ -22,11 +29,15 @@ export default function NewsletterUnsubscribed({ email }: Props) {
                         </div>
 
                         <div className="space-y-2.5">
-                            <h1 className="font-heading text-2xl font-bold tracking-tight text-tijum-plum sm:text-3xl text-balance">
-                                You have been unsubscribed
+                            <h1 className="font-heading text-2xl font-bold tracking-tight text-balance text-tijum-plum sm:text-3xl">
+                                {unsubscribed
+                                    ? 'You have been unsubscribed'
+                                    : 'Unsubscribe from TIJUM emails?'}
                             </h1>
                             <p className="mx-auto max-w-md text-sm leading-relaxed text-tijum-lavender sm:text-base">
-                                We&apos;ve removed{' '}
+                                {unsubscribed
+                                    ? 'We have removed '
+                                    : 'Confirm to remove '}
                                 <strong className="font-heading text-tijum-plum">
                                     {email}
                                 </strong>{' '}
@@ -34,6 +45,16 @@ export default function NewsletterUnsubscribed({ email }: Props) {
                                 marketing emails.
                             </p>
                         </div>
+
+                        {!unsubscribed && (
+                            <Form {...unsubscribe.form.post(token)}>
+                                {({ processing }) => (
+                                    <Button type="submit" disabled={processing}>
+                                        Confirm unsubscribe
+                                    </Button>
+                                )}
+                            </Form>
+                        )}
 
                         {/* Transactional notice */}
                         <div className="flex items-start gap-3.5 rounded-[20px] border border-tijum-surface bg-tijum-cream/65 p-5 text-left">
@@ -57,7 +78,11 @@ export default function NewsletterUnsubscribed({ email }: Props) {
                         </div>
 
                         <div className="flex flex-col items-center justify-center gap-3 pt-2 sm:flex-row">
-                            <Button size="lg" className="w-full sm:w-auto" asChild>
+                            <Button
+                                size="lg"
+                                className="w-full sm:w-auto"
+                                asChild
+                            >
                                 <Link href={home()}>
                                     <ArrowLeft
                                         className="size-4"

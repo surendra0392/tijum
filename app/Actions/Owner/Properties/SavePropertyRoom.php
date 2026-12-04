@@ -12,11 +12,14 @@ use App\Models\PropertyRoom;
 use App\Models\PropertyRoomType;
 use App\Models\PropertyVerificationApplication;
 use App\Models\PropertyVerificationEvent;
+use App\Services\ReservationAvailabilityService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class SavePropertyRoom
 {
+    public function __construct(private readonly ReservationAvailabilityService $availability) {}
+
     /**
      * @param  array<string, mixed>  $attributes
      */
@@ -80,11 +83,14 @@ class SavePropertyRoom
                 ]);
             }
 
-            $effectiveType = $roomType->effectiveAttributes($activeApp instanceof PropertyVerificationApplication ? $activeApp : null);
-            $creatingOrChangingType = ! $existingRoom instanceof PropertyRoom
-                || $existingRoom->property_room_type_id !== $roomType->id;
+            $lockedRoom = $existingRoom instanceof PropertyRoom
+                ? $lockedProperty->rooms()->whereKey($existingRoom->id)->lockForUpdate()->firstOrFail()
+                : null;
 
-            if ($creatingOrChangingType && ! (bool) $effectiveType['is_active']) {
+            $effectiveType = $roomType->effectiveAttributes($activeApp instanceof PropertyVerificationApplication ? $activeApp : null);
+            $changingType = $lockedRoom !== null && $lockedRoom->property_room_type_id !== $roomType->id;
+
+            if (($lockedRoom === null || $changingType) && ! (bool) $effectiveType['is_active']) {
                 throw ValidationException::withMessages([
                     'property_room_type_id' => 'Inactive room types cannot accept new physical rooms.',
                 ]);
@@ -122,12 +128,10 @@ class SavePropertyRoom
                 ]);
             }
 
-            if ($existingRoom instanceof PropertyRoom) {
-                $lockedRoom = PropertyRoom::query()
-                    ->where('property_id', $lockedProperty->id)
-                    ->whereKey($existingRoom->id)
-                    ->lockForUpdate()
-                    ->firstOrFail();
+            if ($lockedRoom !== null) {
+                if ($changingType || ($lockedRoom->operational_status === PropertyRoomStatus::Active && $targetStatus !== PropertyRoomStatus::Active)) {
+                    $this->availability->assertRoomCanBeRemovedFromInventory($lockedRoom);
+                }
 
                 $lockedRoom->forceFill([
                     'property_room_type_id' => $roomType->id,

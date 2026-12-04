@@ -102,11 +102,10 @@ class AdminRelocationController extends Controller
         $admin = $request->user('admin');
         abort_unless($admin instanceof Admin, 401);
 
-        if (! in_array($relocation->status, [RelocationStatus::Draft, RelocationStatus::Offered], true)) {
-            abort(422, 'Only draft or active offered relocations can be cancelled.');
-        }
-
-        $relocation->forceFill(['status' => RelocationStatus::Cancelled])->save();
+        $cancelled = ReservationRelocation::query()->whereKey($relocation->id)
+            ->whereIn('status', [RelocationStatus::Draft, RelocationStatus::Offered])
+            ->update(['status' => RelocationStatus::Cancelled]);
+        abort_unless($cancelled === 1, 422, 'Only draft or active offered relocations can be cancelled.');
 
         return back()->with('status', 'Relocation offer cancelled.');
     }
