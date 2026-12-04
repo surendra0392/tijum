@@ -16,6 +16,8 @@ export function ReservationStatusBadge({ status, label }: Props) {
                 return 'emerald';
             case 'awaiting_payment':
             case 'pending':
+            case 'no_show':
+            case 'review_required':
                 return 'amber';
             case 'cancelled':
             case 'expired':
@@ -36,6 +38,10 @@ export function ReservationStatusBadge({ status, label }: Props) {
                 return 'Checked Out';
             case 'completed':
                 return 'Completed';
+            case 'no_show':
+                return 'No-Show';
+            case 'review_required':
+                return 'Under Review';
             case 'awaiting_payment':
                 return 'Payment Required';
             case 'cancelled':

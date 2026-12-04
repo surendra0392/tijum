@@ -18,7 +18,12 @@ import { PhysicalRoom, Reservation } from '../../../src/api/types';
 import { Colors } from '../../../src/theme/colors';
 import { BorderRadius, Spacing } from '../../../src/theme/spacing';
 import { Typography } from '../../../src/theme/typography';
-import { filterAssignableRooms, formatPartnerBookingAmounts } from '../../../src/utils/reservationState';
+import {
+    filterAssignableRooms,
+    formatIstDateTime,
+    formatPartnerBookingAmounts,
+    resolveFulfillmentBadge,
+} from '../../../src/utils/reservationState';
 import { getSafeOwnerKycSummary } from '../../../src/utils/customerKyc';
 import { ReservationStatusBadge } from '../../../src/components/ReservationStatusBadge';
 import { StayTimingBadge } from '../../../src/components/StayTimingBadge';
@@ -50,6 +55,9 @@ export default function PartnerReservationDetailScreen() {
     const [actionLoading, setActionLoading] = useState(false);
     const [checkInNotes, setCheckInNotes] = useState('');
     const [checkOutNotes, setCheckOutNotes] = useState('');
+    const [departureReason, setDepartureReason] = useState('');
+    const [noShowReason, setNoShowReason] = useState('');
+    const [showNoShowModal, setShowNoShowModal] = useState(false);
 
     // Physical Room Allocation State
     const [showAllocateModal, setShowAllocateModal] = useState(false);
@@ -60,6 +68,7 @@ export default function PartnerReservationDetailScreen() {
     const [allocateError, setAllocateError] = useState('');
 
     const loadSeqRef = useRef(0);
+    const actionInFlightRef = useRef(false);
 
     const loadReservation = useCallback(async () => {
         if (!reference) {
@@ -99,8 +108,12 @@ export default function PartnerReservationDetailScreen() {
         setReservation(null);
         setCheckInNotes('');
         setCheckOutNotes('');
+        setDepartureReason('');
+        setNoShowReason('');
+        setShowNoShowModal(false);
         setShowAllocateModal(false);
         setAllocateError('');
+        actionInFlightRef.current = false;
         if (reference) {
             void loadReservation();
         } else {
@@ -109,12 +122,15 @@ export default function PartnerReservationDetailScreen() {
     }, [reference, loadReservation]);
 
     const executeCheckIn = async () => {
-        if (!reservation) return;
+        if (!reservation || actionInFlightRef.current) return;
+        actionInFlightRef.current = true;
         try {
             setActionLoading(true);
+            const idempotencyKey = `checkin-${reservation.booking_reference}-${Date.now()}`;
             const res = await OwnerApi.checkInReservation(
                 reservation.reference || reservation.booking_reference,
                 checkInNotes.trim() || undefined,
+                idempotencyKey,
             );
             if (res.data) {
                 setReservation(res.data);
@@ -132,12 +148,13 @@ export default function PartnerReservationDetailScreen() {
                 e.message || 'Could not record check-in at this time.',
             );
         } finally {
+            actionInFlightRef.current = false;
             setActionLoading(false);
         }
     };
 
     const handleCheckIn = () => {
-        if (!reservation) return;
+        if (!reservation || actionInFlightRef.current || actionLoading) return;
         Alert.alert(
             'Confirm Guest Check-In',
             `Record front-desk arrival and key handover for ${reservation.customer_name || 'Guest'}?`,
@@ -148,13 +165,45 @@ export default function PartnerReservationDetailScreen() {
         );
     };
 
-    const executeCheckOut = async () => {
-        if (!reservation) return;
+    const handleApproveEarlyCheckIn = async () => {
+        if (!reservation || actionInFlightRef.current || actionLoading) return;
+        actionInFlightRef.current = true;
         try {
             setActionLoading(true);
+            const res = await OwnerApi.approveEarlyCheckIn(
+                reservation.reference || reservation.booking_reference,
+            );
+            if (res.data) {
+                setReservation(res.data);
+            } else {
+                await loadReservation();
+            }
+            Alert.alert(
+                'Early Check-In Approved',
+                'Guest arrival is approved for the requested early window. Perform physical check-in when the guest arrives.',
+            );
+        } catch (e: any) {
+            Alert.alert(
+                'Action Failed',
+                e.message || 'Unable to approve early check-in.',
+            );
+        } finally {
+            actionInFlightRef.current = false;
+            setActionLoading(false);
+        }
+    };
+
+    const executeCheckOut = async () => {
+        if (!reservation || actionInFlightRef.current) return;
+        actionInFlightRef.current = true;
+        try {
+            setActionLoading(true);
+            const idempotencyKey = `checkout-${reservation.booking_reference}-${Date.now()}`;
             const res = await OwnerApi.checkOutReservation(
                 reservation.reference || reservation.booking_reference,
                 checkOutNotes.trim() || undefined,
+                departureReason.trim() || undefined,
+                idempotencyKey,
             );
             if (res.data) {
                 setReservation(res.data);
@@ -166,18 +215,20 @@ export default function PartnerReservationDetailScreen() {
                 `Checkout recorded for reservation ${reservation.reference || reservation.booking_reference}. Room is now marked vacant for turnover.`,
             );
             setCheckOutNotes('');
+            setDepartureReason('');
         } catch (e: any) {
             Alert.alert(
                 'Checkout Failed',
                 e.message || 'Could not record checkout at this time.',
             );
         } finally {
+            actionInFlightRef.current = false;
             setActionLoading(false);
         }
     };
 
     const handleCheckOut = () => {
-        if (!reservation) return;
+        if (!reservation || actionInFlightRef.current || actionLoading) return;
         Alert.alert(
             'Confirm Guest Checkout',
             `Finalize guest departure and release room for turnover?`,
@@ -186,6 +237,45 @@ export default function PartnerReservationDetailScreen() {
                 { text: 'Confirm Checkout', onPress: () => void executeCheckOut() },
             ],
         );
+    };
+
+    const executeReportNoShow = async () => {
+        if (
+            !reservation ||
+            actionInFlightRef.current ||
+            noShowReason.trim().length < 10
+        ) {
+            return;
+        }
+        actionInFlightRef.current = true;
+        try {
+            setActionLoading(true);
+            const idempotencyKey = `noshow-${reservation.booking_reference}-${Date.now()}`;
+            const res = await OwnerApi.reportNoShow(
+                reservation.reference || reservation.booking_reference,
+                noShowReason.trim(),
+                idempotencyKey,
+            );
+            if (res.data) {
+                setReservation(res.data);
+            } else {
+                await loadReservation();
+            }
+            setShowNoShowModal(false);
+            setNoShowReason('');
+            Alert.alert(
+                'No-Show Reported',
+                'No-show recorded and allocated room(s) released.',
+            );
+        } catch (e: any) {
+            Alert.alert(
+                'No-Show Failed',
+                e.message || 'Could not record no-show at this time.',
+            );
+        } finally {
+            actionInFlightRef.current = false;
+            setActionLoading(false);
+        }
     };
 
     const openAllocateModal = async () => {
@@ -319,6 +409,16 @@ export default function PartnerReservationDetailScreen() {
     const isCheckedOut = Boolean(
         reservation.is_checked_out || reservation.checked_out_at,
     );
+    const isNoShow = Boolean(
+        reservation.is_no_show ||
+            reservation.fulfillment?.is_no_show ||
+            reservation.fulfillment_status === 'no_show',
+    );
+    const fulfillmentBadge = resolveFulfillmentBadge(reservation);
+    const allocatedTotalQty = (reservation.allocations ?? []).reduce(
+        (sum, alloc) => sum + (alloc.allocated_quantity || 0),
+        0,
+    );
     const assignedRoomNum =
         reservation.primary_room_number ||
         reservation.allocated_room_number ||
@@ -330,9 +430,8 @@ export default function PartnerReservationDetailScreen() {
         reservation.physical_room?.floor_number ??
         reservation.physical_room?.floor;
     const isRoomAllocated = Boolean(
-        reservation.is_allocated ||
-            assignedRoomNum ||
-            reservation.physical_room ||
+        allocatedTotalQty >= (reservation.quantity || 1) ||
+            (reservation.is_allocated && (reservation.allocations?.length ?? 0) > 0) ||
             reservation.physical_room_id,
     );
 
@@ -531,7 +630,7 @@ export default function PartnerReservationDetailScreen() {
                             {reservation.checked_in_at ? (
                                 <View style={styles.infoRow}>
                                     <Text style={styles.infoLabel}>
-                                        Checked-In Time:
+                                        Checked-In Time (IST):
                                     </Text>
                                     <Text
                                         style={[
@@ -542,14 +641,16 @@ export default function PartnerReservationDetailScreen() {
                                             },
                                         ]}
                                     >
-                                        {reservation.checked_in_at}
+                                        {formatIstDateTime(
+                                            reservation.checked_in_at,
+                                        )}
                                     </Text>
                                 </View>
                             ) : null}
                             {reservation.checked_out_at ? (
                                 <View style={styles.infoRow}>
                                     <Text style={styles.infoLabel}>
-                                        Checked-Out Time:
+                                        Checked-Out Time (IST):
                                     </Text>
                                     <Text
                                         style={[
@@ -560,7 +661,9 @@ export default function PartnerReservationDetailScreen() {
                                             },
                                         ]}
                                     >
-                                        {reservation.checked_out_at}
+                                        {formatIstDateTime(
+                                            reservation.checked_out_at,
+                                        )}
                                     </Text>
                                 </View>
                             ) : null}
@@ -881,15 +984,41 @@ export default function PartnerReservationDetailScreen() {
                             </Text>
                         </View>
 
-                        {isConfirmed && !isCheckedIn && !isCheckedOut ? (
+                        {isNoShow ? (
+                            <View style={styles.infoCard}>
+                                <Text style={[styles.frontDeskHeading, { color: '#92400E' }]}>
+                                    {reservation.no_show_confirmed_at ||
+                                    reservation.fulfillment?.no_show_confirmed_at
+                                        ? 'No-Show Confirmed'
+                                        : 'No-Show Reported'}
+                                </Text>
+                                <Text style={styles.frontDeskDesc}>
+                                    {reservation.no_show_reason ||
+                                        'No-show recorded for this reservation. Support & admin review applies.'}
+                                </Text>
+                            </View>
+                        ) : isConfirmed && !isCheckedIn && !isCheckedOut ? (
                             <View style={styles.frontDeskCard}>
                                 <Text style={styles.frontDeskHeading}>
-                                    Guest Arrival & Key Handover
+                                    Guest Arrival & Key Handover ({fulfillmentBadge.label})
                                 </Text>
                                 <Text style={styles.frontDeskDesc}>
                                     When the guest arrives, verify identity and
                                     record check-in to mark the room occupied.
                                 </Text>
+                                {reservation.fulfillment
+                                    ?.can_approve_early_check_in ? (
+                                    <Button
+                                        testID="partner-approve-early-checkin-btn"
+                                        title="Approve Early Check-In"
+                                        variant="outline"
+                                        loading={actionLoading}
+                                        onPress={() =>
+                                            void handleApproveEarlyCheckIn()
+                                        }
+                                        style={{ marginBottom: Spacing.sm }}
+                                    />
+                                ) : null}
                                 <Input
                                     testID="partner-checkin-notes-input"
                                     label="Check-In Notes (Optional)"
@@ -901,9 +1030,37 @@ export default function PartnerReservationDetailScreen() {
                                     testID="partner-checkin-btn"
                                     title="Check In Guest"
                                     loading={actionLoading}
+                                    disabled={
+                                        !isRoomAllocated ||
+                                        reservation.fulfillment?.can_check_in ===
+                                            false
+                                    }
                                     onPress={handleCheckIn}
                                     style={styles.checkInBtn}
                                 />
+                                {reservation.fulfillment?.check_in_block_reason ? (
+                                    <Text
+                                        style={{
+                                            fontSize: 12,
+                                            color: Colors.coral,
+                                            marginTop: 6,
+                                        }}
+                                    >
+                                        {reservation.fulfillment.check_in_block_reason}
+                                    </Text>
+                                ) : null}
+                                {reservation.fulfillment?.can_report_no_show ? (
+                                    <Button
+                                        testID="partner-report-noshow-btn"
+                                        title="Report No-Show"
+                                        variant="outline"
+                                        size="sm"
+                                        onPress={() =>
+                                            setShowNoShowModal(true)
+                                        }
+                                        style={{ marginTop: Spacing.sm }}
+                                    />
+                                ) : null}
                             </View>
                         ) : isConfirmed && isCheckedIn && !isCheckedOut ? (
                             <View style={styles.frontDeskCard}>
@@ -915,6 +1072,16 @@ export default function PartnerReservationDetailScreen() {
                                     premises, retrieve keys, and finalize
                                     checkout.
                                 </Text>
+                                {reservation.fulfillment
+                                    ?.is_early_departure_now ? (
+                                    <Input
+                                        testID="partner-departure-reason-input"
+                                        label="Early Departure Reason (Recommended)"
+                                        value={departureReason}
+                                        onChangeText={setDepartureReason}
+                                        placeholder="e.g. Guest departed ahead of schedule"
+                                    />
+                                ) : null}
                                 <Input
                                     testID="partner-checkout-notes-input"
                                     label="Checkout Notes (Optional)"
@@ -964,6 +1131,48 @@ export default function PartnerReservationDetailScreen() {
             </KeyboardAvoidingView>
 
             {/* Physical Room Allocation Modal */}
+            <Modal
+                visible={showNoShowModal}
+                transparent
+                animationType="slide"
+                onRequestClose={() => setShowNoShowModal(false)}
+            >
+                <View style={styles.modalOverlay}>
+                    <View style={styles.modalContent}>
+                        <View style={styles.modalHeader}>
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.modalTitle}>
+                                    Report Guest No-Show
+                                </Text>
+                                <Text style={styles.modalSubtitle}>
+                                    Provide a clear reason (min. 10 characters).
+                                    Rooms will be released automatically.
+                                </Text>
+                            </View>
+                            <TouchableOpacity
+                                onPress={() => setShowNoShowModal(false)}
+                            >
+                                <X size={20} color={Colors.gray600} />
+                            </TouchableOpacity>
+                        </View>
+                        <Input
+                            label="No-Show Reason"
+                            value={noShowReason}
+                            onChangeText={setNoShowReason}
+                            placeholder="Guest did not arrive or answer calls after check-in time."
+                            multiline
+                        />
+                        <Button
+                            title="Confirm No-Show"
+                            loading={actionLoading}
+                            disabled={noShowReason.trim().length < 10}
+                            onPress={() => void executeReportNoShow()}
+                            style={{ marginTop: Spacing.sm }}
+                        />
+                    </View>
+                </View>
+            </Modal>
+
             <Modal
                 visible={showAllocateModal}
                 transparent

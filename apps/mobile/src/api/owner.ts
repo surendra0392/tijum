@@ -353,7 +353,15 @@ export const OwnerApi = {
 
     // Reservations
     getReservations: (
-        stage?: 'upcoming' | 'past' | 'cancelled',
+        stage?:
+            | 'arrivals'
+            | 'in_house'
+            | 'departures'
+            | 'overdue'
+            | 'no_show'
+            | 'upcoming'
+            | 'past'
+            | 'cancelled',
         page: number = 1,
     ) =>
         ApiClient.get<ApiResponse<Reservation[]>>('owner/reservations', {
@@ -369,15 +377,41 @@ export const OwnerApi = {
             `owner/reservations/${reference}/allocate`,
             { physical_room_id: physicalRoomId },
         ),
-    checkInReservation: (reference: string, notes?: string) =>
+    approveEarlyCheckIn: (reference: string, notes?: string) =>
+        ApiClient.post<ApiResponse<Reservation>>(
+            `owner/reservations/${reference}/approve-early-check-in`,
+            { notes },
+        ),
+    checkInReservation: (
+        reference: string,
+        notes?: string,
+        idempotencyKey?: string,
+    ) =>
         ApiClient.post<ApiResponse<Reservation>>(
             `owner/reservations/${reference}/check-in`,
             { notes },
+            idempotencyKey ? { idempotencyKey } : undefined,
         ),
-    checkOutReservation: (reference: string, notes?: string) =>
+    checkOutReservation: (
+        reference: string,
+        notes?: string,
+        departureReason?: string,
+        idempotencyKey?: string,
+    ) =>
         ApiClient.post<ApiResponse<Reservation>>(
             `owner/reservations/${reference}/check-out`,
-            { notes },
+            { notes, departure_reason: departureReason },
+            idempotencyKey ? { idempotencyKey } : undefined,
+        ),
+    reportNoShow: (
+        reference: string,
+        reason: string,
+        idempotencyKey?: string,
+    ) =>
+        ApiClient.post<ApiResponse<Reservation>>(
+            `owner/reservations/${reference}/no-show`,
+            { reason },
+            idempotencyKey ? { idempotencyKey } : undefined,
         ),
 
     // Guest Reviews Management

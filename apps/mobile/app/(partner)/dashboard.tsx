@@ -116,22 +116,34 @@ export default function PartnerDashboardScreen() {
               {
                   label: 'Arrivals Today',
                   value: dashboardData.statistics.today_arrivals,
-                  route: '/(partner)/reservations',
+                  route: '/(partner)/reservations?stage=arrivals',
               },
               {
                   label: 'Departures Today',
                   value: dashboardData.statistics.today_departures,
-                  route: '/(partner)/reservations',
+                  route: '/(partner)/reservations?stage=departures',
               },
               {
                   label: 'In-House Guests',
                   value: dashboardData.statistics.in_house_guests,
-                  route: '/(partner)/reservations',
+                  route: '/(partner)/reservations?stage=in_house',
+              },
+              {
+                  label: 'Overdue Actions',
+                  value:
+                      (dashboardData.statistics.overdue_arrivals ?? 0) +
+                      (dashboardData.statistics.overdue_departures ?? 0),
+                  route: '/(partner)/reservations?stage=overdue',
+              },
+              {
+                  label: 'No-Shows',
+                  value: dashboardData.statistics.no_shows ?? 0,
+                  route: '/(partner)/reservations?stage=no_show',
               },
               {
                   label: 'Active Stays',
                   value: dashboardData.statistics.active_reservations,
-                  route: '/(partner)/reservations',
+                  route: '/(partner)/reservations?stage=upcoming',
               },
               {
                   label: 'Reviews to Reply',

@@ -53,6 +53,8 @@ import {
     canCancelReservation,
     canPayReservation,
     canSubmitReview,
+    formatIstDateTime,
+    resolveFulfillmentBadge,
     resolvePaymentVerifyAlert,
     resolveRefundNotice,
     shouldShowRefundSection,
@@ -576,10 +578,72 @@ export default function ReservationDetailScreen() {
                             {activeReservationRef}
                         </Text>
                         <ReservationStatusBadge
-                            status={reservation.status}
-                            label={reservation.status_label}
+                            status={
+                                reservation.status === 'confirmed'
+                                    ? resolveFulfillmentBadge(reservation).key
+                                    : reservation.status
+                            }
+                            label={
+                                reservation.status === 'confirmed'
+                                    ? resolveFulfillmentBadge(reservation).label
+                                    : reservation.status_label
+                            }
                         />
                     </View>
+
+                    {reservation.status === 'confirmed' &&
+                    (reservation.is_no_show ||
+                        reservation.fulfillment?.is_no_show) ? (
+                        <View
+                            style={{
+                                marginTop: Spacing.sm,
+                                marginBottom: Spacing.sm,
+                                padding: Spacing.md,
+                                borderRadius: BorderRadius.md,
+                                borderWidth: 1,
+                                borderColor: Colors.coral,
+                                backgroundColor: '#FFFBEB',
+                            }}
+                        >
+                            <Text
+                                style={{
+                                    fontWeight: '700',
+                                    color: '#92400E',
+                                    marginBottom: 4,
+                                }}
+                            >
+                                {reservation.no_show_confirmed_at ||
+                                reservation.fulfillment?.no_show_confirmed_at
+                                    ? 'Stay Marked as No-Show (Confirmed)'
+                                    : 'No-Show Reported by Host'}
+                            </Text>
+                            <Text
+                                style={{
+                                    fontSize: 13,
+                                    color: '#78350F',
+                                    marginBottom: 8,
+                                }}
+                            >
+                                {reservation.no_show_reason ||
+                                    'The host recorded that you did not arrive for this reservation.'}
+                            </Text>
+                            <Button
+                                title="Dispute No-Show Record"
+                                size="sm"
+                                variant="outline"
+                                onPress={() =>
+                                    router.push({
+                                        pathname: '/(customer)/support',
+                                        params: {
+                                            booking_reference:
+                                                activeReservationRef,
+                                            category: 'fulfillment_dispute',
+                                        },
+                                    })
+                                }
+                            />
+                        </View>
+                    ) : null}
 
                     <Text style={styles.propertyTitle}>
                         {reservation.property_name}
@@ -626,24 +690,52 @@ export default function ReservationDetailScreen() {
                             {reservation.checked_in_at ? (
                                 <View style={styles.infoRow}>
                                     <Text style={styles.infoLabel}>
-                                        Verified Check-In:
+                                        Verified Check-In (IST):
                                     </Text>
                                     <Text style={styles.infoValue}>
-                                        {formatDateTime(
+                                        {formatIstDateTime(
                                             reservation.checked_in_at,
                                         )}
+                                    </Text>
+                                </View>
+                            ) : null}
+                            {reservation.early_check_in_requested ? (
+                                <View style={styles.infoRow}>
+                                    <Text style={styles.infoLabel}>
+                                        Early Check-In:
+                                    </Text>
+                                    <Text style={styles.infoValue}>
+                                        {reservation.early_check_in_approved ||
+                                        reservation.fulfillment
+                                            ?.early_check_in_approved
+                                            ? 'Approved by host'
+                                            : 'Requested (pending host approval)'}
                                     </Text>
                                 </View>
                             ) : null}
                             {reservation.checked_out_at ? (
                                 <View style={styles.infoRow}>
                                     <Text style={styles.infoLabel}>
-                                        Verified Check-Out:
+                                        Verified Check-Out (IST):
                                     </Text>
                                     <Text style={styles.infoValue}>
-                                        {formatDateTime(
+                                        {formatIstDateTime(
                                             reservation.checked_out_at,
                                         )}
+                                    </Text>
+                                </View>
+                            ) : null}
+                            {reservation.early_departure ||
+                            reservation.fulfillment?.early_departure ? (
+                                <View style={styles.infoRow}>
+                                    <Text style={styles.infoLabel}>
+                                        Departure Classification:
+                                    </Text>
+                                    <Text style={styles.infoValue}>
+                                        Early Checkout
+                                        {reservation.departure_reason
+                                            ? ` · ${reservation.departure_reason}`
+                                            : ''}
                                     </Text>
                                 </View>
                             ) : null}

@@ -10,7 +10,7 @@ import {
     View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import {
     Calendar,
@@ -24,9 +24,27 @@ import { ReservationStatusBadge } from '../../../src/components/ReservationStatu
 import { useAuth } from '../../../src/auth/AuthContext';
 import { Colors } from '../../../src/theme/colors';
 import { BorderRadius, Shadows, Spacing } from '../../../src/theme/spacing';
-import { formatPartnerBookingAmounts } from '../../../src/utils/reservationState';
+import {
+    formatPartnerBookingAmounts,
+    resolveFulfillmentBadge,
+} from '../../../src/utils/reservationState';
 
-const FILTER_TABS = [
+type PartnerStageFilter =
+    | 'arrivals'
+    | 'departures'
+    | 'in_house'
+    | 'overdue'
+    | 'no_show'
+    | 'upcoming'
+    | 'past'
+    | 'cancelled';
+
+const FILTER_TABS: { label: string; value: PartnerStageFilter }[] = [
+    { label: 'Arrivals', value: 'arrivals' },
+    { label: 'In-House', value: 'in_house' },
+    { label: 'Departures', value: 'departures' },
+    { label: 'Overdue', value: 'overdue' },
+    { label: 'No-Show', value: 'no_show' },
     { label: 'Upcoming', value: 'upcoming' },
     { label: 'Past', value: 'past' },
     { label: 'Cancelled', value: 'cancelled' },
@@ -34,6 +52,7 @@ const FILTER_TABS = [
 
 export default function PartnerReservationsScreen() {
     const router = useRouter();
+    const { stage: initialStage } = useLocalSearchParams<{ stage?: string }>();
     const isFocused = useIsFocused();
     const { token, authState, sessionEpoch } = useAuth();
     const [reservations, setReservations] = useState<Reservation[]>([]);
@@ -42,7 +61,11 @@ export default function PartnerReservationsScreen() {
     const [loadingMore, setLoadingMore] = useState(false);
     const [currentPage, setCurrentPage] = useState(1);
     const [lastPage, setLastPage] = useState(1);
-    const [activeTab, setActiveTab] = useState('upcoming');
+    const [activeTab, setActiveTab] = useState<PartnerStageFilter>(
+        FILTER_TABS.some((tab) => tab.value === initialStage)
+            ? (initialStage as PartnerStageFilter)
+            : 'upcoming',
+    );
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
     const isGuest = !token || authState !== 'owner_authenticated';
 
@@ -58,10 +81,7 @@ export default function PartnerReservationsScreen() {
                     setLoadingMore(true);
                 }
                 setErrorMessage(null);
-                const res = await OwnerApi.getReservations(
-                    activeTab as 'upcoming' | 'past' | 'cancelled',
-                    page,
-                );
+                const res = await OwnerApi.getReservations(activeTab, page);
                 if (reqId !== loadSeqRef.current) {
                     return;
                 }
@@ -90,6 +110,15 @@ export default function PartnerReservationsScreen() {
         },
         [activeTab],
     );
+
+    useEffect(() => {
+        if (
+            initialStage &&
+            FILTER_TABS.some((tab) => tab.value === initialStage)
+        ) {
+            setActiveTab(initialStage as PartnerStageFilter);
+        }
+    }, [initialStage]);
 
     useEffect(() => {
         if (isGuest) {
@@ -152,8 +181,16 @@ export default function PartnerReservationsScreen() {
                     <View style={styles.cardInfo}>
                         <View style={styles.statusRow}>
                             <ReservationStatusBadge
-                                status={item.status}
-                                label={item.status_label}
+                                status={
+                                    item.status === 'confirmed'
+                                        ? resolveFulfillmentBadge(item).key
+                                        : item.status
+                                }
+                                label={
+                                    item.status === 'confirmed'
+                                        ? resolveFulfillmentBadge(item).label
+                                        : item.status_label
+                                }
                             />
                         </View>
 

@@ -42,8 +42,12 @@ const STATUTORY_SLA_COPY =
     'We acknowledge your grievance within 48 hours and resolve it within 30 days in accordance with statutory consumer protection regulations.';
 
 const SUPPORT_CATEGORIES = [
+    { id: 'fulfillment_dispute', label: 'Check-In, Checkout or No-Show Issue' },
     { id: 'food_not_provided', label: 'Promised Meals Not Provided' },
     { id: 'room_mismatch', label: 'Room Mismatch' },
+    { id: 'property_unavailable', label: 'Property Unavailable Upon Arrival' },
+    { id: 'property_mismatch', label: 'Property Differs from Description' },
+    { id: 'owner_cancelled', label: 'Host Cancelled Stay' },
     { id: 'safety_concern', label: 'Safety Concern' },
     { id: 'booking_problem', label: 'Booking Problem' },
     { id: 'payment_problem', label: 'Payment Problem' },
@@ -57,9 +61,11 @@ export default function CustomerSupportScreen() {
     const router = useRouter();
     const insets = useSafeAreaInsets();
     const isFocused = useIsFocused();
-    const { booking_reference } = useLocalSearchParams<{
-        booking_reference?: string;
-    }>();
+    const { booking_reference, category: initialCategory } =
+        useLocalSearchParams<{
+            booking_reference?: string;
+            category?: string;
+        }>();
     const { token, authState, isLoading: authLoading, sessionEpoch } = useAuth();
 
     const [cases, setCases] = useState<CustomerCaseSummary[]>([]);
@@ -92,13 +98,19 @@ export default function CustomerSupportScreen() {
     }, [sessionEpoch]);
 
     useEffect(() => {
+        if (
+            initialCategory &&
+            SUPPORT_CATEGORIES.some((item) => item.id === initialCategory)
+        ) {
+            setCategory(initialCategory as SupportCategory);
+        }
         if (booking_reference) {
             setBookingRef(booking_reference);
             if (!isGuest) {
                 setModalVisible(true);
             }
         }
-    }, [booking_reference, isGuest]);
+    }, [booking_reference, initialCategory, isGuest]);
 
     const loadCases = useCallback(
         async (isRefresh = false) => {

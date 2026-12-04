@@ -264,6 +264,48 @@ export interface ReviewEligibility {
     window_deadline?: string | null;
 }
 
+export type ReservationFulfillmentStatus =
+    | 'awaiting_arrival'
+    | 'checked_in'
+    | 'checked_out'
+    | 'no_show'
+    | 'review_required';
+
+export interface ReservationFulfillmentSnapshot {
+    fulfillment_status: ReservationFulfillmentStatus;
+    fulfillment_status_label: string;
+    fulfillment_semantic: string;
+    stay_condition: string;
+    stay_condition_label: string;
+    is_legacy_unrecorded: boolean;
+    is_overdue_arrival: boolean;
+    is_overdue_checkout: boolean;
+    hours_overdue_arrival: number;
+    hours_overdue_checkout: number;
+    scheduled_check_in_at: string;
+    scheduled_checkout_at: string;
+    earliest_permitted_check_in_at: string;
+    early_check_in_approved: boolean;
+    early_check_in_approved_at?: string | null;
+    can_approve_early_check_in: boolean;
+    can_check_in: boolean;
+    check_in_block_reason?: string | null;
+    can_check_out: boolean;
+    check_out_block_reason?: string | null;
+    can_report_no_show: boolean;
+    no_show_block_reason?: string | null;
+    is_early_departure_now: boolean;
+    early_departure: boolean;
+    departure_classification?: string | null;
+    departure_reason?: string | null;
+    is_no_show: boolean;
+    no_show_reported_at?: string | null;
+    no_show_confirmed_at?: string | null;
+    no_show_reason?: string | null;
+    fulfillment_review_reason?: string | null;
+    fulfillment_corrected_at?: string | null;
+}
+
 export interface Reservation {
     id: number;
     booking_reference: string;
@@ -289,6 +331,19 @@ export interface Reservation {
     is_checked_out?: boolean;
     checked_in_at?: string | null;
     checked_out_at?: string | null;
+    fulfillment_status?: ReservationFulfillmentStatus | null;
+    is_no_show?: boolean;
+    early_check_in_approved?: boolean;
+    early_check_in_approved_at?: string | null;
+    early_departure?: boolean;
+    departure_classification?: string | null;
+    departure_reason?: string | null;
+    no_show_reported_at?: string | null;
+    no_show_confirmed_at?: string | null;
+    no_show_reason?: string | null;
+    fulfillment?: ReservationFulfillmentSnapshot;
+    check_in_notes?: string | null;
+    checkout_notes?: string | null;
     check_in_date: string;
     check_out_date: string;
     duration_type: 'daily' | 'weekly' | 'monthly';
@@ -801,6 +856,9 @@ export interface PartnerDashboardData {
         today_departures: number;
         in_house_guests: number;
         active_reservations: number;
+        overdue_arrivals?: number;
+        overdue_departures?: number;
+        no_shows?: number;
         pending_reviews: number;
         open_complaints: number;
         unsettled_payout_paise: number;

@@ -182,8 +182,32 @@ export default function CustomerBookingsScreen() {
                         <View style={styles.statusRow}>
                             <View style={styles.statusGroup}>
                                 <ReservationStatusBadge
-                                    status={item.status}
-                                    label={item.status_label}
+                                    status={
+                                        item.is_no_show ||
+                                        item.fulfillment_status === 'no_show'
+                                            ? 'no_show'
+                                            : item.fulfillment_status ===
+                                                'review_required'
+                                              ? 'review_required'
+                                              : item.is_checked_out
+                                                ? 'checked_out'
+                                                : item.is_checked_in
+                                                  ? 'checked_in'
+                                                  : item.status
+                                    }
+                                    label={
+                                        item.is_no_show ||
+                                        item.fulfillment_status === 'no_show'
+                                            ? 'No-Show'
+                                            : item.fulfillment_status ===
+                                                'review_required'
+                                              ? 'Under Review'
+                                              : item.is_checked_out
+                                                ? 'Checked Out'
+                                                : item.is_checked_in
+                                                  ? 'In-House'
+                                                  : item.status_label
+                                    }
                                 />
                                 {item.requires_refund_review ? (
                                     <View style={styles.refundReviewPill}>

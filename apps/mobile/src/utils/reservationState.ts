@@ -7,6 +7,12 @@ export type ReservationButtonTarget =
           can_pay?: boolean;
           can_cancel?: boolean;
           is_cancellable?: boolean;
+          is_checked_in?: boolean;
+          checked_in_at?: string | null;
+          is_checked_out?: boolean;
+          checked_out_at?: string | null;
+          is_no_show?: boolean;
+          fulfillment_status?: string | null;
           is_payment_deadline_expired?: boolean;
           payment_deadline_at?: string | null;
           payment_window_expires_at?: string | null;
@@ -59,6 +65,17 @@ export function canCancelReservation(
         return false;
     }
 
+    if (
+        reservation.is_checked_in ||
+        reservation.checked_in_at ||
+        reservation.is_checked_out ||
+        reservation.checked_out_at ||
+        reservation.is_no_show ||
+        reservation.fulfillment_status === 'no_show'
+    ) {
+        return false;
+    }
+
     if (typeof reservation.can_cancel === 'boolean') {
         return reservation.can_cancel;
     }
@@ -71,6 +88,64 @@ export function canCancelReservation(
         reservation.status === 'awaiting_payment' ||
         reservation.status === 'confirmed'
     );
+}
+
+export function formatIstDateTime(iso?: string | null): string {
+    if (!iso) {
+        return '—';
+    }
+    try {
+        return new Date(iso).toLocaleString('en-IN', {
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+            timeZone: 'Asia/Kolkata',
+        });
+    } catch {
+        return iso;
+    }
+}
+
+export function resolveFulfillmentBadge(
+    reservation: Pick<
+        Reservation,
+        | 'status'
+        | 'is_checked_in'
+        | 'is_checked_out'
+        | 'is_no_show'
+        | 'fulfillment_status'
+        | 'fulfillment'
+    >,
+): { label: string; key: string } {
+    const fStatus =
+        reservation.fulfillment?.fulfillment_status ??
+        reservation.fulfillment_status;
+
+    if (fStatus === 'no_show' || reservation.is_no_show) {
+        return {
+            key: 'no_show',
+            label: reservation.fulfillment?.no_show_confirmed_at
+                ? 'No-Show Confirmed'
+                : 'No-Show',
+        };
+    }
+    if (fStatus === 'review_required') {
+        return { key: 'review_required', label: 'Under Review' };
+    }
+    if (reservation.is_checked_out) {
+        return {
+            key: 'checked_out',
+            label: reservation.fulfillment?.early_departure
+                ? 'Early Checkout'
+                : 'Checked Out',
+        };
+    }
+    if (reservation.is_checked_in) {
+        return { key: 'checked_in', label: 'Checked In' };
+    }
+    return { key: 'awaiting_arrival', label: 'Awaiting Check-In' };
 }
 
 export function canSubmitReview(
