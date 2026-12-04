@@ -127,6 +127,7 @@ return [
     'settlements' => [
         'enabled' => (bool) env('TIJUM_PARTNER_SETTLEMENTS_ENABLED', false),
         'route_enabled' => (bool) env('TIJUM_RAZORPAY_ROUTE_ENABLED', false),
+        'route_subsidy_source_account' => env('TIJUM_RAZORPAY_ROUTE_SUBSIDY_SOURCE_ACCOUNT'),
         'hold_interval_hours' => (int) env('TIJUM_SETTLEMENT_HOLD_HOURS', 24),
         'default_commission_rate_bps' => env('TIJUM_DEFAULT_COMMISSION_BPS') !== null
             ? (int) env('TIJUM_DEFAULT_COMMISSION_BPS')

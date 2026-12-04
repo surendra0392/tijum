@@ -13,6 +13,8 @@ use RuntimeException;
 
 class RazorpayRouteService
 {
+    public const MINIMUM_TRANSFER_MINOR = 100;
+
     private const BASE_URL = 'https://api.razorpay.com/v1';
 
     public function __construct(
@@ -30,6 +32,13 @@ class RazorpayRouteService
     public function canTransfer(): bool
     {
         return $this->isRouteEnabled() && $this->credentialMode() !== null;
+    }
+
+    public function subsidySourceAccount(): ?string
+    {
+        $account = config('tijum.settlements.route_subsidy_source_account');
+
+        return is_string($account) && preg_match('/^acc_[A-Za-z0-9]+$/D', $account) === 1 ? $account : null;
     }
 
     public function credentialMode(): ?string
@@ -178,6 +187,34 @@ class RazorpayRouteService
     public function fetchTransfer(string $transferId): array
     {
         return $this->fetchTransferData('/transfers/'.rawurlencode($transferId));
+    }
+
+    /**
+     * @param  array<string, string>  $notes
+     * @return array<string, mixed>
+     */
+    public function createDirectTransfer(string $linkedAccountId, int $amountMinor, string $idempotencyKey, array $notes): array
+    {
+        if (! $this->canTransfer() || $this->subsidySourceAccount() === null) {
+            throw new RuntimeException('The Razorpay Route relocation subsidy account is unavailable.');
+        }
+
+        $response = Http::withBasicAuth($this->keyId, $this->keySecret)->withoutRedirecting()
+            ->timeout(15)
+            ->withHeader('X-Transfer-Idempotency', $idempotencyKey)
+            ->post(self::BASE_URL.'/transfers', [
+                'account' => $linkedAccountId,
+                'amount' => $amountMinor,
+                'currency' => 'INR',
+                'notes' => $notes,
+            ])->throw();
+        $data = $response->json();
+
+        if (! $response->successful() || ! is_array($data)) {
+            throw new RuntimeException("Razorpay Route returned HTTP {$response->status()} for direct transfer creation.");
+        }
+
+        return $data;
     }
 
     /**

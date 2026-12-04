@@ -8,16 +8,20 @@ use App\Enums\CaseStatus;
 use App\Enums\PaymentStatus;
 use App\Enums\ProviderTransferStatus;
 use App\Enums\RefundStatus;
+use App\Enums\RelocationSubsidyStatus;
 use App\Enums\ReservationStatus;
 use App\Enums\SettlementStatus;
 use App\Models\Admin;
 use App\Models\PartnerSettlement;
 use App\Models\PartnerSettlementItem;
+use App\Models\PlatformRelocationSubsidy;
 use App\Models\ProviderTransfer;
 use App\Models\Reservation;
 use App\Models\ReservationPayment;
+use App\Services\Financial\RelocationSettlementFunding;
 use App\Services\Payments\RazorpayRouteService;
 use Carbon\CarbonImmutable;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -31,6 +35,7 @@ class ReleasePartnerSettlement
         private readonly RazorpayRouteService $routeService,
         private readonly ReconcilePartnerTransfer $reconcileTransfer,
         private readonly UpdatePartnerSettlementTransferStatus $updateTransferStatus,
+        private readonly RelocationSettlementFunding $relocationFunding,
     ) {}
 
     public function execute(PartnerSettlement $settlement, Admin $admin): PartnerSettlement
@@ -46,17 +51,25 @@ class ReleasePartnerSettlement
 
         while ($transfer = $this->claimNextTransfer($settlement, $retryableIds)) {
             try {
-                $response = $this->routeService->createTransferFromPayment(
-                    paymentId: (string) $transfer->gateway_payment_id,
-                    linkedAccountId: $transfer->destination_account_id,
-                    amountMinor: $transfer->amount_minor,
-                    notes: [
-                        'settlement_reference' => $settlement->settlement_reference,
-                        'tijum_transfer_reference' => $transfer->transfer_reference,
-                    ],
-                );
+                $notes = [
+                    'settlement_reference' => $settlement->settlement_reference,
+                    'tijum_transfer_reference' => $transfer->transfer_reference,
+                ];
+                $response = $transfer->platform_relocation_subsidy_id !== null
+                    ? $this->routeService->createDirectTransfer($transfer->destination_account_id, $transfer->amount_minor, $transfer->idempotency_key, $notes)
+                    : $this->routeService->createTransferFromPayment((string) $transfer->gateway_payment_id, $transfer->destination_account_id, $transfer->amount_minor, $notes);
                 $transfer = $this->reconcileTransfer->apply($transfer, $response);
             } catch (Throwable $exception) {
+                if ($transfer->platform_relocation_subsidy_id !== null
+                    && $exception instanceof RequestException
+                    && $exception->response->status() === 400
+                    && $exception->response->json('id') === null
+                    && $exception->response->json('error.code') === 'BAD_REQUEST_ERROR') {
+                    $this->reconcileTransfer->rejectDirectTransfer($transfer);
+
+                    break;
+                }
+
                 Log::warning('Partner transfer requires reconciliation after dispatch.', [
                     'transfer_reference' => $transfer->transfer_reference,
                     'exception' => $exception::class,
@@ -89,7 +102,8 @@ class ReleasePartnerSettlement
                 throw ValidationException::withMessages(['settlement' => 'Only approved, pending or retriable failed settlements can be released.']);
             }
 
-            $allItems = $lockedSettlement->items()->orderBy('reservation_payment_id')->lockForUpdate()->get();
+            $allItems = $lockedSettlement->items()->orderByRaw('reservation_payment_id IS NULL')
+                ->orderBy('reservation_payment_id')->orderBy('id')->lockForUpdate()->get();
 
             if ($allItems->isEmpty()) {
                 throw ValidationException::withMessages(['settlement' => 'Settlement contains no items to settle.']);
@@ -109,17 +123,18 @@ class ReleasePartnerSettlement
                 ]);
             }
 
-            if ($items->contains('reservation_payment_id', null) || $items->pluck('reservation_payment_id')->duplicates()->isNotEmpty()) {
-                throw ValidationException::withMessages(['settlement' => 'Each payable settlement item must identify a distinct payment.']);
+            $fundingKeys = $items->map(fn (PartnerSettlementItem $item): ?string => $item->fundingKey());
+            if ($fundingKeys->containsStrict(null) || $fundingKeys->duplicates()->isNotEmpty()) {
+                throw ValidationException::withMessages(['settlement' => 'Each payable settlement item must identify a distinct payment or approved subsidy.']);
             }
 
             $mode = $this->routeService->credentialMode();
             $profile = $lockedSettlement->financialProfile;
             $accountId = (string) $profile?->razorpay_account_id;
-            $attempts = $lockedSettlement->providerTransfers()->latest('id')->lockForUpdate()->get()->groupBy('reservation_payment_id');
-            $paymentIds = $items->pluck('reservation_payment_id');
+            $attempts = $lockedSettlement->providerTransfers()->latest('id')->lockForUpdate()->get()
+                ->groupBy(fn (ProviderTransfer $transfer): string => $transfer->fundingKey() ?? '');
 
-            if ($attempts->keys()->diff($paymentIds)->isNotEmpty()) {
+            if ($attempts->keys()->diff($fundingKeys)->isNotEmpty()) {
                 throw ValidationException::withMessages(['settlement' => 'Existing transfers no longer match the approved settlement items.']);
             }
 
@@ -134,7 +149,7 @@ class ReleasePartnerSettlement
             }
 
             $unsent = $items->filter(function (PartnerSettlementItem $item) use ($attempts, $mode, $accountId, $retryableIds): bool {
-                $paymentAttempts = $attempts->get($item->reservation_payment_id);
+                $paymentAttempts = $attempts->get($item->fundingKey() ?? '');
                 $latest = $paymentAttempts?->first();
 
                 if ($latest === null) {
@@ -143,7 +158,10 @@ class ReleasePartnerSettlement
 
                 foreach ($paymentAttempts as $attempt) {
                     if (! $attempt->hasRouteProvenance($mode)
-                        || ! ProviderTransfer::isRazorpayTransferId($attempt->gateway_transfer_id)
+                        || (! ProviderTransfer::isRazorpayTransferId($attempt->gateway_transfer_id) && ! $attempt->wasRejectedBeforeDirectTransfer())
+                        || ($attempt->platform_relocation_subsidy_id !== null
+                            && $attempt->gateway_source_account_id !== $this->routeService->subsidySourceAccount()
+                            && $attempt->status === ProviderTransferStatus::Failed)
                         || $attempt->status === ProviderTransferStatus::Uncertain
                         || $attempt->status === ProviderTransferStatus::Reversed
                         || $attempt->destination_account_id !== $accountId
@@ -188,9 +206,10 @@ class ReleasePartnerSettlement
                 ->keyBy('id');
 
             $payments = ReservationPayment::query()
-                ->whereKey($unsent->pluck('reservation_payment_id')->all())
+                ->whereKey($unsent->pluck('reservation_payment_id')->filter()->all())
                 ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
 
+            $subsidies = [];
             foreach ($unsent as $item) {
                 $reservation = $reservations->get($item->reservation_id);
                 if ($reservation === null
@@ -220,7 +239,21 @@ class ReleasePartnerSettlement
                     ]);
                 }
 
-                $payment = $payments->get($item->reservation_payment_id);
+                $this->relocationFunding->assertSourceCleared($reservation);
+                if ($item->platform_relocation_subsidy_id !== null) {
+                    $subsidy = $this->relocationFunding->requireSubsidy($reservation, $item->net_payable_minor, $lockedSettlement->currency, $item->platform_relocation_subsidy_id);
+                    $hasExistingTransfer = ProviderTransfer::query()->where('platform_relocation_subsidy_id', $subsidy->id)
+                        ->where('status', '!=', ProviderTransferStatus::Failed)->lockForUpdate()->exists();
+                    if ($hasExistingTransfer) {
+                        throw ValidationException::withMessages(['settlement' => "Subsidy {$subsidy->subsidy_reference} already has a transfer that requires reconciliation."]);
+                    }
+
+                    $subsidies[$item->id] = $subsidy;
+
+                    continue;
+                }
+
+                $payment = $payments->get($item->reservation_payment_id ?? 0);
                 $fundingReservationId = $reservation->is_relocated_replacement
                     ? $reservation->original_reservation_id
                     : $reservation->id;
@@ -246,18 +279,24 @@ class ReleasePartnerSettlement
 
             $now = CarbonImmutable::now();
             $reference = "TRN-{$now->format('Y')}-".Str::ulid()->toBase32();
+            /** @var PlatformRelocationSubsidy|null $subsidy */
+            $subsidy = $subsidies[$next->id] ?? null;
             $transfer = $lockedSettlement->providerTransfers()->create([
                 'transfer_reference' => $reference,
                 'reservation_payment_id' => $next->reservation_payment_id,
+                'platform_relocation_subsidy_id' => $subsidy?->id,
                 'gateway' => 'razorpay',
                 'gateway_mode' => $mode,
-                'gateway_payment_id' => $payments->get($next->reservation_payment_id)?->gateway_payment_id,
+                'gateway_payment_id' => $payments->get($next->reservation_payment_id ?? 0)?->gateway_payment_id,
+                'gateway_source_account_id' => $subsidy === null ? null : $this->routeService->subsidySourceAccount(),
                 'destination_account_id' => $accountId,
                 'amount_minor' => $next->net_payable_minor,
                 'currency' => 'INR',
                 'idempotency_key' => $reference,
                 'status' => ProviderTransferStatus::Uncertain,
             ]);
+
+            $subsidy?->update(['status' => RelocationSubsidyStatus::FundingPending]);
 
             $this->updateTransferStatus->execute($lockedSettlement, $now, $mode);
 

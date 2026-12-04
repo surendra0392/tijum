@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature\Financial;
 
 use App\Actions\Financial\ApprovePartnerSettlement;
+use App\Actions\Financial\RecordRelocationSubsidy;
 use App\Actions\Financial\ReleasePartnerSettlement;
 use App\Actions\Payments\ProcessWebhookEvent;
 use App\Actions\Protection\CreateProtectionCase;
@@ -16,6 +17,7 @@ use App\Enums\LinkedAccountStatus;
 use App\Enums\PaymentStatus;
 use App\Enums\ProviderTransferStatus;
 use App\Enums\RefundStatus;
+use App\Enums\RelocationSubsidyStatus;
 use App\Enums\ReservationStatus;
 use App\Enums\SettlementItemType;
 use App\Enums\SettlementStatus;
@@ -23,6 +25,7 @@ use App\Models\Admin;
 use App\Models\OwnerFinancialProfile;
 use App\Models\PartnerSettlement;
 use App\Models\PartnerSettlementItem;
+use App\Models\PlatformRelocationSubsidy;
 use App\Models\ProviderTransfer;
 use App\Models\Reservation;
 use App\Models\ReservationPayment;
@@ -37,6 +40,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Inertia\Testing\AssertableInertia;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\ReservationTestHelpers;
 use Tests\TestCase;
@@ -189,6 +193,125 @@ class RazorpayRouteTransferTest extends TestCase
         }
 
         return [$admin, $settlement, $payment, $item];
+    }
+
+    public function test_relocation_shortfall_is_paid_from_platform_balance_after_capture_transfer(): void
+    {
+        [$admin, $settlement, $subsidy] = $this->setupUnderfundedRelocation();
+        app(ApprovePartnerSettlement::class)->execute($settlement, $admin);
+        $this->fakeTransfer('trf_relocation_payment');
+        Http::fake([
+            'https://api.razorpay.com/v1/transfers' => function (Request $request): PromiseInterface {
+                $attempt = ProviderTransfer::query()->whereNotNull('platform_relocation_subsidy_id')->sole();
+                $this->assertTrue($request->hasHeader('X-Transfer-Idempotency', $attempt->idempotency_key));
+                $this->assertSame(28100, $request['amount']);
+
+                return Http::response($this->directTransferResponse($request, 'trf_relocation_subsidy', 'pending'));
+            },
+        ]);
+
+        $release = app(ReleasePartnerSettlement::class);
+        $this->assertSame(SettlementStatus::TransferPending, $release->execute($settlement, $admin)->status);
+        $this->assertSame(RelocationSubsidyStatus::FundingPending, $subsidy->refresh()->status);
+        $this->assertSame(2, $settlement->providerTransfers()->count());
+        $this->assertSame(60000, $settlement->providerTransfers()->whereNotNull('reservation_payment_id')->sole()->amount_minor);
+
+        $this->sendTransferWebhook('transfer.processed', 'trf_relocation_subsidy', 'evt_relocation_subsidy_processed');
+        $this->assertSame(SettlementStatus::Settled, $settlement->refresh()->status);
+        $this->assertSame(RelocationSubsidyStatus::Funded, $subsidy->refresh()->status);
+        $this->assertSame('trf_relocation_subsidy', $subsidy->funding_reference);
+        $release->execute($settlement, $admin);
+        $this->assertCount(2, Http::recorded(fn (Request $request): bool => $request->method() === 'POST'));
+    }
+
+    public function test_uncertain_direct_transfer_is_not_resent_and_can_be_reconciled_by_provider_id(): void
+    {
+        [$admin, $settlement, $subsidy] = $this->setupUnderfundedRelocation();
+        app(ApprovePartnerSettlement::class)->execute($settlement, $admin);
+        $this->fakeTransfer('trf_relocation_payment');
+        Http::fake([
+            'https://api.razorpay.com/v1/transfers' => function (Request $request): never {
+                $this->directTransferResponse($request, 'trf_relocation_lost_response', 'processed');
+
+                throw new ConnectionException('Lost response after Razorpay accepted the transfer.');
+            },
+        ]);
+
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            try {
+                app(ReleasePartnerSettlement::class)->execute($settlement, $admin);
+                $this->fail('Release must wait for provider confirmation of the direct transfer.');
+            } catch (ValidationException $exception) {
+                $this->assertArrayHasKey('settlement', $exception->errors());
+            }
+        }
+        $this->assertSame(RelocationSubsidyStatus::FundingPending, $subsidy->refresh()->status);
+        $this->assertSame(ProviderTransferStatus::Uncertain, $settlement->providerTransfers()->whereNotNull('platform_relocation_subsidy_id')->sole()->status);
+
+        $this->artisan('tijum:reconcile-route-transfers', ['--provider-id' => 'trf_relocation_lost_response'])->assertSuccessful();
+        $this->assertSame(SettlementStatus::Settled, $settlement->refresh()->status);
+        $this->assertSame(RelocationSubsidyStatus::Funded, $subsidy->refresh()->status);
+        $this->assertSame(2, $settlement->providerTransfers()->count());
+    }
+
+    public function test_rejected_direct_transfer_can_be_retried_without_repeating_the_capture_transfer(): void
+    {
+        [$admin, $settlement, $subsidy] = $this->setupUnderfundedRelocation();
+        app(ApprovePartnerSettlement::class)->execute($settlement, $admin);
+        $this->fakeTransfer('trf_relocation_payment');
+        Http::fake([
+            'https://api.razorpay.com/v1/transfers' => function (Request $request): PromiseInterface {
+                if ($request->hasHeader('X-Transfer-Idempotency') && ProviderTransfer::query()->count() === 2) {
+                    return Http::response(['error' => ['code' => 'BAD_REQUEST_ERROR', 'description' => 'Insufficient balance']], 400);
+                }
+
+                return Http::response($this->directTransferResponse($request, 'trf_relocation_retry', 'processed'));
+            },
+        ]);
+
+        $release = app(ReleasePartnerSettlement::class);
+        $this->assertSame(SettlementStatus::Failed, $release->execute($settlement, $admin)->status);
+        $this->assertSame(RelocationSubsidyStatus::Failed, $subsidy->refresh()->status);
+        $this->actingAs($admin, 'admin')->get(route('admin.settlements.show', $settlement))
+            ->assertInertia(fn (AssertableInertia $page): AssertableInertia => $page
+                ->component('admin/settlements/show')->where('can_release', true));
+        $this->post(route('admin.settlements.release', $settlement))->assertSessionHasNoErrors();
+        $this->assertSame(SettlementStatus::Settled, $settlement->refresh()->status);
+        $this->assertSame(RelocationSubsidyStatus::Funded, $subsidy->refresh()->status);
+        $this->assertSame(1, $settlement->providerTransfers()->whereNotNull('reservation_payment_id')->count());
+        $this->assertSame(3, $settlement->providerTransfers()->count());
+    }
+
+    /** @return array{Admin, PartnerSettlement, PlatformRelocationSubsidy} */
+    private function setupUnderfundedRelocation(): array
+    {
+        config(['tijum.settlements.route_subsidy_source_account' => 'acc_TijumTreasury']);
+        [$admin, $settlement, $payment, $item] = $this->setupApprovedSettlement();
+        $replacement = $item->reservation;
+        $source = Reservation::factory()->create([
+            'status' => ReservationStatus::Cancelled,
+            'user_id' => $replacement->user_id,
+        ]);
+        $replacement->update(['is_relocated_replacement' => true, 'original_reservation_id' => $source->id]);
+        $payment->update(['reservation_id' => $source->id, 'amount_minor' => 60000]);
+        $subsidy = app(RecordRelocationSubsidy::class)->execute($source, $replacement, 60000, 100000, admin: $admin);
+        $settlement->update(['status' => SettlementStatus::Draft, 'approved_at' => null, 'approved_by_admin_id' => null]);
+
+        return [$admin, $settlement, $subsidy];
+    }
+
+    /** @return array<string, mixed> */
+    private function directTransferResponse(Request $request, string $id, string $status): array
+    {
+        return $this->providerTransfers[$id] = [
+            'id' => $id,
+            'source' => 'acc_TijumTreasury',
+            'recipient' => $request['account'],
+            'amount' => $request['amount'],
+            'currency' => $request['currency'],
+            'notes' => $request['notes'],
+            'transfer_status' => $status,
+        ];
     }
 
     public function test_transfer_to_linked_account_succeeds_and_transitions_settlement(): void

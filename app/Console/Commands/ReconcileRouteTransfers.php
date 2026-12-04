@@ -17,7 +17,7 @@ use Throwable;
 
 class ReconcileRouteTransfers extends Command
 {
-    protected $signature = 'tijum:reconcile-route-transfers';
+    protected $signature = 'tijum:reconcile-route-transfers {--provider-id= : Razorpay transfer ID to reconcile}';
 
     protected $description = 'Recover transfer webhooks and reconcile pending or held Razorpay Route attempts without creating transfers.';
 
@@ -31,6 +31,20 @@ class ReconcileRouteTransfers extends Command
             $this->error('Razorpay Route credentials for this environment are unavailable.');
 
             return self::FAILURE;
+        }
+
+        $providerId = $this->option('provider-id');
+        if (is_string($providerId)) {
+            $transfer = $reconcileTransfer->byProviderId($providerId);
+            if ($transfer === null || in_array($transfer->status, [ProviderTransferStatus::Pending, ProviderTransferStatus::Uncertain], true)) {
+                $this->warn("Transfer {$providerId} is still awaiting provider confirmation.");
+
+                return self::FAILURE;
+            }
+
+            $this->info("Transfer {$providerId} reconciled as {$transfer->status->value}.");
+
+            return self::SUCCESS;
         }
 
         $attempts = ProviderTransfer::query()->where('gateway', 'razorpay')

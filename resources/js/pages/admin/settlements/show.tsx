@@ -44,6 +44,7 @@ import {
     TableRow,
 } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
+import { release } from '@/routes/admin/settlements';
 
 interface SettlementItem {
     id: number;
@@ -95,6 +96,7 @@ interface AdminSettlementData {
 
 interface Props {
     settlement: AdminSettlementData;
+    can_release: boolean;
 }
 
 function formatInr(minor: number): string {
@@ -125,7 +127,10 @@ function getStatusSemantic(status: string): SemanticStatus {
     }
 }
 
-export default function AdminSettlementShow({ settlement }: Props) {
+export default function AdminSettlementShow({
+    settlement,
+    can_release,
+}: Props) {
     const pageErrors =
         (usePage().props.errors as Record<string, string> | undefined) ?? {};
     const [actionLoading, setActionLoading] = useState<string | null>(null);
@@ -135,6 +140,10 @@ export default function AdminSettlementShow({ settlement }: Props) {
     const [holdReason, setHoldReason] = useState('');
     const [holdError, setHoldError] = useState<string | null>(null);
     const [itemsPage, setItemsPage] = useState(1);
+    const releaseLabel =
+        settlement.status === 'failed'
+            ? 'Retry Payout via Route'
+            : 'Release Payout via Route';
     const itemsPageSize = 15;
     const totalItemsPages = Math.max(
         1,
@@ -168,7 +177,7 @@ export default function AdminSettlementShow({ settlement }: Props) {
         setActionLoading('release');
         setActionError(null);
         router.post(
-            `/admin/settlements/${settlement.id}/release`,
+            release.url(settlement.id),
             {},
             {
                 onSuccess: () => setReleaseDialogOpen(false),
@@ -279,7 +288,7 @@ export default function AdminSettlementShow({ settlement }: Props) {
                             </Button>
                         )}
 
-                        {settlement.status === 'approved' && (
+                        {can_release && (
                             <Button
                                 type="button"
                                 variant="default"
@@ -288,7 +297,7 @@ export default function AdminSettlementShow({ settlement }: Props) {
                                 className="bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-600 dark:text-white dark:hover:bg-emerald-500"
                             >
                                 <Send className="size-4" aria-hidden="true" />
-                                <span>Release Payout via Route</span>
+                                <span>{releaseLabel}</span>
                             </Button>
                         )}
 
@@ -615,9 +624,13 @@ export default function AdminSettlementShow({ settlement }: Props) {
             <ConfirmationDialog
                 open={releaseDialogOpen}
                 onOpenChange={setReleaseDialogOpen}
-                title="Release Payout via Razorpay Route?"
-                description={`You are about to dispatch ${formatInr(settlement.net_settlement_amount_minor)} to ${settlement.owner_name} (${settlement.bank_account_masked ?? 'linked account'}). This initiates a live gateway transfer.`}
-                confirmLabel="Release Payout via Route"
+                title={`${releaseLabel}?`}
+                description={
+                    settlement.status === 'failed'
+                        ? `Retry the outstanding transfers to ${settlement.owner_name}.`
+                        : `You are about to dispatch ${formatInr(settlement.net_settlement_amount_minor)} to ${settlement.owner_name} (${settlement.bank_account_masked ?? 'linked account'}).`
+                }
+                confirmLabel={releaseLabel}
                 cancelLabel="Cancel"
                 loading={actionLoading === 'release'}
                 onConfirm={handleReleaseConfirm}

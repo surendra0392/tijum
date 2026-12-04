@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace App\Actions\Financial;
 
 use App\Enums\ProviderTransferStatus;
+use App\Enums\RelocationSubsidyStatus;
 use App\Enums\SettlementStatus;
 use App\Models\PartnerSettlement;
+use App\Models\PlatformRelocationSubsidy;
 use App\Models\ProviderTransfer;
 use App\Services\Financial\FinancialLedgerService;
 use App\Services\Notifications\NotificationDispatcher;
@@ -66,6 +68,11 @@ class ReconcilePartnerTransfer
             return $this->byProviderId($attempt->gateway_transfer_id);
         }
 
+        if ($attempt->platform_relocation_subsidy_id !== null) {
+            // Direct transfers have no customer payment collection to search after an ambiguous response.
+            return null;
+        }
+
         $matches = array_filter(
             $this->routeService->fetchPaymentTransfers((string) $attempt->gateway_payment_id),
             fn (array $transfer): bool => data_get($transfer, 'notes.tijum_transfer_reference') === $attempt->transfer_reference,
@@ -99,7 +106,7 @@ class ReconcilePartnerTransfer
             if (! $transfer->hasRouteProvenance($mode)
                 || ! ProviderTransfer::isRazorpayTransferId($providerId)
                 || ($transfer->gateway_transfer_id !== null && $providerId !== $transfer->gateway_transfer_id)
-                || ($response['source'] ?? null) !== $transfer->gateway_payment_id
+                || ($response['source'] ?? null) !== ($transfer->gateway_payment_id ?? $transfer->gateway_source_account_id)
                 || ($response['recipient'] ?? null) !== $transfer->destination_account_id
                 || ($response['amount'] ?? null) !== $transfer->amount_minor
                 || ($response['currency'] ?? null) !== $transfer->currency
@@ -142,6 +149,15 @@ class ReconcilePartnerTransfer
                 $this->ledgerService->recordTransferCompleted($transfer->setRelation('settlement', $settlement));
             }
 
+            if ($transfer->platform_relocation_subsidy_id !== null) {
+                $subsidy = PlatformRelocationSubsidy::query()->lockForUpdate()->findOrFail($transfer->platform_relocation_subsidy_id);
+                if ($status === ProviderTransferStatus::Processed) {
+                    $subsidy->update(['status' => RelocationSubsidyStatus::Funded, 'funding_reference' => $providerId]);
+                } elseif ($status === ProviderTransferStatus::Failed) {
+                    $subsidy->update(['status' => RelocationSubsidyStatus::Failed]);
+                }
+            }
+
             $this->updateTransferStatus->execute($settlement, $now, $mode);
 
             if ($status !== $previousStatus && $status !== ProviderTransferStatus::Pending) {
@@ -149,6 +165,27 @@ class ReconcilePartnerTransfer
             }
 
             return $transfer;
+        }, 3);
+    }
+
+    public function rejectDirectTransfer(ProviderTransfer $attempt): void
+    {
+        DB::transaction(function () use ($attempt): void {
+            $settlement = $attempt->settlement()->lockForUpdate()->firstOrFail();
+            $transfer = ProviderTransfer::query()->lockForUpdate()->findOrFail($attempt->id);
+
+            if ($transfer->platform_relocation_subsidy_id === null || $transfer->status !== ProviderTransferStatus::Uncertain) {
+                return;
+            }
+
+            $subsidy = PlatformRelocationSubsidy::query()->lockForUpdate()->findOrFail($transfer->platform_relocation_subsidy_id);
+            $subsidy->update(['status' => RelocationSubsidyStatus::Failed]);
+            $transfer->update([
+                'status' => ProviderTransferStatus::Failed,
+                'error_code' => 'DIRECT_TRANSFER_REJECTED',
+                'error_description' => 'Razorpay rejected the platform transfer. Review the Route balance and account before retrying.',
+            ]);
+            $this->updateTransferStatus->execute($settlement, CarbonImmutable::now(), (string) $transfer->gateway_mode);
         }, 3);
     }
 

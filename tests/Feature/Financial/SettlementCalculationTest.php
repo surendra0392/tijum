@@ -341,6 +341,51 @@ class SettlementCalculationTest extends TestCase
         $this->assertSame(50000, $item->refund_deduction_minor);
     }
 
+    public function test_replacement_without_original_capture_is_visible_for_funding_review(): void
+    {
+        Http::fake();
+        $admin = $this->createFinanceAdmin();
+        [$owner] = $this->setupEligibleOwnerAndProfile();
+        $property = $this->createBookableProperty($owner);
+        $roomType = $this->createBookableRoomType($property);
+        $original = Reservation::factory()->create([
+            'status' => ReservationStatus::Cancelled,
+        ]);
+        $replacement = Reservation::factory()->create([
+            'user_id' => $original->user_id,
+            'property_id' => $property->id,
+            'property_room_type_id' => $roomType->id,
+            'status' => ReservationStatus::Confirmed,
+            'is_relocated_replacement' => true,
+            'original_reservation_id' => $original->id,
+            'check_in_date' => now()->subDays(5),
+            'checkout_date' => now()->subDays(3),
+            'total_amount_minor' => 100000,
+        ]);
+
+        $settlement = app(CreatePartnerSettlement::class)->execute($owner, $admin, [$replacement->id]);
+
+        $item = $settlement->items()->sole();
+        $this->assertSame($replacement->id, $item->reservation_id);
+        $this->assertNull($item->reservation_payment_id);
+        $this->assertGreaterThan(0, $item->net_payable_minor);
+        $this->assertStringContainsString(
+            "Booking {$replacement->booking_reference} requires {$item->net_payable_minor} minor",
+            $settlement->admin_notes,
+        );
+
+        try {
+            app(ApprovePartnerSettlement::class)->execute($settlement, $admin);
+            $this->fail('A replacement with no captured funding must require Finance review.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('settlement', $exception->errors());
+        }
+
+        $this->assertSame(SettlementStatus::Draft, $settlement->refresh()->status);
+        $this->assertDatabaseCount('provider_transfers', 0);
+        Http::assertNothingSent();
+    }
+
     public function test_fully_refunded_reservation_is_not_eligible_for_settlement(): void
     {
         $admin = $this->createFinanceAdmin();

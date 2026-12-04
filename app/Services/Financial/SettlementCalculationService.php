@@ -49,16 +49,11 @@ class SettlementCalculationService
             ->where(function (Builder $query): void {
                 $query->whereHas('payments', function (Builder $payQuery): void {
                     $payQuery->whereIn('status', [PaymentStatus::Captured, PaymentStatus::PartiallyRefunded]);
-                })->orWhere(function (Builder $relocated): void {
-                    $relocated->where('is_relocated_replacement', true)
-                        ->whereHas('originalReservation.payments', fn (Builder $payment) => $payment->whereIn('status', [
-                            PaymentStatus::Captured,
-                            PaymentStatus::PartiallyRefunded,
-                        ]));
-                })->orWhere(function (Builder $zeroPayQuery): void {
-                    $zeroPayQuery->where('total_amount_minor', 0)
-                        ->whereRaw('COALESCE(original_amount_minor, 0) > COALESCE(coupon_property_share_minor, 0)');
-                });
+                })->orWhere('is_relocated_replacement', true)
+                    ->orWhere(function (Builder $zeroPayQuery): void {
+                        $zeroPayQuery->where('total_amount_minor', 0)
+                            ->whereRaw('COALESCE(original_amount_minor, 0) > COALESCE(coupon_property_share_minor, 0)');
+                    });
             })
             ->where(function (Builder $query): void {
                 $query->where('is_relocated_replacement', false)

@@ -29,14 +29,14 @@ class UpdatePartnerSettlementTransferStatus
         $hasNegativeItems = $allItems->contains(fn (PartnerSettlementItem $item): bool => $item->net_payable_minor < 0);
         $items = $allItems->filter(fn (PartnerSettlementItem $item): bool => $item->net_payable_minor > 0)->values();
         $transfers = $settlement->providerTransfers()->latest('id')->lockForUpdate()->get();
-        $latestByPayment = $transfers->unique('reservation_payment_id');
-        $failed = $latestByPayment->first(fn (ProviderTransfer $transfer): bool => $transfer->status === ProviderTransferStatus::Failed);
-        $uncertain = $latestByPayment->contains(fn (ProviderTransfer $transfer): bool => $transfer->status === ProviderTransferStatus::Uncertain
+        $latestByFunding = $transfers->unique(fn (ProviderTransfer $transfer): ?string => $transfer->fundingKey());
+        $failed = $latestByFunding->first(fn (ProviderTransfer $transfer): bool => $transfer->status === ProviderTransferStatus::Failed);
+        $uncertain = $latestByFunding->contains(fn (ProviderTransfer $transfer): bool => $transfer->status === ProviderTransferStatus::Uncertain
             || ! $transfer->hasRouteProvenance($mode));
         $processed = $transfers->filter(fn (ProviderTransfer $transfer): bool => $transfer->status === ProviderTransferStatus::Processed
             && $transfer->hasRouteProvenance($mode)
             && ProviderTransfer::isRazorpayTransferId($transfer->gateway_transfer_id));
-        $processedByPayment = $processed->keyBy('reservation_payment_id');
+        $processedByFunding = $processed->keyBy(fn (ProviderTransfer $transfer): string => $transfer->fundingKey() ?? '');
 
         $isCleanZeroSettlement = ! $held
             && ! $hasNegativeItems
@@ -51,7 +51,7 @@ class UpdatePartnerSettlementTransferStatus
             && (! $held || $settlement->approved_at !== null)
             && $processed->count() === $items->count()
             && (int) $processed->sum('amount_minor') === $settlement->net_settlement_amount_minor
-            && $items->every(fn (PartnerSettlementItem $item): bool => $processedByPayment->get($item->reservation_payment_id)?->amount_minor === $item->net_payable_minor)
+            && $items->every(fn (PartnerSettlementItem $item): bool => $processedByFunding->get($item->fundingKey() ?? '')?->amount_minor === $item->net_payable_minor)
         );
 
         $status = match (true) {

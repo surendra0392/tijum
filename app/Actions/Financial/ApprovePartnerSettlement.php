@@ -9,6 +9,7 @@ use App\Enums\PaymentStatus;
 use App\Enums\ProviderTransferStatus;
 use App\Enums\RefundStatus;
 use App\Enums\ReservationStatus;
+use App\Enums\SettlementItemType;
 use App\Enums\SettlementStatus;
 use App\Models\Admin;
 use App\Models\PartnerSettlement;
@@ -17,7 +18,9 @@ use App\Models\ProviderTransfer;
 use App\Models\Reservation;
 use App\Models\ReservationPayment;
 use App\Services\Financial\FinancialLedgerService;
+use App\Services\Financial\RelocationSettlementFunding;
 use App\Services\Notifications\NotificationDispatcher;
+use App\Services\Payments\RazorpayRouteService;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -27,6 +30,7 @@ class ApprovePartnerSettlement
 {
     public function __construct(
         private readonly FinancialLedgerService $ledgerService,
+        private readonly RelocationSettlementFunding $relocationFunding,
     ) {}
 
     public function execute(PartnerSettlement $settlement, Admin $admin): PartnerSettlement
@@ -63,8 +67,8 @@ class ApprovePartnerSettlement
                 ]);
             }
 
-            if ($payableItems->contains('reservation_payment_id', null)
-                || $payableItems->pluck('reservation_payment_id')->duplicates()->isNotEmpty()) {
+            if ($payableItems->pluck('reservation_payment_id')->filter()->duplicates()->isNotEmpty()
+                || $payableItems->contains(fn (PartnerSettlementItem $item): bool => $item->platform_relocation_subsidy_id !== null)) {
                 throw ValidationException::withMessages([
                     'settlement' => 'Each payable settlement item must reference a distinct captured reservation payment.',
                 ]);
@@ -106,41 +110,53 @@ class ApprovePartnerSettlement
                     ]);
                 }
 
-                $payment = ReservationPayment::query()
-                    ->whereKey($item->reservation_payment_id)
-                    ->lockForUpdate()
-                    ->first();
+                $this->relocationFunding->assertSourceCleared($reservation);
+                $payment = $item->reservation_payment_id === null ? null : ReservationPayment::query()
+                    ->whereKey($item->reservation_payment_id)->lockForUpdate()->first();
 
                 $fundingReservationId = $reservation->is_relocated_replacement
                     ? $reservation->original_reservation_id
                     : $reservation->id;
-                if ($payment === null
-                    || $payment->reservation_id !== $fundingReservationId
+                if (($payment === null && (! $reservation->is_relocated_replacement || $item->reservation_payment_id !== null))
+                    || ($payment !== null && ($payment->reservation_id !== $fundingReservationId
                     || ! in_array($payment->status, [PaymentStatus::Captured, PaymentStatus::PartiallyRefunded], true)
-                    || strtoupper((string) $payment->currency) !== strtoupper((string) $locked->currency)) {
+                    || strtoupper((string) $payment->currency) !== strtoupper((string) $locked->currency)))) {
                     throw ValidationException::withMessages([
                         'settlement' => "Payment for reservation {$item->reservation_id} is not an eligible captured payment in {$locked->currency}.",
                     ]);
                 }
 
-                $priorTransfers = (int) ProviderTransfer::query()
-                    ->where('reservation_payment_id', $payment->id)
-                    ->whereIn('status', [
-                        ProviderTransferStatus::Processed,
-                        ProviderTransferStatus::Pending,
-                        ProviderTransferStatus::Uncertain,
-                    ])
-                    ->lockForUpdate()
-                    ->sum('amount_minor');
+                $available = $this->availablePaymentFunds($payment);
+                if ($item->net_payable_minor > $available) {
+                    if (! $reservation->is_relocated_replacement) {
+                        throw ValidationException::withMessages([
+                            'settlement' => "Insufficient captured payment funds on payment {$payment?->id} to cover net payable {$item->net_payable_minor} (platform discount or refund shortfall requires Finance funding resolution).",
+                        ]);
+                    }
 
-                $refunds = (int) $payment->refunds()
-                    ->whereNotIn('status', ['failed', 'cancelled'])
-                    ->lockForUpdate()
-                    ->sum('amount_minor');
+                    $subsidyAmount = max(RazorpayRouteService::MINIMUM_TRANSFER_MINOR, $item->net_payable_minor - $available);
+                    $paymentAmount = $item->net_payable_minor - $subsidyAmount;
+                    if ($paymentAmount > 0 && $paymentAmount < RazorpayRouteService::MINIMUM_TRANSFER_MINOR) {
+                        $subsidyAmount = $item->net_payable_minor;
+                        $paymentAmount = 0;
+                    }
 
-                if ($item->net_payable_minor > $payment->amount_minor - $priorTransfers - $refunds) {
-                    throw ValidationException::withMessages([
-                        'settlement' => "Insufficient captured payment funds on payment {$payment->id} to cover net payable {$item->net_payable_minor} (platform discount or refund shortfall requires Finance funding resolution).",
+                    if ($paymentAmount < 0) {
+                        throw ValidationException::withMessages(['settlement' => 'The relocation payable is below Razorpay Route’s minimum transfer amount.']);
+                    }
+
+                    $subsidy = $this->relocationFunding->requireSubsidy($reservation, $subsidyAmount, $locked->currency);
+                    $item->update([
+                        'gross_amount_minor' => $item->gross_amount_minor - $subsidyAmount,
+                        'net_payable_minor' => $paymentAmount,
+                    ]);
+                    $locked->items()->create([
+                        'reservation_id' => $reservation->id,
+                        'platform_relocation_subsidy_id' => $subsidy->id,
+                        'item_type' => SettlementItemType::RelocationAdjustment,
+                        'gross_amount_minor' => $subsidyAmount,
+                        'net_payable_minor' => $subsidyAmount,
+                        'notes' => "Platform subsidy {$subsidy->subsidy_reference}",
                     ]);
                 }
             }
@@ -157,7 +173,7 @@ class ApprovePartnerSettlement
             $this->ledgerService->recordSettlementApproved($locked);
 
             return $locked;
-        });
+        }, 3);
 
         try {
             $approved->loadMissing('owner');
@@ -185,5 +201,20 @@ class ApprovePartnerSettlement
         }
 
         return $approved;
+    }
+
+    private function availablePaymentFunds(?ReservationPayment $payment): int
+    {
+        if ($payment === null) {
+            return 0;
+        }
+
+        $priorTransfers = (int) ProviderTransfer::query()->where('reservation_payment_id', $payment->id)
+            ->whereIn('status', [ProviderTransferStatus::Processed, ProviderTransferStatus::Pending, ProviderTransferStatus::Uncertain])
+            ->lockForUpdate()->pluck('amount_minor')->sum();
+        $refunds = (int) $payment->refunds()->whereNotIn('status', [RefundStatus::Failed, 'cancelled'])
+            ->lockForUpdate()->pluck('amount_minor')->sum();
+
+        return max(0, $payment->amount_minor - $priorTransfers - $refunds);
     }
 }

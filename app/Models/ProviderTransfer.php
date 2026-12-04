@@ -18,9 +18,11 @@ class ProviderTransfer extends Model
         'transfer_reference',
         'partner_settlement_id',
         'reservation_payment_id',
+        'platform_relocation_subsidy_id',
         'gateway',
         'gateway_mode',
         'gateway_payment_id',
+        'gateway_source_account_id',
         'gateway_transfer_id',
         'destination_account_id',
         'amount_minor',
@@ -63,8 +65,30 @@ class ProviderTransfer extends Model
         return $mode !== null
             && $this->gateway === 'razorpay'
             && $this->gateway_mode === $mode
-            && filled($this->gateway_payment_id)
+            && $this->fundingKey() !== null
+            && filled($this->gateway_payment_id ?? $this->gateway_source_account_id)
             && ! str_starts_with($this->destination_account_id, 'acc_mock_');
+    }
+
+    public function fundingKey(): ?string
+    {
+        if ($this->reservation_payment_id !== null && $this->platform_relocation_subsidy_id === null && $this->gateway_source_account_id === null) {
+            return 'payment:'.$this->reservation_payment_id;
+        }
+
+        if ($this->platform_relocation_subsidy_id !== null && $this->reservation_payment_id === null && $this->gateway_payment_id === null) {
+            return 'subsidy:'.$this->platform_relocation_subsidy_id;
+        }
+
+        return null;
+    }
+
+    public function wasRejectedBeforeDirectTransfer(): bool
+    {
+        return $this->platform_relocation_subsidy_id !== null
+            && $this->status === ProviderTransferStatus::Failed
+            && $this->gateway_transfer_id === null
+            && $this->error_code === 'DIRECT_TRANSFER_REJECTED';
     }
 
     /**

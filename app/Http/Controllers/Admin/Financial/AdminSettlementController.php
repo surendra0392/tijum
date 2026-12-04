@@ -160,7 +160,7 @@ class AdminSettlementController extends Controller
             ->with('success', "Draft settlement {$settlement->settlement_reference} generated successfully.");
     }
 
-    public function show(PartnerSettlement $settlement): Response
+    public function show(PartnerSettlement $settlement, Request $request): Response
     {
         $settlement->loadMissing([
             'owner',
@@ -170,7 +170,11 @@ class AdminSettlementController extends Controller
             'items.reservation.property',
         ]);
 
+        $admin = $request->user('admin');
+
         return Inertia::render('admin/settlements/show', [
+            'can_release' => $admin instanceof Admin && $admin->hasPermission('settlements.release')
+                && in_array($settlement->status, [SettlementStatus::Approved, SettlementStatus::Failed], true),
             'settlement' => [
                 'id' => $settlement->id,
                 'settlement_reference' => $settlement->settlement_reference,

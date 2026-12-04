@@ -17,6 +17,7 @@ class PartnerSettlementItem extends Model
         'partner_settlement_id',
         'reservation_id',
         'reservation_payment_id',
+        'platform_relocation_subsidy_id',
         'item_type',
         'gross_amount_minor',
         'commission_amount_minor',
@@ -49,6 +50,19 @@ class PartnerSettlementItem extends Model
             'refund_deduction_minor' => 'integer',
             'net_payable_minor' => 'integer',
         ];
+    }
+
+    public function fundingKey(): ?string
+    {
+        if ($this->reservation_payment_id !== null && $this->platform_relocation_subsidy_id === null) {
+            return 'payment:'.$this->reservation_payment_id;
+        }
+
+        if ($this->platform_relocation_subsidy_id !== null && $this->reservation_payment_id === null) {
+            return 'subsidy:'.$this->platform_relocation_subsidy_id;
+        }
+
+        return null;
     }
 
     /**
