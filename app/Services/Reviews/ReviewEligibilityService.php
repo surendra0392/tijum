@@ -7,6 +7,7 @@ namespace App\Services\Reviews;
 use App\Enums\PaymentStatus;
 use App\Enums\RefundStatus;
 use App\Enums\RelocationStatus;
+use App\Enums\ReservationFulfillmentStatus;
 use App\Enums\ReservationStatus;
 use App\Models\Reservation;
 use App\Models\ReservationRelocation;
@@ -65,6 +66,10 @@ class ReviewEligibilityService
 
         if ($reservation->status !== ReservationStatus::Confirmed) {
             return ReviewEligibilityResult::ineligible('Only confirmed reservations are eligible for a stay review.');
+        }
+
+        if ($reservation->fulfillment_status === ReservationFulfillmentStatus::NoShow && $reservation->no_show_confirmed_at !== null) {
+            return ReviewEligibilityResult::ineligible('Confirmed no-show reservations are not eligible for a stay review.');
         }
 
         // 5. Relocation source check: original reservation cancelled via accepted relocation is ineligible

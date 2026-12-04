@@ -61,6 +61,12 @@ class SaveReservationAllocations
                 ]);
             }
 
+            if ($lockedReservation->isNoShow()) {
+                throw ValidationException::withMessages([
+                    'reservation' => 'Room allocations cannot be modified while a no-show report is active.',
+                ]);
+            }
+
             $existingAllocations = $lockedReservation->allocations()->with('room')->get();
             $checkIn = $lockedReservation->check_in_date;
             $checkout = $lockedReservation->checkout_date;

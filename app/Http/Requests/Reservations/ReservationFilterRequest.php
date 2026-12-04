@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Requests\Reservations;
 
+use App\Enums\ReservationFulfillmentStatus;
 use App\Enums\ReservationStatus;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -24,6 +25,7 @@ class ReservationFilterRequest extends FormRequest
             'user_id' => ['sometimes', 'nullable', 'integer', 'exists:users,id'],
             'property_id' => ['sometimes', 'nullable', 'integer', 'exists:properties,id'],
             'status' => ['sometimes', 'nullable', Rule::in(ReservationStatus::values())],
+            'fulfillment_status' => ['sometimes', 'nullable', Rule::in(ReservationFulfillmentStatus::values())],
             'stay_stage' => [
                 'sometimes',
                 'nullable',
@@ -33,6 +35,8 @@ class ReservationFilterRequest extends FormRequest
                     'needs_room',
                     'checked_in',
                     'checked_out',
+                    'no_show',
+                    'review_required',
                     'awaiting_payment',
                     'cancelled',
                 ]),

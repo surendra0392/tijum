@@ -7,6 +7,7 @@ namespace App\Models;
 use App\Enums\CommissionBaseType;
 use App\Enums\CommissionSnapshotStatus;
 use App\Enums\PaymentStatus;
+use App\Enums\ReservationFulfillmentStatus;
 use App\Enums\ReservationQuantityBasis;
 use App\Enums\ReservationRateUnit;
 use App\Enums\ReservationStatus;
@@ -64,6 +65,7 @@ use Illuminate\Validation\ValidationException;
  * @property ReservationRateUnit $rate_unit
  * @property int $total_amount_minor
  * @property ReservationStatus $status
+ * @property ReservationFulfillmentStatus|null $fulfillment_status
  * @property CarbonImmutable $submitted_at
  * @property CarbonImmutable|null $payment_deadline_at
  * @property CarbonImmutable|null $confirmed_at
@@ -75,6 +77,9 @@ use Illuminate\Validation\ValidationException;
  * @property bool $requires_refund_review
  * @property CommissionSnapshotStatus $commission_status
  * @property CommissionBaseType $commission_base_type
+ * @property CarbonImmutable|null $early_check_in_approved_at
+ * @property string|null $early_check_in_approved_by_type
+ * @property int|null $early_check_in_approved_by_id
  * @property CarbonImmutable|null $checked_in_at
  * @property string|null $checked_in_by_type
  * @property int|null $checked_in_by_id
@@ -83,8 +88,21 @@ use Illuminate\Validation\ValidationException;
  * @property string|null $checked_out_by_type
  * @property int|null $checked_out_by_id
  * @property string|null $checkout_notes
+ * @property bool $early_departure
+ * @property string|null $departure_classification
+ * @property string|null $departure_reason
+ * @property CarbonImmutable|null $no_show_reported_at
+ * @property string|null $no_show_reported_by_type
+ * @property int|null $no_show_reported_by_id
+ * @property string|null $no_show_reason
+ * @property CarbonImmutable|null $no_show_confirmed_at
+ * @property int|null $no_show_confirmed_by_admin_id
+ * @property string|null $fulfillment_review_reason
+ * @property CarbonImmutable|null $fulfillment_corrected_at
+ * @property int|null $fulfillment_corrected_by_admin_id
  * @property array<int, array<string, mixed>>|null $room_allocation_history
  * @property-read Collection<int, ReservationRoomAllocation> $allocations
+ * @property-read Collection<int, ReservationFulfillmentEvent> $fulfillmentEvents
  * @property-read Collection<int, ReservationPayment> $payments
  * @property-read Collection<int, ReservationRefund> $refunds
  */
@@ -133,6 +151,7 @@ class Reservation extends Model
     {
         return [
             'status' => ReservationStatus::class,
+            'fulfillment_status' => ReservationFulfillmentStatus::class,
             'quantity_basis' => ReservationQuantityBasis::class,
             'rate_unit' => ReservationRateUnit::class,
             'check_in_date' => 'date',
@@ -142,8 +161,13 @@ class Reservation extends Model
             'confirmed_at' => 'datetime',
             'cancelled_at' => 'datetime',
             'expired_at' => 'datetime',
+            'early_check_in_approved_at' => 'datetime',
             'checked_in_at' => 'datetime',
             'checked_out_at' => 'datetime',
+            'early_departure' => 'boolean',
+            'no_show_reported_at' => 'datetime',
+            'no_show_confirmed_at' => 'datetime',
+            'fulfillment_corrected_at' => 'datetime',
             'room_allocation_history' => 'array',
             'early_check_in_requested' => 'boolean',
             'requires_refund_review' => 'boolean',
@@ -201,6 +225,16 @@ class Reservation extends Model
     public function allocations(): HasMany
     {
         return $this->hasMany(ReservationRoomAllocation::class, 'reservation_id')
+            ->orderBy('id');
+    }
+
+    /**
+     * @return HasMany<ReservationFulfillmentEvent, $this>
+     */
+    public function fulfillmentEvents(): HasMany
+    {
+        return $this->hasMany(ReservationFulfillmentEvent::class, 'reservation_id')
+            ->orderBy('created_at')
             ->orderBy('id');
     }
 
@@ -477,6 +511,42 @@ class Reservation extends Model
         return $this->checked_out_at !== null;
     }
 
+    public function isNoShow(): bool
+    {
+        return $this->fulfillment_status === ReservationFulfillmentStatus::NoShow
+            || $this->no_show_reported_at !== null;
+    }
+
+    public function isFulfillmentReviewRequired(): bool
+    {
+        return $this->fulfillment_status === ReservationFulfillmentStatus::ReviewRequired;
+    }
+
+    public function effectiveFulfillmentStatus(): ?ReservationFulfillmentStatus
+    {
+        if ($this->fulfillment_status instanceof ReservationFulfillmentStatus) {
+            return $this->fulfillment_status;
+        }
+
+        if ($this->checked_out_at !== null) {
+            return ReservationFulfillmentStatus::CheckedOut;
+        }
+
+        if ($this->checked_in_at !== null) {
+            return ReservationFulfillmentStatus::CheckedIn;
+        }
+
+        if ($this->no_show_reported_at !== null) {
+            return ReservationFulfillmentStatus::NoShow;
+        }
+
+        if ($this->status === ReservationStatus::Confirmed) {
+            return ReservationFulfillmentStatus::AwaitingArrival;
+        }
+
+        return null;
+    }
+
     public function markCheckedIn(string $byType, int $byId, ?string $notes = null): void
     {
         $this->updateAttendance(function (Reservation $locked) use ($byType, $byId, $notes): void {
@@ -493,6 +563,7 @@ class Reservation extends Model
                 'checked_in_by_type' => $byType,
                 'checked_in_by_id' => $byId,
                 'check_in_notes' => $notes ?: $locked->check_in_notes,
+                'fulfillment_status' => ReservationFulfillmentStatus::CheckedIn->value,
             ])->save();
         });
     }
@@ -509,6 +580,7 @@ class Reservation extends Model
                 'checked_in_by_type' => null,
                 'checked_in_by_id' => null,
                 'check_in_notes' => null,
+                'fulfillment_status' => ReservationFulfillmentStatus::AwaitingArrival->value,
             ])->save();
         });
     }
@@ -529,6 +601,7 @@ class Reservation extends Model
                 'checked_out_by_type' => $byType,
                 'checked_out_by_id' => $byId,
                 'checkout_notes' => $notes ?: $locked->checkout_notes,
+                'fulfillment_status' => ReservationFulfillmentStatus::CheckedOut->value,
             ])->save();
         });
     }
@@ -541,6 +614,12 @@ class Reservation extends Model
                 'checked_out_by_type' => null,
                 'checked_out_by_id' => null,
                 'checkout_notes' => null,
+                'early_departure' => false,
+                'departure_classification' => null,
+                'departure_reason' => null,
+                'fulfillment_status' => $locked->isCheckedIn()
+                    ? ReservationFulfillmentStatus::CheckedIn->value
+                    : ReservationFulfillmentStatus::AwaitingArrival->value,
             ])->save();
         });
     }

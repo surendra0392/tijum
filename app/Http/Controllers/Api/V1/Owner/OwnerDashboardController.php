@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Api\V1\Owner;
 
 use App\Enums\CaseStatus;
 use App\Enums\PropertyOperationalStatus;
+use App\Enums\ReservationFulfillmentStatus;
 use App\Enums\ReservationStatus;
 use App\Enums\ReviewStatus;
 use App\Enums\SettlementStatus;
@@ -37,7 +38,8 @@ class OwnerDashboardController extends ApiController
             ->count();
 
         $propertyIds = Property::query()->where('owner_id', $owner->id)->pluck('id');
-        $today = CarbonImmutable::now('Asia/Kolkata')->toDateString();
+        $now = CarbonImmutable::now('Asia/Kolkata');
+        $today = $now->toDateString();
 
         $verifiedProperties = Property::query()
             ->where('owner_id', $owner->id)
@@ -63,8 +65,8 @@ class OwnerDashboardController extends ApiController
         $upcomingCheckIns = Reservation::query()
             ->whereIn('property_id', $propertyIds)
             ->where('status', ReservationStatus::Confirmed)
-            ->whereDate('check_in_date', '>=', now()->toDateString())
-            ->whereDate('check_in_date', '<=', now()->addDays(7)->toDateString())
+            ->whereDate('check_in_date', '>=', $today)
+            ->whereDate('check_in_date', '<=', $now->addDays(7)->toDateString())
             ->count();
 
         $todayArrivals = Reservation::query()
@@ -72,6 +74,10 @@ class OwnerDashboardController extends ApiController
             ->where('status', ReservationStatus::Confirmed)
             ->whereDate('check_in_date', '<=', $today)
             ->whereNull('checked_in_at')
+            ->where(function ($query): void {
+                $query->whereNull('fulfillment_status')
+                    ->orWhere('fulfillment_status', '!=', ReservationFulfillmentStatus::NoShow->value);
+            })
             ->count();
         $todayDepartures = Reservation::query()
             ->whereIn('property_id', $propertyIds)
@@ -90,7 +96,34 @@ class OwnerDashboardController extends ApiController
             ->whereIn('property_id', $propertyIds)
             ->where('status', ReservationStatus::Confirmed)
             ->whereNull('checked_out_at')
+            ->where(function ($query): void {
+                $query->whereNull('fulfillment_status')
+                    ->orWhere('fulfillment_status', '!=', ReservationFulfillmentStatus::NoShow->value);
+            })
             ->whereDate('checkout_date', '>=', $today)
+            ->count();
+        $overdueArrivals = Reservation::query()
+            ->whereIn('property_id', $propertyIds)
+            ->where('status', ReservationStatus::Confirmed)
+            ->whereNull('checked_in_at')
+            ->whereNull('checked_out_at')
+            ->where(function ($query): void {
+                $query->whereNull('fulfillment_status')
+                    ->orWhere('fulfillment_status', '!=', ReservationFulfillmentStatus::NoShow->value);
+            })
+            ->whereDate('check_in_date', '<', $today)
+            ->count();
+        $overdueDepartures = Reservation::query()
+            ->whereIn('property_id', $propertyIds)
+            ->where('status', ReservationStatus::Confirmed)
+            ->whereNotNull('checked_in_at')
+            ->whereNull('checked_out_at')
+            ->whereDate('checkout_date', '<', $today)
+            ->count();
+        $noShows = Reservation::query()
+            ->whereIn('property_id', $propertyIds)
+            ->where('status', ReservationStatus::Confirmed)
+            ->where('fulfillment_status', ReservationFulfillmentStatus::NoShow->value)
             ->count();
         $pendingReviews = PropertyReview::query()
             ->whereIn('property_id', $propertyIds)
@@ -146,6 +179,9 @@ class OwnerDashboardController extends ApiController
                 'today_departures' => $todayDepartures,
                 'in_house_guests' => $inHouseGuests,
                 'active_reservations' => $activeReservations,
+                'overdue_arrivals' => $overdueArrivals,
+                'overdue_departures' => $overdueDepartures,
+                'no_shows' => $noShows,
                 'pending_reviews' => $pendingReviews,
                 'open_complaints' => $openComplaints,
                 'unsettled_payout_paise' => $unsettledPayoutPaisa,

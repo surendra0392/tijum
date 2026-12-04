@@ -27,7 +27,10 @@ class ReservationPolicy
     public function cancelByUser(User $user, Reservation $reservation): bool
     {
         return $reservation->user_id === $user->id
-            && $reservation->status->canBeCancelled();
+            && $reservation->status->canBeCancelled()
+            && $reservation->checked_in_at === null
+            && $reservation->checked_out_at === null
+            && ! $reservation->isNoShow();
     }
 
     public function payByUser(User $user, Reservation $reservation): bool
@@ -51,7 +54,10 @@ class ReservationPolicy
     public function cancelByOwner(Owner $owner, Reservation $reservation): bool
     {
         return $this->viewByOwner($owner, $reservation)
-            && in_array($reservation->status, [ReservationStatus::AwaitingPayment, ReservationStatus::Confirmed], true);
+            && in_array($reservation->status, [ReservationStatus::AwaitingPayment, ReservationStatus::Confirmed], true)
+            && $reservation->checked_in_at === null
+            && $reservation->checked_out_at === null
+            && ! $reservation->isNoShow();
     }
 
     public function allocateByOwner(Owner $owner, Reservation $reservation): bool

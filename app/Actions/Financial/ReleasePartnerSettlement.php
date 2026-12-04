@@ -215,6 +215,8 @@ class ReleasePartnerSettlement
                 if ($reservation === null
                     || $reservation->status !== ReservationStatus::Confirmed
                     || $reservation->requires_refund_review
+                    || $reservation->isNoShow()
+                    || $reservation->isFulfillmentReviewRequired()
                     || $reservation->cases()
                         ->whereNotIn('status', [CaseStatus::Resolved->value, CaseStatus::Closed->value])
                         ->lockForUpdate()

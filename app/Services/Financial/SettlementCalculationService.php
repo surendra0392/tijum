@@ -7,6 +7,7 @@ namespace App\Services\Financial;
 use App\Enums\CaseStatus;
 use App\Enums\PaymentStatus;
 use App\Enums\RefundStatus;
+use App\Enums\ReservationFulfillmentStatus;
 use App\Enums\ReservationStatus;
 use App\Enums\SettlementItemType;
 use App\Enums\SettlementStatus;
@@ -46,6 +47,13 @@ class SettlementCalculationService
             ->whereIn('property_id', $propertyIds)
             ->where('status', ReservationStatus::Confirmed)
             ->where('requires_refund_review', false)
+            ->where(function (Builder $query): void {
+                $query->whereNull('fulfillment_status')
+                    ->orWhereNotIn('fulfillment_status', [
+                        ReservationFulfillmentStatus::NoShow->value,
+                        ReservationFulfillmentStatus::ReviewRequired->value,
+                    ]);
+            })
             ->where(function (Builder $query): void {
                 $query->whereHas('payments', function (Builder $payQuery): void {
                     $payQuery->whereIn('status', [PaymentStatus::Captured, PaymentStatus::PartiallyRefunded]);

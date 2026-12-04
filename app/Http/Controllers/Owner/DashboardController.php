@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Owner;
 use App\Enums\CaseStatus;
 use App\Enums\OwnerStatus;
 use App\Enums\OwnerVerificationStatus;
+use App\Enums\ReservationFulfillmentStatus;
 use App\Enums\ReservationStatus;
 use App\Enums\ReviewStatus;
 use App\Enums\SettlementStatus;
@@ -20,6 +21,8 @@ use App\Models\PropertyRoom;
 use App\Models\PropertyRoomType;
 use App\Models\Reservation;
 use App\Services\PartnerVerificationChecklist;
+use App\Services\Reservations\ReservationFulfillmentService;
+use App\Services\StayTimingPolicy;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -29,6 +32,8 @@ class DashboardController extends Controller
 {
     public function __construct(
         public readonly PartnerVerificationChecklist $checklist,
+        private readonly StayTimingPolicy $timing,
+        private readonly ReservationFulfillmentService $fulfillment,
     ) {}
 
     public function __invoke(Request $request): Response
@@ -66,13 +71,16 @@ class DashboardController extends Controller
             OwnerStatus::Suspended => 'Partner operations suspended',
         };
 
-        $today = CarbonImmutable::now('Asia/Kolkata')->toDateString();
+        $tz = $this->timing->timezone();
+        $nowIst = CarbonImmutable::now($tz);
+        $today = $nowIst->toDateString();
 
         $todayArrivals = Reservation::query()
             ->whereHas('property', static fn ($p) => $p->where('owner_id', $owner->id))
             ->where('status', ReservationStatus::Confirmed)
             ->whereDate('check_in_date', '<=', $today)
             ->whereNull('checked_in_at')
+            ->whereNull('no_show_reported_at')
             ->count();
 
         $todayDepartures = Reservation::query()
@@ -94,8 +102,34 @@ class DashboardController extends Controller
             ->whereHas('property', static fn ($p) => $p->where('owner_id', $owner->id))
             ->where('status', ReservationStatus::Confirmed)
             ->whereNull('checked_out_at')
+            ->whereNull('no_show_reported_at')
             ->whereDate('checkout_date', '>=', $today)
             ->count();
+
+        $noShowsCount = Reservation::query()
+            ->whereHas('property', static fn ($p) => $p->where('owner_id', $owner->id))
+            ->where(static function ($q): void {
+                $q->where('fulfillment_status', ReservationFulfillmentStatus::NoShow->value)
+                    ->orWhereNotNull('no_show_reported_at');
+            })
+            ->count();
+
+        $activeConfirmed = Reservation::query()
+            ->whereHas('property', static fn ($p) => $p->where('owner_id', $owner->id))
+            ->where('status', ReservationStatus::Confirmed)
+            ->whereNull('checked_out_at')
+            ->whereNull('no_show_reported_at')
+            ->get(['id', 'status', 'fulfillment_status', 'check_in_date', 'checkout_date', 'early_check_in_requested', 'early_check_in_approved_at', 'requested_arrival_time', 'checked_in_at', 'checked_out_at', 'no_show_reported_at', 'no_show_confirmed_at', 'requires_refund_review']);
+
+        $overdueArrivals = 0;
+        $overdueDepartures = 0;
+        foreach ($activeConfirmed as $stay) {
+            if ($stay->checked_in_at === null && $nowIst->greaterThan($this->fulfillment->scheduledCheckInAt($stay)) && $nowIst->lessThan($this->fulfillment->scheduledCheckOutAt($stay))) {
+                $overdueArrivals++;
+            } elseif ($stay->checked_in_at !== null && $nowIst->greaterThan($this->fulfillment->scheduledCheckOutAt($stay))) {
+                $overdueDepartures++;
+            }
+        }
 
         $pendingReviews = PropertyReview::query()
             ->whereHas('property', static fn ($p) => $p->where('owner_id', $owner->id))
@@ -119,6 +153,9 @@ class DashboardController extends Controller
                 'todayDepartures' => $todayDepartures,
                 'inHouseGuests' => $inHouseGuests,
                 'activeReservations' => $activeReservations,
+                'overdueArrivals' => $overdueArrivals,
+                'overdueDepartures' => $overdueDepartures,
+                'noShowsCount' => $noShowsCount,
                 'pendingReviews' => $pendingReviews,
                 'openComplaints' => $openComplaints,
                 'unsettledPayoutMinor' => $unsettledPayoutMinor,

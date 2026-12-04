@@ -15,6 +15,7 @@ enum CaseCategory: string
     case PaymentProblem = 'payment_problem';
     case RefundRequest = 'refund_request';
     case SafetyConcern = 'safety_concern';
+    case FulfillmentDispute = 'fulfillment_dispute';
     case CustomerOther = 'customer_other';
 
     public function label(): string
@@ -29,6 +30,7 @@ enum CaseCategory: string
             self::PaymentProblem => 'Payment or Transaction Problem',
             self::RefundRequest => 'Cancellation & Refund Request',
             self::SafetyConcern => 'Safety or Urgent Habitation Concern',
+            self::FulfillmentDispute => 'Check-in, Checkout or No-Show Record Issue',
             self::CustomerOther => 'General Stay Issue',
         };
     }

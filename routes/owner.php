@@ -94,8 +94,10 @@ Route::prefix('owner')
             // Operations: Check-ins & Check-outs (Front Desk)
             Route::prefix('front-desk')->name('front-desk.')->group(function (): void {
                 Route::get('/', [OwnerFrontDeskController::class, 'index'])->name('index');
+                Route::post('{reservation}/approve-early-check-in', [ReservationCheckInOutController::class, 'approveEarlyCheckIn'])->name('approve-early-check-in');
                 Route::post('{reservation}/check-in', [ReservationCheckInOutController::class, 'checkIn'])->name('check-in');
                 Route::post('{reservation}/check-out', [ReservationCheckInOutController::class, 'checkOut'])->name('check-out');
+                Route::post('{reservation}/no-show', [ReservationCheckInOutController::class, 'reportNoShow'])->name('no-show');
             });
 
             // Operations: Complaints
@@ -113,8 +115,10 @@ Route::prefix('owner')
                 Route::get('{reservation}', [ReservationController::class, 'show'])->name('show');
                 Route::post('{reservation}/cancel', ReservationCancellationController::class)->name('cancel');
                 Route::put('{reservation}/allocations', [ReservationAllocationController::class, 'update'])->name('allocations');
+                Route::post('{reservation}/approve-early-check-in', [ReservationCheckInOutController::class, 'approveEarlyCheckIn'])->name('approve-early-check-in');
                 Route::post('{reservation}/check-in', [ReservationCheckInOutController::class, 'checkIn'])->name('check-in');
                 Route::post('{reservation}/check-out', [ReservationCheckInOutController::class, 'checkOut'])->name('check-out');
+                Route::post('{reservation}/no-show', [ReservationCheckInOutController::class, 'reportNoShow'])->name('no-show');
             });
 
             Route::prefix('cases')->name('cases.')->group(function (): void {

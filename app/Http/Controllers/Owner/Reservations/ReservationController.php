@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Owner\Reservations;
 
+use App\Enums\ReservationFulfillmentStatus;
 use App\Enums\ReservationStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Reservations\ReservationFilterRequest;
@@ -78,6 +79,7 @@ class ReservationController extends Controller
                 ->where('status', ReservationStatus::Confirmed)
                 ->whereNull('checked_in_at')
                 ->whereNull('checked_out_at')
+                ->whereNull('no_show_reported_at')
                 ->count(),
             'checked_in' => (clone $scopedBaseQuery)
                 ->where('status', ReservationStatus::Confirmed)
@@ -86,6 +88,12 @@ class ReservationController extends Controller
                 ->count(),
             'checked_out' => (clone $scopedBaseQuery)
                 ->whereNotNull('checked_out_at')
+                ->count(),
+            'no_show' => (clone $scopedBaseQuery)
+                ->where(function (Builder $q): void {
+                    $q->where('fulfillment_status', ReservationFulfillmentStatus::NoShow->value)
+                        ->orWhereNotNull('no_show_reported_at');
+                })
                 ->count(),
             'awaiting_payment' => (clone $scopedBaseQuery)
                 ->where('status', ReservationStatus::AwaitingPayment)
@@ -100,7 +108,7 @@ class ReservationController extends Controller
             ->sum('total_amount_minor');
 
         $query = (clone $scopedBaseQuery)
-            ->with(['property', 'roomType', 'successfulPayment', 'review', 'user.identityVerification', 'allocations.room']);
+            ->with(['property', 'roomType', 'successfulPayment', 'payments', 'refunds', 'originalReservation.payments', 'review', 'user.identityVerification', 'allocations.room']);
 
         if ($activeStayStage !== null) {
             match ($activeStayStage) {
@@ -108,13 +116,19 @@ class ReservationController extends Controller
                 'awaiting_arrival' => $query
                     ->where('status', ReservationStatus::Confirmed)
                     ->whereNull('checked_in_at')
-                    ->whereNull('checked_out_at'),
+                    ->whereNull('checked_out_at')
+                    ->whereNull('no_show_reported_at'),
                 'checked_in' => $query
                     ->where('status', ReservationStatus::Confirmed)
                     ->whereNotNull('checked_in_at')
                     ->whereNull('checked_out_at'),
                 'checked_out' => $query
                     ->whereNotNull('checked_out_at'),
+                'no_show' => $query->where(function (Builder $q): void {
+                    $q->where('fulfillment_status', ReservationFulfillmentStatus::NoShow->value)
+                        ->orWhereNotNull('no_show_reported_at');
+                }),
+                'review_required' => $query->where('fulfillment_status', ReservationFulfillmentStatus::ReviewRequired->value),
                 'awaiting_payment' => $query
                     ->where('status', ReservationStatus::AwaitingPayment),
                 'cancelled' => $query
@@ -123,6 +137,8 @@ class ReservationController extends Controller
             };
         } elseif ($activeStatus !== null) {
             $query->where('status', $activeStatus);
+        } elseif (! empty($filters['fulfillment_status'])) {
+            $query->where('fulfillment_status', $filters['fulfillment_status']);
         }
 
         $sort = ! empty($filters['sort']) ? (string) $filters['sort'] : 'newest';
@@ -184,6 +200,7 @@ class ReservationController extends Controller
         return $query
             ->where('status', ReservationStatus::Confirmed)
             ->whereNull('checked_out_at')
+            ->whereNull('no_show_reported_at')
             ->whereRaw(
                 '(SELECT COALESCE(SUM(allocated_quantity), 0) FROM reservation_room_allocations WHERE reservation_room_allocations.reservation_id = reservations.id) < reservations.quantity',
             );

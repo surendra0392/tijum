@@ -255,10 +255,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/KycRequiredError'
+  /owner/reservations:
+    get:
+      tags: [Owner Reservations]
+      summary: List partner reservations across lifecycle stages
+      operationId: listOwnerReservations
+      parameters:
+        - in: query
+          name: stage
+          schema:
+            type: string
+            enum:
+              - arrivals
+              - in_house
+              - departures
+              - overdue
+              - no_show
+              - upcoming
+              - past
+              - cancelled
+        - in: query
+          name: status
+          schema:
+            type: string
+        - in: query
+          name: page
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Paginated list of partner reservations with fulfillment snapshots
   /owner/reservations/{reference}:
     get:
       tags: [Owner Reservations]
-      summary: Get reservation details including minimized primary-guest KYC badge
+      summary: Get reservation details including minimized primary-guest KYC badge and fulfillment snapshot
       operationId: getOwnerReservation
       parameters:
         - in: path
@@ -268,7 +298,128 @@ paths:
             type: string
       responses:
         '200':
-          description: Reservation detail including customer_kyc minimized summary
+          description: Reservation detail including customer_kyc and fulfillment snapshot
+  /owner/reservations/{reference}/approve-early-check-in:
+    post:
+      tags: [Owner Reservations]
+      summary: Approve a guest's early check-in request without prematurely checking in
+      operationId: approveOwnerReservationEarlyCheckIn
+      parameters:
+        - in: path
+          name: reference
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                notes:
+                  type: string
+                  maxLength: 1000
+      responses:
+        '200':
+          description: Early check-in approved
+        '422':
+          description: Validation error
+  /owner/reservations/{reference}/check-in:
+    post:
+      tags: [Owner Reservations]
+      summary: Mark a confirmed, paid, room-allocated guest checked in under transactional lock
+      operationId: checkInOwnerReservation
+      parameters:
+        - in: path
+          name: reference
+          required: true
+          schema:
+            type: string
+        - in: header
+          name: Idempotency-Key
+          required: false
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                notes:
+                  type: string
+                  maxLength: 1000
+      responses:
+        '200':
+          description: Guest checked in
+        '422':
+          description: Precondition or check-in window violation
+  /owner/reservations/{reference}/check-out:
+    post:
+      tags: [Owner Reservations]
+      summary: Mark an in-house guest checked out and classify scheduled vs early vs overdue departure
+      operationId: checkOutOwnerReservation
+      parameters:
+        - in: path
+          name: reference
+          required: true
+          schema:
+            type: string
+        - in: header
+          name: Idempotency-Key
+          required: false
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                notes:
+                  type: string
+                  maxLength: 1000
+                departure_reason:
+                  type: string
+                  maxLength: 500
+      responses:
+        '200':
+          description: Guest checked out
+        '422':
+          description: Guest is not checked in or validation failed
+  /owner/reservations/{reference}/no-show:
+    post:
+      tags: [Owner Reservations]
+      summary: Report a confirmed booking as guest no-show and release physical room allocations
+      operationId: reportOwnerReservationNoShow
+      parameters:
+        - in: path
+          name: reference
+          required: true
+          schema:
+            type: string
+        - in: header
+          name: Idempotency-Key
+          required: false
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  minLength: 10
+                  maxLength: 1000
+      responses:
+        '200':
+          description: No-show reported
+        '422':
+          description: No-show precondition violation
 components:
   securitySchemes:
     sanctumAuth:
@@ -470,3 +621,59 @@ components:
               type: array
               items:
                 type: string
+    ReservationFulfillmentStatus:
+      type: string
+      enum:
+        - awaiting_arrival
+        - checked_in
+        - checked_out
+        - no_show
+        - review_required
+    FulfillmentSnapshot:
+      type: object
+      properties:
+        fulfillment_status:
+          $ref: '#/components/schemas/ReservationFulfillmentStatus'
+        fulfillment_status_label:
+          type: string
+        fulfillment_semantic:
+          type: string
+        stay_condition:
+          type: string
+        stay_condition_label:
+          type: string
+        is_overdue_arrival:
+          type: boolean
+        is_overdue_checkout:
+          type: boolean
+        early_check_in_approved:
+          type: boolean
+        can_approve_early_check_in:
+          type: boolean
+        can_check_in:
+          type: boolean
+        can_check_out:
+          type: boolean
+        can_report_no_show:
+          type: boolean
+        early_departure:
+          type: boolean
+        departure_classification:
+          type: string
+          nullable: true
+        departure_reason:
+          type: string
+          nullable: true
+        is_no_show:
+          type: boolean
+        no_show_reported_at:
+          type: string
+          format: date-time
+          nullable: true
+        no_show_confirmed_at:
+          type: string
+          format: date-time
+          nullable: true
+        no_show_reason:
+          type: string
+          nullable: true

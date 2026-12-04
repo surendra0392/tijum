@@ -4,24 +4,33 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\V1\Owner;
 
+use App\Enums\ReservationFulfillmentStatus;
 use App\Enums\ReservationStatus;
 use App\Http\Controllers\Api\V1\ApiController;
 use App\Http\Resources\Api\V1\ReservationResource;
 use App\Models\Owner;
 use App\Models\Property;
 use App\Models\Reservation;
+use App\Services\Reservations\ReservationFulfillmentService;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class OwnerReservationController extends ApiController
 {
+    public function __construct(
+        private readonly ReservationFulfillmentService $fulfillment,
+    ) {}
+
     public function index(Request $request): JsonResponse
     {
         /** @var Owner $owner */
         $owner = $request->user();
 
         $propertyIds = Property::query()->where('owner_id', $owner->id)->pluck('id');
+        $today = CarbonImmutable::now('Asia/Kolkata')->toDateString();
 
         $query = Reservation::query()
             ->whereIn('property_id', $propertyIds)
@@ -29,16 +38,57 @@ class OwnerReservationController extends ApiController
             ->latest('created_at');
 
         $validated = $request->validate([
-            'stage' => ['nullable', Rule::in(['upcoming', 'past', 'cancelled'])],
+            'stage' => ['nullable', Rule::in(['arrivals', 'in_house', 'departures', 'overdue', 'no_show', 'upcoming', 'past', 'cancelled'])],
         ]);
 
         match ($validated['stage'] ?? null) {
+            'arrivals' => $query
+                ->where('status', ReservationStatus::Confirmed)
+                ->whereNull('checked_in_at')
+                ->whereNull('checked_out_at')
+                ->where(function ($sub): void {
+                    $sub->whereNull('fulfillment_status')
+                        ->orWhere('fulfillment_status', '!=', ReservationFulfillmentStatus::NoShow->value);
+                })
+                ->whereDate('check_in_date', '<=', $today),
+            'in_house' => $query
+                ->where('status', ReservationStatus::Confirmed)
+                ->whereNotNull('checked_in_at')
+                ->whereNull('checked_out_at'),
+            'departures' => $query
+                ->where('status', ReservationStatus::Confirmed)
+                ->whereNotNull('checked_in_at')
+                ->whereNull('checked_out_at')
+                ->whereDate('checkout_date', '<=', $today),
+            'overdue' => $query
+                ->where('status', ReservationStatus::Confirmed)
+                ->whereNull('checked_out_at')
+                ->where(function ($sub) use ($today): void {
+                    $sub->where(function ($arrival) use ($today): void {
+                        $arrival->whereNull('checked_in_at')
+                            ->where(function ($ns): void {
+                                $ns->whereNull('fulfillment_status')
+                                    ->orWhere('fulfillment_status', '!=', ReservationFulfillmentStatus::NoShow->value);
+                            })
+                            ->whereDate('check_in_date', '<', $today);
+                    })->orWhere(function ($dep) use ($today): void {
+                        $dep->whereNotNull('checked_in_at')
+                            ->whereDate('checkout_date', '<', $today);
+                    });
+                }),
+            'no_show' => $query
+                ->where('status', ReservationStatus::Confirmed)
+                ->where('fulfillment_status', ReservationFulfillmentStatus::NoShow->value),
             'upcoming' => $query
                 ->where('status', ReservationStatus::Confirmed)
-                ->whereDate('checkout_date', '>=', now()->toDateString()),
+                ->where(function ($sub): void {
+                    $sub->whereNull('fulfillment_status')
+                        ->orWhere('fulfillment_status', '!=', ReservationFulfillmentStatus::NoShow->value);
+                })
+                ->whereDate('checkout_date', '>=', $today),
             'past' => $query
                 ->where('status', ReservationStatus::Confirmed)
-                ->whereDate('checkout_date', '<', now()->toDateString()),
+                ->whereDate('checkout_date', '<', $today),
             'cancelled' => $query->whereIn('status', [ReservationStatus::Cancelled, ReservationStatus::Expired]),
             default => null,
         };
@@ -80,17 +130,43 @@ class OwnerReservationController extends ApiController
         return $this->success(new ReservationResource($reservation));
     }
 
+    public function approveEarlyCheckIn(Request $request, string $reference): JsonResponse
+    {
+        /** @var Owner $owner */
+        $owner = $request->user();
+
+        $reservation = $this->findOwnerReservation($owner, $reference);
+        if ($reservation === null) {
+            return $this->error("Reservation '{$reference}' not found or unauthorized.", 'NOT_FOUND', 404);
+        }
+
+        $validated = $request->validate([
+            'notes' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        try {
+            $updated = $this->fulfillment->approveEarlyCheckIn(
+                $reservation,
+                'owner',
+                $owner->id,
+                $validated['notes'] ?? null,
+            );
+        } catch (ValidationException $e) {
+            return $this->error($e->validator->errors()->first() ?: 'Unable to approve early check-in.', 'FULFILLMENT_VALIDATION_ERROR', 422);
+        }
+
+        return $this->success(
+            new ReservationResource($this->reloadForResource($updated)),
+            "Early check-in approved for booking {$updated->booking_reference}."
+        );
+    }
+
     public function checkIn(Request $request, string $reference): JsonResponse
     {
         /** @var Owner $owner */
         $owner = $request->user();
 
-        $reservation = Reservation::query()
-            ->where('booking_reference', $reference)
-            ->whereHas('property', fn ($p) => $p->where('owner_id', $owner->id))
-            ->with(['property.city', 'property.media', 'roomType', 'user.identityVerification', 'payments', 'refunds', 'allocations.room'])
-            ->first();
-
+        $reservation = $this->findOwnerReservation($owner, $reference);
         if ($reservation === null) {
             return $this->error("Reservation '{$reference}' not found or unauthorized.", 'NOT_FOUND', 404);
         }
@@ -103,11 +179,25 @@ class OwnerReservationController extends ApiController
             'notes' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $reservation->markCheckedIn('owner', $owner->id, $validated['notes'] ?? null);
+        $idempotencyKey = $request->header('Idempotency-Key');
+
+        try {
+            $result = $this->fulfillment->confirmCheckIn(
+                $reservation,
+                'owner',
+                $owner->id,
+                $validated['notes'] ?? null,
+                is_string($idempotencyKey) && $idempotencyKey !== '' ? $idempotencyKey : null,
+            );
+        } catch (ValidationException $e) {
+            return $this->error($e->validator->errors()->first() ?: 'Check-in rejected.', 'FULFILLMENT_VALIDATION_ERROR', 422);
+        }
+
+        $updated = $result['reservation'];
 
         return $this->success(
-            new ReservationResource($reservation->fresh(['property.city', 'property.media', 'roomType', 'user.identityVerification', 'payments', 'refunds', 'allocations.room'])),
-            "Guest for booking {$reservation->booking_reference} marked as checked in."
+            new ReservationResource($this->reloadForResource($updated)),
+            "Guest for booking {$updated->booking_reference} marked as checked in."
         );
     }
 
@@ -116,12 +206,7 @@ class OwnerReservationController extends ApiController
         /** @var Owner $owner */
         $owner = $request->user();
 
-        $reservation = Reservation::query()
-            ->where('booking_reference', $reference)
-            ->whereHas('property', fn ($p) => $p->where('owner_id', $owner->id))
-            ->with(['property.city', 'property.media', 'roomType', 'user.identityVerification', 'payments', 'refunds', 'allocations.room'])
-            ->first();
-
+        $reservation = $this->findOwnerReservation($owner, $reference);
         if ($reservation === null) {
             return $this->error("Reservation '{$reference}' not found or unauthorized.", 'NOT_FOUND', 404);
         }
@@ -136,13 +221,80 @@ class OwnerReservationController extends ApiController
 
         $validated = $request->validate([
             'notes' => ['nullable', 'string', 'max:1000'],
+            'departure_reason' => ['nullable', 'string', 'max:500'],
         ]);
 
-        $reservation->markCheckedOut('owner', $owner->id, $validated['notes'] ?? null);
+        $idempotencyKey = $request->header('Idempotency-Key');
+
+        try {
+            $result = $this->fulfillment->confirmCheckOut(
+                $reservation,
+                'owner',
+                $owner->id,
+                $validated['notes'] ?? null,
+                $validated['departure_reason'] ?? null,
+                false,
+                is_string($idempotencyKey) && $idempotencyKey !== '' ? $idempotencyKey : null,
+            );
+        } catch (ValidationException $e) {
+            return $this->error($e->validator->errors()->first() ?: 'Check-out rejected.', 'FULFILLMENT_VALIDATION_ERROR', 422);
+        }
+
+        $updated = $result['reservation'];
 
         return $this->success(
-            new ReservationResource($reservation->fresh(['property.city', 'property.media', 'roomType', 'user.identityVerification', 'payments', 'refunds', 'allocations.room'])),
-            "Guest for booking {$reservation->booking_reference} marked as checked out."
+            new ReservationResource($this->reloadForResource($updated)),
+            "Guest for booking {$updated->booking_reference} marked as checked out."
         );
+    }
+
+    public function noShow(Request $request, string $reference): JsonResponse
+    {
+        /** @var Owner $owner */
+        $owner = $request->user();
+
+        $reservation = $this->findOwnerReservation($owner, $reference);
+        if ($reservation === null) {
+            return $this->error("Reservation '{$reference}' not found or unauthorized.", 'NOT_FOUND', 404);
+        }
+
+        $validated = $request->validate([
+            'reason' => ['required', 'string', 'min:10', 'max:1000'],
+        ]);
+
+        $idempotencyKey = $request->header('Idempotency-Key');
+
+        try {
+            $result = $this->fulfillment->reportNoShow(
+                $reservation,
+                'owner',
+                $owner->id,
+                $validated['reason'],
+                is_string($idempotencyKey) && $idempotencyKey !== '' ? $idempotencyKey : null,
+            );
+        } catch (ValidationException $e) {
+            return $this->error($e->validator->errors()->first() ?: 'No-show report rejected.', 'FULFILLMENT_VALIDATION_ERROR', 422);
+        }
+
+        $updated = $result['reservation'];
+
+        return $this->success(
+            new ReservationResource($this->reloadForResource($updated)),
+            "Booking {$updated->booking_reference} recorded as no-show."
+        );
+    }
+
+    private function findOwnerReservation(Owner $owner, string $reference): ?Reservation
+    {
+        return Reservation::query()
+            ->where('booking_reference', $reference)
+            ->whereHas('property', fn ($p) => $p->where('owner_id', $owner->id))
+            ->with(['property.city', 'property.media', 'roomType', 'user.identityVerification', 'payments', 'refunds', 'allocations.room'])
+            ->first();
+    }
+
+    private function reloadForResource(Reservation $reservation): Reservation
+    {
+        return $reservation->fresh(['property.city', 'property.media', 'roomType', 'user.identityVerification', 'payments', 'refunds', 'allocations.room']) ?? $reservation;
     }
 }

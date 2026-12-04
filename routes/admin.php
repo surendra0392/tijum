@@ -132,6 +132,8 @@ Route::prefix('admin')
                 ->group(function (): void {
                     Route::get('/', [ReservationController::class, 'index'])->name('index');
                     Route::get('{reservation}', [ReservationController::class, 'show'])->name('show');
+                    Route::post('{reservation}/fulfillment-correction', [ReservationController::class, 'correctFulfillment'])
+                        ->name('fulfillment.correct');
                 });
 
             Route::prefix('payments')

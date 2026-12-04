@@ -155,6 +155,13 @@ class AdminNotificationTemplateController extends Controller
             'reason' => 'Password changed from Security Settings',
             'document_type' => 'Driving Licence',
             'verification_reference' => 'KYC-2026-AB12CD34',
+            'actual_check_in_at' => '15 Nov 2026, 09:18 IST',
+            'actual_checkout_at' => '20 Nov 2026, 07:45 IST',
+            'departure_type' => 'Standard Check-Out',
+            'no_show_reason' => 'Guest did not arrive by 18:00 IST and did not respond to calls.',
+            'correction_summary' => 'Check-out record confirmed after operations verification.',
+            'overdue_type' => 'Overdue Arrival Confirmation',
+            'overdue_since' => '15 Nov 2026, 09:00 IST',
             'review_url' => 'https://tijum.com/reservations/TIJ-HYD-7829/reviews/create',
             'action_url' => 'https://tijum.com/reservations/TIJ-HYD-7829',
         ];

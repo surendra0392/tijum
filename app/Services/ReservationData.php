@@ -12,9 +12,11 @@ use App\Enums\ReservationStatus;
 use App\Models\PropertyRoom;
 use App\Models\PropertyRoomType;
 use App\Models\Reservation;
+use App\Models\ReservationFulfillmentEvent;
 use App\Models\ReservationRoomAllocation;
 use App\Services\Kyc\CustomerKycEligibilityService;
 use App\Services\Protection\CancellationPolicyService;
+use App\Services\Reservations\ReservationFulfillmentService;
 use App\Services\Reviews\ReviewEligibilityService;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -27,6 +29,7 @@ class ReservationData
     public function __construct(
         private readonly StayTimingPolicy $timing,
         private readonly ?ReviewEligibilityService $eligibilityService = null,
+        private readonly ?ReservationFulfillmentService $fulfillmentService = null,
     ) {}
 
     /**
@@ -41,6 +44,10 @@ class ReservationData
             'successfulPayment',
             'review',
             'user.identityVerification',
+            'payments',
+            'refunds',
+            'originalReservation.payments',
+            'allocations',
         ];
 
         if ($viewer === 'owner' || $viewer === 'admin') {
@@ -53,6 +60,8 @@ class ReservationData
         $customerKycSummary = $reservation->user !== null
             ? $kycEligibility->ownerSummary($reservation->user)
             : null;
+        $fulfillment = ($this->fulfillmentService ?? app(ReservationFulfillmentService::class))
+            ->evaluateSnapshot($reservation);
 
         $summary = [
             'booking_reference' => $reservation->booking_reference,
@@ -84,10 +93,20 @@ class ReservationData
             'requested_arrival_time' => $this->timeValue($reservation->requested_arrival_time),
             'is_checked_in' => $reservation->checked_in_at !== null,
             'checked_in_at' => $reservation->checked_in_at?->toISOString(),
-            'check_in_notes' => $reservation->check_in_notes,
+            'check_in_notes' => $viewer === 'customer' ? null : $reservation->check_in_notes,
             'is_checked_out' => $reservation->checked_out_at !== null,
             'checked_out_at' => $reservation->checked_out_at?->toISOString(),
-            'checkout_notes' => $reservation->checkout_notes,
+            'checkout_notes' => $viewer === 'customer' ? null : $reservation->checkout_notes,
+            'fulfillment' => $fulfillment,
+            'fulfillment_status' => $fulfillment['fulfillment_status'],
+            'fulfillment_status_label' => $fulfillment['fulfillment_status_label'],
+            'stay_condition' => $fulfillment['stay_condition'],
+            'stay_condition_label' => $fulfillment['stay_condition_label'],
+            'is_no_show' => $fulfillment['is_no_show'],
+            'early_check_in_approved' => $fulfillment['early_check_in_approved'],
+            'early_departure' => $fulfillment['early_departure'],
+            'is_overdue_arrival' => $fulfillment['is_overdue_arrival'],
+            'is_overdue_checkout' => $fulfillment['is_overdue_checkout'],
             'created_at' => $reservation->created_at?->toISOString(),
             'customer_kyc' => $customerKycSummary,
         ];
@@ -124,6 +143,7 @@ class ReservationData
             'relocations.destinationProperty.city',
             'relocations.destinationRoomType',
             'review',
+            'fulfillmentEvents',
         ]);
 
         $property = $this->propertySummary($reservation);
@@ -168,9 +188,23 @@ class ReservationData
             'cancelled_at' => $reservation->cancelled_at?->toISOString(),
             'cancellation_reason' => $reservation->cancellation_reason,
             'checked_in_by_type' => $reservation->checked_in_by_type,
-            'check_in_notes' => $reservation->check_in_notes,
+            'check_in_notes' => $viewer === 'customer' ? null : $reservation->check_in_notes,
             'checked_out_by_type' => $reservation->checked_out_by_type,
-            'checkout_notes' => $reservation->checkout_notes,
+            'checkout_notes' => $viewer === 'customer' ? null : $reservation->checkout_notes,
+            'fulfillment_events' => $reservation->fulfillmentEvents
+                ->map(fn (ReservationFulfillmentEvent $event): array => [
+                    'id' => $event->id,
+                    'event_type' => $event->event_type,
+                    'previous_status' => $event->previous_status,
+                    'new_status' => $event->new_status,
+                    'actor_type' => $viewer === 'customer'
+                        ? ($event->actor_type === 'owner' ? 'Property Host' : ($event->actor_type === 'admin' ? 'TIJUM Operations' : 'System'))
+                        : $event->actor_type,
+                    'reason' => $viewer === 'customer' && $event->actor_type === 'owner' && in_array($event->event_type, ['check_in_confirmed', 'check_out_confirmed'], true)
+                        ? null
+                        : $event->reason,
+                    'created_at' => $event->created_at->toIso8601String(),
+                ])->values()->all(),
             'requires_refund_review' => (bool) $reservation->requires_refund_review,
             'payment_summary' => $this->paymentSummary($reservation),
             'refunds' => $this->refundsSummary($reservation),
@@ -376,7 +410,10 @@ class ReservationData
         ];
 
         if ($viewer === 'customer') {
-            $base['can_cancel'] = $reservation->status->canBeCancelled();
+            $base['can_cancel'] = $reservation->status->canBeCancelled()
+                && $reservation->checked_in_at === null
+                && $reservation->checked_out_at === null
+                && ! $reservation->isNoShow();
             $base['can_pay'] = $reservation->status === ReservationStatus::AwaitingPayment
                 && ($reservation->payment_deadline_at === null || $reservation->payment_deadline_at->isFuture());
             $base['can_view_receipt'] = $reservation->status === ReservationStatus::Confirmed
@@ -388,9 +425,11 @@ class ReservationData
         if ($viewer === 'owner') {
             $base['can_cancel'] = in_array($reservation->status, [ReservationStatus::AwaitingPayment, ReservationStatus::Confirmed], true)
                 && $reservation->checked_in_at === null
-                && $reservation->checked_out_at === null;
+                && $reservation->checked_out_at === null
+                && ! $reservation->isNoShow();
             $base['can_allocate'] = $reservation->status === ReservationStatus::Confirmed
-                && $reservation->checked_out_at === null;
+                && $reservation->checked_out_at === null
+                && ! $reservation->isNoShow();
 
             return $base;
         }

@@ -13,6 +13,7 @@ use App\Models\ReservationPayment;
 use App\Models\ReservationRefund;
 use App\Models\User;
 use App\Services\Kyc\CustomerKycEligibilityService;
+use App\Services\Reservations\ReservationFulfillmentService;
 use App\Services\Reviews\ReviewEligibilityService;
 use App\Services\StayTimingPolicy;
 use Illuminate\Http\Request;
@@ -87,6 +88,11 @@ class ReservationResource extends JsonResource
 
         $propertyCoords = $this->property?->resolvedCoordinates();
         $isOwner = $request->user() instanceof Owner;
+        $fulfillmentSnapshot = app(ReservationFulfillmentService::class)->evaluateSnapshot($this->resource);
+        $canCancel = $this->status->canBeCancelled()
+            && $this->checked_in_at === null
+            && $this->checked_out_at === null
+            && ! $this->isNoShow();
 
         return array_merge([
             'id' => $this->id,
@@ -95,8 +101,8 @@ class ReservationResource extends JsonResource
             'status' => $this->status->value,
             'status_label' => $this->status->label(),
             'status_semantic' => $this->status->semantic(),
-            'is_cancellable' => $this->status->canBeCancelled(),
-            'can_cancel' => $this->status->canBeCancelled(),
+            'is_cancellable' => $canCancel,
+            'can_cancel' => $canCancel,
             'can_pay' => $this->canAcceptPayment(),
             'is_awaiting_payment' => $this->status === ReservationStatus::AwaitingPayment,
             'is_payment_deadline_expired' => $this->isPaymentDeadlineExpired(),
@@ -145,21 +151,17 @@ class ReservationResource extends JsonResource
             'checked_in_at' => $this->checked_in_at?->toIso8601String(),
             'is_checked_out' => $this->checked_out_at !== null,
             'checked_out_at' => $this->checked_out_at?->toIso8601String(),
-            'is_allocated' => $this->relationLoaded('allocations')
-                ? $this->allocations->isNotEmpty()
-                : $this->allocatedQuantity() > 0,
-            'primary_room_number' => $this->relationLoaded('allocations')
-                ? $this->allocations->first()?->room?->room_number
-                : null,
-            'allocations' => $this->relationLoaded('allocations')
-                ? $this->allocations->map(static fn ($a): array => [
-                    'id' => $a->id,
-                    'property_room_id' => $a->property_room_id,
-                    'room_number' => $a->room->room_number,
-                    'floor_number' => $a->room->floor_number,
-                    'allocated_quantity' => (int) $a->allocated_quantity,
-                ])->values()->all()
-                : [],
+            'fulfillment_status' => $fulfillmentSnapshot['fulfillment_status'],
+            'is_no_show' => $fulfillmentSnapshot['is_no_show'],
+            'early_check_in_approved' => $fulfillmentSnapshot['early_check_in_approved'],
+            'early_check_in_approved_at' => $fulfillmentSnapshot['early_check_in_approved_at'],
+            'early_departure' => $fulfillmentSnapshot['early_departure'],
+            'departure_classification' => $fulfillmentSnapshot['departure_classification'],
+            'departure_reason' => $fulfillmentSnapshot['departure_reason'],
+            'no_show_reported_at' => $fulfillmentSnapshot['no_show_reported_at'],
+            'no_show_confirmed_at' => $fulfillmentSnapshot['no_show_confirmed_at'],
+            'no_show_reason' => $fulfillmentSnapshot['no_show_reason'],
+            'fulfillment' => $fulfillmentSnapshot,
             'created_at' => $this->created_at?->toIso8601String(),
             'food_inclusions' => [
                 'provided' => (bool) ($this->snapshot_food_provided ?? ($this->property ? $this->property->food_provided : false)),
@@ -223,6 +225,24 @@ class ReservationResource extends JsonResource
             'review_eligibility' => $reviewEligibility,
             'timing' => $timing,
         ], $isOwner ? [
+            'is_allocated' => $this->relationLoaded('allocations')
+                ? $this->allocations->isNotEmpty()
+                : $this->allocatedQuantity() > 0,
+            'primary_room_number' => $this->relationLoaded('allocations')
+                ? $this->allocations->first()?->room?->room_number
+                : null,
+            'allocations' => $this->relationLoaded('allocations')
+                ? $this->allocations->map(static fn ($a): array => [
+                    'id' => $a->id,
+                    'property_room_id' => $a->property_room_id,
+                    'room_number' => $a->room->room_number,
+                    'floor_number' => $a->room->floor_number,
+                    'allocated_quantity' => (int) $a->allocated_quantity,
+                ])->values()->all()
+                : [],
+            'check_in_notes' => $this->check_in_notes,
+            'checkout_notes' => $this->checkout_notes,
+            'room_stay_history' => $this->resolvedRoomStayHistory(),
             'customer_kyc' => $this->relationLoaded('user') && $this->user !== null
                 ? app(CustomerKycEligibilityService::class)->ownerSummary($this->user)
                 : null,

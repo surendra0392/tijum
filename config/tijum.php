@@ -84,6 +84,10 @@ return [
             : null,
     ],
 
+    'fulfillment' => [
+        'no_show_grace_hours' => max(0, (int) env('TIJUM_NO_SHOW_GRACE_HOURS', 0)),
+    ],
+
     'payments' => [
         'gateway' => env('TIJUM_PAYMENT_GATEWAY', 'razorpay'),
         'live_enabled' => (bool) env('TIJUM_PAYMENTS_LIVE_ENABLED', false),

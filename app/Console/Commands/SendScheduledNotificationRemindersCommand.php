@@ -10,9 +10,11 @@ use App\Enums\ReservationStatus;
 use App\Models\CustomerPointsLedger;
 use App\Models\CustomerPointsWallet;
 use App\Models\CustomerProtectionCase;
+use App\Models\Owner;
 use App\Models\Reservation;
 use App\Models\User;
 use App\Services\Notifications\NotificationDispatcher;
+use App\Services\Reservations\ReservationFulfillmentService;
 use App\Services\Reviews\ReviewEligibilityService;
 use App\Services\StayTimingPolicy;
 use Carbon\CarbonImmutable;
@@ -27,7 +29,8 @@ class SendScheduledNotificationRemindersCommand extends Command
     public function handle(
         NotificationDispatcher $dispatcher,
         StayTimingPolicy $timing,
-        ReviewEligibilityService $reviewEligibility
+        ReviewEligibilityService $reviewEligibility,
+        ReservationFulfillmentService $fulfillment,
     ): int {
         $tz = $timing->timezone();
         $now = CarbonImmutable::now($tz);
@@ -38,13 +41,16 @@ class SendScheduledNotificationRemindersCommand extends Command
         // 2. Upcoming Stay Reminders (check-in tomorrow)
         $this->sendUpcomingStayReminders($dispatcher, $now, $timing);
 
-        // 3. Review Invitations for Completed Stays
+        // 3. Overdue Arrival & Overdue Check-Out Alerts (partner operational reminders without auto-mutating fulfillment)
+        $this->sendOverdueFulfillmentAlerts($dispatcher, $now, $fulfillment);
+
+        // 4. Review Invitations for Completed Stays
         $this->sendReviewInvitations($dispatcher, $now, $reviewEligibility);
 
-        // 4. Grievance SLA Warnings for Admins
+        // 5. Grievance SLA Warnings for Admins
         $this->sendGrievanceSlaWarnings($dispatcher, $now);
 
-        // 5. Points Expiring Reminders (expiring within 30 days)
+        // 6. Points Expiring Reminders (expiring within 30 days)
         $this->sendPointsExpiringReminders($dispatcher, $now);
 
         return self::SUCCESS;
@@ -265,6 +271,79 @@ class SendScheduledNotificationRemindersCommand extends Command
                 relatedReference: 'PTS-EXP-'.$expiryDate->format('Ymd'),
                 idempotencySeed: "points_expiring_{$user->id}_{$expiryDate->toDateString()}"
             );
+        }
+    }
+
+    private function sendOverdueFulfillmentAlerts(
+        NotificationDispatcher $dispatcher,
+        CarbonImmutable $now,
+        ReservationFulfillmentService $fulfillment,
+    ): void {
+        $today = $now->toDateString();
+
+        $candidates = Reservation::query()
+            ->where('status', ReservationStatus::Confirmed->value)
+            ->whereNull('checked_out_at')
+            ->whereNull('no_show_reported_at')
+            ->where(function ($query) use ($now, $today): void {
+                $query->where(function ($arrival) use ($now, $today): void {
+                    $arrival->whereNull('checked_in_at')
+                        ->whereDate('check_in_date', '<=', $today)
+                        ->whereDate('checkout_date', '>=', $now->subDays(3)->toDateString());
+                })->orWhere(function ($departure) use ($now, $today): void {
+                    $departure->whereNotNull('checked_in_at')
+                        ->whereDate('checkout_date', '<=', $today)
+                        ->whereDate('checkout_date', '>=', $now->subDays(7)->toDateString());
+                });
+            })
+            ->with(['property.owner'])
+            ->get();
+
+        foreach ($candidates as $res) {
+            $owner = $res->property->owner;
+            if (! $owner instanceof Owner) {
+                continue;
+            }
+
+            $snapshot = $fulfillment->evaluateSnapshot($res, $now);
+
+            if ($snapshot['is_overdue_arrival']) {
+                $scheduledIn = $fulfillment->scheduledCheckInAt($res);
+                $dispatcher->dispatch(
+                    eventType: 'partner.fulfillment_overdue_alert',
+                    recipients: $owner,
+                    variables: [
+                        'owner_name' => $owner->name,
+                        'booking_reference' => $res->booking_reference,
+                        'property_name' => $res->property->name,
+                        'overdue_type' => 'Overdue Arrival Confirmation',
+                        'overdue_since' => $scheduledIn->format('d M Y, H:i').' IST',
+                        'action_url' => route('owner.front-desk.index', ['tab' => 'arrivals']),
+                    ],
+                    related: $res,
+                    relatedReference: $res->booking_reference,
+                    idempotencySeed: "{$res->booking_reference}:overdue_arrival_{$today}",
+                );
+            }
+
+            if ($snapshot['is_overdue_checkout']) {
+                $scheduledOut = $fulfillment->scheduledCheckOutAt($res);
+                $dispatcher->dispatch(
+                    eventType: 'partner.fulfillment_overdue_alert',
+                    recipients: $owner,
+                    variables: [
+                        'owner_name' => $owner->name,
+                        'booking_reference' => $res->booking_reference,
+                        'property_name' => $res->property->name,
+                        'overdue_type' => 'Overdue Checkout Confirmation',
+                        'overdue_since' => $scheduledOut->format('d M Y, H:i').' IST',
+                        'action_url' => route('owner.front-desk.index', ['tab' => 'departures']),
+                    ],
+                    related: $res,
+                    relatedReference: $res->booking_reference,
+                    idempotencySeed: "{$res->booking_reference}:overdue_checkout_{$today}",
+                );
+            }
         }
     }
 }

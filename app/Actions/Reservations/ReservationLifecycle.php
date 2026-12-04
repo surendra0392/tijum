@@ -483,6 +483,18 @@ class ReservationLifecycle
                 ]);
             }
 
+            if ($locked->checked_in_at !== null || $locked->checked_out_at !== null) {
+                throw ValidationException::withMessages([
+                    'reservation' => 'Cannot cancel a reservation after guest check-in or check-out has been recorded.',
+                ]);
+            }
+
+            if ($locked->isNoShow()) {
+                throw ValidationException::withMessages([
+                    'reservation' => 'Cannot cancel a reservation while a no-show report is active.',
+                ]);
+            }
+
             $previousStatus = $locked->status;
             $hasCapturedPayment = $locked->successfulPayment()->exists();
 

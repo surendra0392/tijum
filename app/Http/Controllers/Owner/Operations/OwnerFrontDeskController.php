@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Owner\Operations;
 
+use App\Enums\CaseStatus;
+use App\Enums\ReservationFulfillmentStatus;
 use App\Enums\ReservationStatus;
 use App\Http\Controllers\Controller;
 use App\Models\Owner;
 use App\Models\Property;
 use App\Models\Reservation;
+use App\Services\Reservations\ReservationFulfillmentService;
+use App\Services\StayTimingPolicy;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -16,9 +20,15 @@ use Inertia\Response;
 
 class OwnerFrontDeskController extends Controller
 {
+    public function __construct(
+        private readonly ReservationFulfillmentService $fulfillment,
+        private readonly StayTimingPolicy $timing,
+    ) {}
+
     public function index(Request $request): Response
     {
         $owner = $this->resolveOwner($request);
+        $tz = $this->timing->timezone();
 
         $properties = Property::query()
             ->where('owner_id', $owner->id)
@@ -26,22 +36,31 @@ class OwnerFrontDeskController extends Controller
             ->get(['id', 'name', 'property_reference', 'address_line_1']);
 
         $rawDate = $request->input('date');
-        $selectedDate = CarbonImmutable::now('Asia/Kolkata')->toDateString();
+        $selectedDate = CarbonImmutable::now($tz)->toDateString();
         if (is_string($rawDate) && trim($rawDate) !== '') {
             try {
-                $selectedDate = CarbonImmutable::parse($rawDate, 'Asia/Kolkata')->toDateString();
+                $selectedDate = CarbonImmutable::parse($rawDate, $tz)->toDateString();
             } catch (\Throwable) {
                 // Fall back to today's IST date on malformed query input.
             }
         }
 
         $selectedPropertyId = $request->integer('property_id') ?: null;
-        $activeTab = $request->input('tab', 'arrivals');
+        $activeTab = (string) $request->input('tab', 'arrivals');
         $search = trim((string) $request->input('search', ''));
 
         $baseQuery = Reservation::query()
             ->whereHas('property', fn ($p) => $p->where('owner_id', $owner->id))
-            ->with(['user', 'property', 'roomType', 'allocations.room']);
+            ->with([
+                'user',
+                'property',
+                'roomType',
+                'allocations.room',
+                'payments',
+                'refunds',
+                'originalReservation.payments',
+                'cases' => fn ($q) => $q->latest('id'),
+            ]);
 
         if ($selectedPropertyId) {
             $baseQuery->where('property_id', $selectedPropertyId);
@@ -61,60 +80,76 @@ class OwnerFrontDeskController extends Controller
             });
         }
 
-        // 1. Arrivals (Expected check-ins on or before selected date who haven't checked in yet)
-        $arrivalsQuery = (clone $baseQuery)
+        // 1. Arrivals (Confirmed on or before selected date, not checked in & not reported no-show)
+        $arrivals = (clone $baseQuery)
             ->where('status', ReservationStatus::Confirmed)
             ->whereDate('check_in_date', '<=', $selectedDate)
             ->whereNull('checked_in_at')
+            ->whereNull('no_show_reported_at')
             ->orderBy('early_check_in_requested', 'desc')
             ->orderBy('requested_arrival_time', 'asc')
-            ->orderBy('check_in_date', 'asc');
+            ->orderBy('check_in_date', 'asc')
+            ->get()
+            ->map(fn (Reservation $res): array => $this->formatReservation($res));
 
-        $arrivals = $arrivalsQuery->get()->map(fn (Reservation $res): array => $this->formatReservation($res));
-
-        // 2. Departures (Expected check-outs on or before selected date who are in-house)
-        $departuresQuery = (clone $baseQuery)
+        // 2. Departures (In-house due on or before selected date)
+        $departures = (clone $baseQuery)
             ->where('status', ReservationStatus::Confirmed)
             ->whereDate('checkout_date', '<=', $selectedDate)
             ->whereNotNull('checked_in_at')
             ->whereNull('checked_out_at')
-            ->orderBy('checkout_date', 'asc');
-
-        $departures = $departuresQuery->get()->map(fn (Reservation $res): array => $this->formatReservation($res));
+            ->orderBy('checkout_date', 'asc')
+            ->get()
+            ->map(fn (Reservation $res): array => $this->formatReservation($res));
 
         // 3. Currently In-House (Checked in, not checked out)
-        $inHouseQuery = (clone $baseQuery)
+        $inHouse = (clone $baseQuery)
             ->where('status', ReservationStatus::Confirmed)
             ->whereNotNull('checked_in_at')
             ->whereNull('checked_out_at')
-            ->orderBy('checkout_date', 'asc');
-
-        $inHouse = $inHouseQuery->get()->map(fn (Reservation $res): array => $this->formatReservation($res));
+            ->orderBy('checkout_date', 'asc')
+            ->get()
+            ->map(fn (Reservation $res): array => $this->formatReservation($res));
 
         // 4. Upcoming Arrivals (Next 7 days after selected date)
-        $upcomingQuery = (clone $baseQuery)
+        $upcoming = (clone $baseQuery)
             ->where('status', ReservationStatus::Confirmed)
             ->whereDate('check_in_date', '>', $selectedDate)
-            ->whereDate('check_in_date', '<=', CarbonImmutable::parse($selectedDate)->addDays(7)->toDateString())
+            ->whereDate('check_in_date', '<=', CarbonImmutable::parse($selectedDate, $tz)->addDays(7)->toDateString())
             ->whereNull('checked_in_at')
-            ->orderBy('check_in_date', 'asc');
-
-        $upcoming = $upcomingQuery->get()->map(fn (Reservation $res): array => $this->formatReservation($res));
+            ->whereNull('no_show_reported_at')
+            ->orderBy('check_in_date', 'asc')
+            ->get()
+            ->map(fn (Reservation $res): array => $this->formatReservation($res));
 
         // 5. Checked-Out Guests / Recent Departures History
-        $historyQuery = (clone $baseQuery)
+        $history = (clone $baseQuery)
             ->whereNotNull('checked_out_at')
             ->latest('checked_out_at')
-            ->limit(50);
+            ->limit(50)
+            ->get()
+            ->map(fn (Reservation $res): array => $this->formatReservation($res));
 
-        $history = $historyQuery->get()->map(fn (Reservation $res): array => $this->formatReservation($res));
+        // 6. No-Show Reports
+        $noShows = (clone $baseQuery)
+            ->where(function ($q): void {
+                $q->where('fulfillment_status', ReservationFulfillmentStatus::NoShow->value)
+                    ->orWhereNotNull('no_show_reported_at');
+            })
+            ->latest('no_show_reported_at')
+            ->limit(50)
+            ->get()
+            ->map(fn (Reservation $res): array => $this->formatReservation($res));
 
-        // Unallocated count for confirmed active/arriving reservations
         $unallocatedCount = (clone $baseQuery)
             ->where('status', ReservationStatus::Confirmed)
             ->whereNull('checked_out_at')
+            ->whereNull('no_show_reported_at')
             ->doesntHave('allocations')
             ->count();
+
+        $overdueArrivalsCount = $arrivals->where('is_overdue_arrival', true)->count();
+        $overdueDeparturesCount = $inHouse->where('is_overdue_checkout', true)->count();
 
         $stats = [
             'arrivals_count' => $arrivals->count(),
@@ -122,6 +157,9 @@ class OwnerFrontDeskController extends Controller
             'in_house_count' => $inHouse->count(),
             'upcoming_count' => $upcoming->count(),
             'checked_out_count' => $history->count(),
+            'no_shows_count' => $noShows->count(),
+            'overdue_arrivals_count' => $overdueArrivalsCount,
+            'overdue_departures_count' => $overdueDeparturesCount,
             'unallocated_count' => $unallocatedCount,
         ];
 
@@ -143,6 +181,7 @@ class OwnerFrontDeskController extends Controller
             'inHouse' => $inHouse->values()->all(),
             'upcoming' => $upcoming->values()->all(),
             'history' => $history->values()->all(),
+            'noShows' => $noShows->values()->all(),
             'status' => $request->session()->get('status'),
         ]);
     }
@@ -152,12 +191,12 @@ class OwnerFrontDeskController extends Controller
      */
     private function formatReservation(Reservation $res): array
     {
-        $today = CarbonImmutable::now('Asia/Kolkata')->startOfDay();
-        $checkIn = CarbonImmutable::parse($res->check_in_date)->startOfDay();
-        $checkOut = CarbonImmutable::parse($res->checkout_date)->startOfDay();
-
-        $isOverdueArrival = $res->status === ReservationStatus::Confirmed && ! $res->checked_in_at && $checkIn->isBefore($today);
-        $isOverdueDeparture = $res->status === ReservationStatus::Confirmed && $res->checked_in_at && ! $res->checked_out_at && $checkOut->isBefore($today);
+        $tz = $this->timing->timezone();
+        $checkIn = CarbonImmutable::parse($res->check_in_date->toDateString(), $tz)->startOfDay();
+        $checkOut = CarbonImmutable::parse($res->checkout_date->toDateString(), $tz)->startOfDay();
+        $snapshot = $this->fulfillment->evaluateSnapshot($res);
+        $openCase = $res->cases->first(static fn ($c): bool => ! in_array($c->status, [CaseStatus::Resolved, CaseStatus::Closed], true))
+            ?? $res->cases->first();
 
         return [
             'id' => $res->id,
@@ -177,7 +216,7 @@ class OwnerFrontDeskController extends Controller
             'status' => $res->status->value,
             'status_label' => $res->statusLabel(),
             'early_check_in_requested' => (bool) $res->early_check_in_requested,
-            'requested_arrival_time' => $res->requested_arrival_time,
+            'requested_arrival_time' => $res->requested_arrival_time ? substr((string) $res->requested_arrival_time, 0, 5) : null,
             'checked_in_at' => $res->checked_in_at?->toISOString(),
             'checked_out_at' => $res->checked_out_at?->toISOString(),
             'check_in_notes' => $res->check_in_notes,
@@ -193,8 +232,11 @@ class OwnerFrontDeskController extends Controller
             'allocated_quantity' => $res->allocatedQuantity(),
             'required_quantity' => (int) $res->quantity,
             'is_allocated' => $res->allocatedQuantity() >= (int) $res->quantity && $res->allocations->isNotEmpty(),
-            'is_overdue_arrival' => $isOverdueArrival,
-            'is_overdue_departure' => $isOverdueDeparture,
+            'is_overdue_arrival' => $snapshot['is_overdue_arrival'],
+            'is_overdue_departure' => $snapshot['is_overdue_checkout'],
+            'is_overdue_checkout' => $snapshot['is_overdue_checkout'],
+            'fulfillment' => $snapshot,
+            'case_reference' => $openCase?->case_reference,
         ];
     }
 

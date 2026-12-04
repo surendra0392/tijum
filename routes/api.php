@@ -243,8 +243,10 @@ Route::prefix('v1')->group(function (): void {
         // Reservations
         Route::get('reservations', [OwnerReservationController::class, 'index'])->name('api.v1.owner.reservations.index');
         Route::get('reservations/{reference}', [OwnerReservationController::class, 'show'])->name('api.v1.owner.reservations.show');
+        Route::post('reservations/{reference}/approve-early-check-in', [OwnerReservationController::class, 'approveEarlyCheckIn'])->name('api.v1.owner.reservations.approve-early-check-in');
         Route::post('reservations/{reference}/check-in', [OwnerReservationController::class, 'checkIn'])->name('api.v1.owner.reservations.check-in');
         Route::post('reservations/{reference}/check-out', [OwnerReservationController::class, 'checkOut'])->name('api.v1.owner.reservations.check-out');
+        Route::post('reservations/{reference}/no-show', [OwnerReservationController::class, 'noShow'])->name('api.v1.owner.reservations.no-show');
         Route::post('reservations/{reference}/allocate', [OwnerRoomController::class, 'allocate'])->name('api.v1.owner.reservations.allocate');
 
         // Reviews
