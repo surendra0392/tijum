@@ -5,13 +5,17 @@ declare(strict_types=1);
 namespace Tests\Feature\Admin\Operations;
 
 use App\Enums\AdminRole;
+use App\Enums\PaymentStatus;
+use App\Enums\PropertyRoomStatus;
 use App\Enums\ReservationStatus;
 use App\Models\Admin;
 use App\Models\City;
 use App\Models\Owner;
 use App\Models\Property;
+use App\Models\PropertyRoom;
 use App\Models\PropertyRoomType;
 use App\Models\Reservation;
+use App\Models\ReservationRoomAllocation;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -52,7 +56,7 @@ class MarketplaceOperationsTest extends TestCase
 
         $user = User::factory()->create();
 
-        return Reservation::factory()->confirmed()->create([
+        $reservation = Reservation::factory()->confirmed()->create([
             'user_id' => $user->id,
             'property_id' => $property->id,
             'property_room_type_id' => $roomType->id,
@@ -63,6 +67,37 @@ class MarketplaceOperationsTest extends TestCase
             'contact_phone' => '+919876543210',
             'status' => ReservationStatus::Confirmed,
         ]);
+
+        $reservation->payments()->create([
+            'user_id' => $user->id,
+            'gateway' => 'razorpay',
+            'gateway_order_id' => 'order_'.Str::lower(Str::random(16)),
+            'gateway_payment_id' => 'pay_'.Str::lower(Str::random(16)),
+            'idempotency_key' => (string) Str::uuid(),
+            'amount_minor' => $reservation->total_amount_minor,
+            'currency' => $reservation->currency_code,
+            'status' => PaymentStatus::Captured,
+            'captured_at' => now(),
+        ]);
+
+        $room = new PropertyRoom;
+        $room->forceFill([
+            'property_id' => $property->id,
+            'property_room_type_id' => $roomType->id,
+            'room_number' => 'R-'.Str::upper(Str::random(5)),
+            'floor_number' => '1',
+            'operational_status' => PropertyRoomStatus::Active->value,
+            'is_approved_version' => true,
+        ]);
+        $room->save();
+
+        ReservationRoomAllocation::query()->create([
+            'reservation_id' => $reservation->id,
+            'property_room_id' => $room->id,
+            'allocated_quantity' => $reservation->quantity,
+        ]);
+
+        return $reservation->fresh();
     }
 
     public function test_operations_checkins_page_accessible_and_renders_stats(): void
@@ -103,11 +138,14 @@ class MarketplaceOperationsTest extends TestCase
 
     public function test_admin_can_mark_checkin_and_undo_checkin(): void
     {
+        $nowIst = CarbonImmutable::now('Asia/Kolkata')->setTime(10, 0);
+        $this->travelTo($nowIst);
+
         $admin = $this->operationsAdmin();
         $owner = Owner::factory()->create();
         $property = Property::factory()->create(['owner_id' => $owner->id]);
-        $today = CarbonImmutable::now()->toDateString();
-        $reservation = $this->createConfirmedReservation($property, $today, CarbonImmutable::now()->addDays(2)->toDateString());
+        $today = $nowIst->toDateString();
+        $reservation = $this->createConfirmedReservation($property, $today, $nowIst->addDays(2)->toDateString());
 
         $this->assertNull($reservation->checked_in_at);
 
@@ -126,7 +164,9 @@ class MarketplaceOperationsTest extends TestCase
 
         // Undo check-in
         $this->actingAs($admin, 'admin')
-            ->post(route('admin.operations.check-ins.undo', $reservation))
+            ->post(route('admin.operations.check-ins.undo', $reservation), [
+                'reason' => 'Front-desk recorded arrival against wrong booking reference.',
+            ])
             ->assertRedirect();
 
         $reservation->refresh();
@@ -147,8 +187,9 @@ class MarketplaceOperationsTest extends TestCase
         // Normal departure today
         $normalDeparture = $this->createConfirmedReservation($property, $nowIst->subDays(2)->toDateString(), $today);
 
-        // Overstay: checkout was yesterday, not checked out
+        // Overstay: checkout was yesterday, checked in and not checked out
         $overstayReservation = $this->createConfirmedReservation($property, $nowIst->subDays(5)->toDateString(), $nowIst->subDay()->toDateString());
+        $overstayReservation->markCheckedIn('owner', $owner->id, 'Checked in on arrival');
 
         $this->actingAs($admin, 'admin')
             ->get(route('admin.operations.check-outs.index', ['date' => $today]))
@@ -204,7 +245,9 @@ class MarketplaceOperationsTest extends TestCase
 
         // Undo check-out
         $this->actingAs($admin, 'admin')
-            ->post(route('admin.operations.check-outs.undo', $reservation))
+            ->post(route('admin.operations.check-outs.undo', $reservation), [
+                'reason' => 'Guest extended stay; checkout was marked prematurely.',
+            ])
             ->assertRedirect();
 
         $reservation->refresh();
@@ -215,10 +258,13 @@ class MarketplaceOperationsTest extends TestCase
 
     public function test_partner_can_mark_checkin_and_checkout_on_owned_reservation(): void
     {
+        $nowIst = CarbonImmutable::now('Asia/Kolkata')->setTime(10, 0);
+        $this->travelTo($nowIst);
+
         $owner = Owner::factory()->create();
         $property = Property::factory()->create(['owner_id' => $owner->id]);
-        $today = CarbonImmutable::now()->toDateString();
-        $reservation = $this->createConfirmedReservation($property, $today, CarbonImmutable::now()->addDays(2)->toDateString());
+        $today = $nowIst->toDateString();
+        $reservation = $this->createConfirmedReservation($property, $today, $nowIst->addDays(2)->toDateString());
 
         // Partner check-in
         $this->actingAs($owner, 'owner')

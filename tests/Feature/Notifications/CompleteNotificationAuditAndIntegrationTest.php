@@ -145,6 +145,13 @@ class CompleteNotificationAuditAndIntegrationTest extends TestCase
             'reason' => 'Password changed from Security Settings',
             'document_type' => 'Driving Licence',
             'verification_reference' => 'KYC-2026-AB12CD34',
+            'actual_check_in_at' => '15 Nov 2026, 09:20 IST',
+            'actual_checkout_at' => '20 Nov 2026, 07:45 IST',
+            'departure_type' => 'Early Departure',
+            'no_show_reason' => 'Guest did not arrive and did not respond to calls.',
+            'correction_summary' => 'Reclassified fulfillment record after evidence review.',
+            'overdue_type' => 'Overdue Arrival Confirmation',
+            'overdue_since' => '15 Nov 2026, 09:00 IST',
             'review_url' => 'https://tijum.com/reservations/TIJ-HYD-7829/reviews/create',
             'action_url' => 'https://tijum.com/reservations/TIJ-HYD-7829',
         ];
@@ -180,7 +187,7 @@ class CompleteNotificationAuditAndIntegrationTest extends TestCase
         $events = $catalogue->all();
         $sampleVars = $this->completeSampleVariables();
 
-        $this->assertCount(52, $events);
+        $this->assertCount(58, $events);
         foreach ([
             'kyc.initiated',
             'kyc.completed',
@@ -188,6 +195,12 @@ class CompleteNotificationAuditAndIntegrationTest extends TestCase
             'kyc.manual_review_required',
             'kyc.revoked',
             'kyc.reverification_requested',
+            'reservation.checked_in',
+            'reservation.checked_out',
+            'reservation.no_show_reported',
+            'reservation.fulfillment_corrected',
+            'partner.fulfillment_overdue_alert',
+            'admin.fulfillment_review_required',
         ] as $kycEvent) {
             $this->assertArrayHasKey($kycEvent, $events);
         }

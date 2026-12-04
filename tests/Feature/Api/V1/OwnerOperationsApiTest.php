@@ -7,6 +7,7 @@ namespace Tests\Feature\Api\V1;
 use App\Enums\CommissionSnapshotStatus;
 use App\Enums\ReservationStatus;
 use App\Models\Reservation;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Tests\Support\ReservationTestHelpers;
@@ -177,10 +178,13 @@ class OwnerOperationsApiTest extends TestCase
 
     public function test_owner_can_check_in_and_check_out_guest_via_api(): void
     {
+        $nowIst = CarbonImmutable::now('Asia/Kolkata')->setTime(10, 0);
+        $this->travelTo($nowIst);
+
         $owner = $this->createActiveOwner();
         $property = $this->createBookableProperty($owner);
         $roomType = $this->createBookableRoomType($property);
-        $this->createActiveRoom($property, $roomType);
+        $room = $this->createActiveRoom($property, $roomType);
 
         $user = $this->createCustomerUser();
         $reservation = Reservation::factory()->create([
@@ -188,8 +192,13 @@ class OwnerOperationsApiTest extends TestCase
             'property_room_type_id' => $roomType->id,
             'user_id' => $user->id,
             'status' => ReservationStatus::Confirmed,
-            'check_in_date' => now()->toDateString(),
-            'checkout_date' => now()->addDays(5)->toDateString(),
+            'check_in_date' => $nowIst->toDateString(),
+            'checkout_date' => $nowIst->addDays(5)->toDateString(),
+        ]);
+        $this->createCapturedPayment($reservation);
+        $reservation->allocations()->create([
+            'property_room_id' => $room->id,
+            'allocated_quantity' => $reservation->quantity,
         ]);
 
         $ownerToken = $owner->createToken('host')->plainTextToken;
@@ -201,19 +210,33 @@ class OwnerOperationsApiTest extends TestCase
             ]);
 
         $checkInRes->assertOk()
-            ->assertJsonPath('success', true);
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.fulfillment_status', 'checked_in');
 
         $reservation->refresh();
         $this->assertNotNull($reservation->checked_in_at);
 
+        // Customer API must not receive physical room numbers or partner check-in notes
+        $this->app['auth']->forgetGuards();
+        $customerToken = $user->createToken('customer')->plainTextToken;
+        $this->withHeader('Authorization', 'Bearer '.$customerToken)
+            ->getJson("/api/v1/customer/reservations/{$reservation->booking_reference}")
+            ->assertOk()
+            ->assertJsonPath('data.can_cancel', false)
+            ->assertJsonMissingPath('data.allocations')
+            ->assertJsonMissingPath('data.primary_room_number')
+            ->assertJsonMissingPath('data.check_in_notes');
+
         // 2. Check out
+        $this->app['auth']->forgetGuards();
         $checkOutRes = $this->withHeader('Authorization', 'Bearer '.$ownerToken)
             ->postJson("/api/v1/owner/reservations/{$reservation->booking_reference}/check-out", [
                 'notes' => 'Room inspection clear, key returned',
             ]);
 
         $checkOutRes->assertOk()
-            ->assertJsonPath('success', true);
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.fulfillment_status', 'checked_out');
 
         $reservation->refresh();
         $this->assertNotNull($reservation->checked_out_at);

@@ -220,8 +220,9 @@ class MobileProductionParityApiTest extends TestCase
         $customerRes = $this->withHeader('Authorization', 'Bearer '.$customerToken)
             ->getJson("/api/v1/customer/reservations/{$reservation->booking_reference}")
             ->assertOk()
-            ->assertJsonPath('data.is_allocated', true)
-            ->assertJsonPath('data.primary_room_number', 'A-204');
+            ->assertJsonMissingPath('data.is_allocated')
+            ->assertJsonMissingPath('data.primary_room_number')
+            ->assertJsonMissingPath('data.allocations');
 
         $this->assertArrayNotHasKey('commission_amount_paise', $customerRes->json('data'));
         $this->assertArrayNotHasKey('owner_payable_paise', $customerRes->json('data'));

@@ -110,21 +110,29 @@ class OwnerOperationsModulesTest extends TestCase
 
     public function test_owner_can_view_front_desk_and_process_check_in_and_check_out(): void
     {
+        $nowIst = CarbonImmutable::now('Asia/Kolkata')->setTime(10, 0);
+        $this->travelTo($nowIst);
+
         $owner = $this->createActiveOwner();
         $property = $this->createBookableProperty($owner);
         $roomType = $this->createBookableRoomType($property);
         $room = $this->createActiveRoom($property, $roomType);
         $customer = $this->createCustomerUser();
 
-        $today = CarbonImmutable::now('Asia/Kolkata')->toDateString();
+        $today = $nowIst->toDateString();
         $payload = $this->validReservationPayload($property, $roomType, $today);
         $this->submitReservation($customer, $payload);
 
         $reservation = Reservation::query()->where('submission_token', $payload['submission_token'])->firstOrFail();
         $reservation->forceFill([
             'status' => ReservationStatus::Confirmed,
-            'confirmed_at' => CarbonImmutable::now(),
+            'confirmed_at' => $nowIst,
         ])->save();
+        $this->createCapturedPayment($reservation);
+        $reservation->allocations()->create([
+            'property_room_id' => $room->id,
+            'allocated_quantity' => $reservation->quantity,
+        ]);
 
         // 1. Visit Front Desk
         $deskResponse = $this->actingAs($owner, 'owner')

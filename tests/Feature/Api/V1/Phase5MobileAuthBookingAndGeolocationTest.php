@@ -16,6 +16,7 @@ use App\Models\ReservationPayment;
 use App\Models\ReservationRefund;
 use App\Models\User;
 use App\Notifications\Customer\VerifyEmailNotification;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
@@ -280,7 +281,7 @@ class Phase5MobileAuthBookingAndGeolocationTest extends TestCase
             ->assertJsonPath('data.is_checked_in', true)
             ->assertJsonPath('data.is_checked_out', true)
             ->assertJsonPath('data.can_pay', false)
-            ->assertJsonPath('data.can_cancel', true)
+            ->assertJsonPath('data.can_cancel', false)
             ->assertJsonPath('data.has_captured_payment', true)
             ->assertJsonPath('data.review_eligibility.is_eligible', true);
 
@@ -494,10 +495,13 @@ class Phase5MobileAuthBookingAndGeolocationTest extends TestCase
 
     public function test_check_out_requires_prior_check_in_across_owner_api_owner_web_and_admin_web(): void
     {
+        $nowIst = CarbonImmutable::now('Asia/Kolkata')->setTime(10, 0);
+        $this->travelTo($nowIst);
+
         $owner = $this->createActiveOwner();
         $property = $this->createBookableProperty($owner);
         $roomType = $this->createBookableRoomType($property);
-        $this->createActiveRoom($property, $roomType);
+        $room = $this->createActiveRoom($property, $roomType);
         $customer = $this->createCustomerUser();
         $admin = Admin::factory()->withTwoFactor()->create();
 
@@ -505,8 +509,15 @@ class Phase5MobileAuthBookingAndGeolocationTest extends TestCase
             'user_id' => $customer->id,
             'property_id' => $property->id,
             'property_room_type_id' => $roomType->id,
+            'check_in_date' => $nowIst->toDateString(),
+            'checkout_date' => $nowIst->addDays(3)->toDateString(),
             'checked_in_at' => null,
             'checked_out_at' => null,
+        ]);
+        $this->createCapturedPayment($reservation);
+        $reservation->allocations()->create([
+            'property_room_id' => $room->id,
+            'allocated_quantity' => $reservation->quantity,
         ]);
 
         $ownerToken = $owner->createToken('owner_mobile')->plainTextToken;
