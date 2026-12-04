@@ -82,7 +82,7 @@ class TogglePropertyOperationalStatus
 
                 $hasOccupancy = Reservation::query()->where('property_id', $lockedProperty->id)
                     ->consuming()
-                    ->whereDate('checkout_date', '>', $today)
+                    ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) > ?', [$today])
                     ->exists();
 
                 if ($hasOccupancy) {

@@ -16,6 +16,7 @@ use App\Enums\ProviderTransferStatus;
 use App\Enums\RefundStatus;
 use App\Enums\RelocationStatus;
 use App\Enums\RelocationSubsidyStatus;
+use App\Enums\ReservationExtensionStatus;
 use App\Enums\ReservationStatus;
 use App\Enums\ReviewReportStatus;
 use App\Enums\ReviewStatus;
@@ -32,6 +33,7 @@ use App\Models\PropertyReviewReport;
 use App\Models\PropertyVerificationApplication;
 use App\Models\ProviderTransfer;
 use App\Models\Reservation;
+use App\Models\ReservationExtension;
 use App\Models\ReservationPayment;
 use App\Models\ReservationRefund;
 use App\Models\ReservationRelocation;
@@ -194,7 +196,7 @@ class AdminDashboardMetricsService
             'confirmed_reservations' => (clone $resQuery)->where('status', ReservationStatus::Confirmed)->count(),
             'completed_reservations' => (clone $resQuery)
                 ->where('status', ReservationStatus::Confirmed)
-                ->whereDate('checkout_date', '<', CarbonImmutable::now($this->timezone)->toDateString())
+                ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) < ?', [CarbonImmutable::now($this->timezone)->toDateString()])
                 ->count(),
             'cancelled_reservations' => (clone $resQuery)->where('status', ReservationStatus::Cancelled)->count(),
             'pending_reviews' => PropertyReview::query()->where('status', ReviewStatus::PendingModeration)->count(),
@@ -230,10 +232,10 @@ class AdminDashboardMetricsService
         // Booked during period
         $periodBookings = (clone $base)->whereBetween('created_at', [$startUtc, $end]);
 
-        // Stays occurring during period (check-in <= end and checkout >= start)
+        // Stays occurring during period (check-in <= end and effective checkout >= start)
         $staysInPeriod = (clone $base)
             ->whereDate('check_in_date', '<=', $end->toDateString())
-            ->whereDate('checkout_date', '>=', $start->toDateString())
+            ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) >= ?', [$start->toDateString()])
             ->where('status', ReservationStatus::Confirmed);
 
         return [
@@ -242,7 +244,7 @@ class AdminDashboardMetricsService
             'confirmed_in_period' => (clone $periodBookings)->where('status', ReservationStatus::Confirmed)->count(),
             'completed_in_period' => (clone $periodBookings)
                 ->where('status', ReservationStatus::Confirmed)
-                ->whereDate('checkout_date', '<', CarbonImmutable::now($this->timezone)->toDateString())
+                ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) < ?', [CarbonImmutable::now($this->timezone)->toDateString()])
                 ->count(),
             'cancelled_in_period' => (clone $periodBookings)->where('status', ReservationStatus::Cancelled)->count(),
             'expired_in_period' => (clone $periodBookings)->where('status', ReservationStatus::Expired)->count(),
@@ -354,11 +356,28 @@ class AdminDashboardMetricsService
                 });
             });
 
-        // Confirmed reservations establish Gross Booking Value and contractual commission
+        // Confirmed reservations + confirmed stay extensions establish Gross Booking Value and contractual commission
         $confirmedQuery = (clone $resQuery)->where('status', ReservationStatus::Confirmed);
-        $grossBookingValue = (int) ((clone $confirmedQuery)->sum('total_amount_minor') ?? 0);
-        $commissionEarned = (int) ((clone $confirmedQuery)->sum('commission_amount_minor') ?? 0);
-        $commissionGst = (int) ((clone $confirmedQuery)->sum('commission_tax_amount_minor') ?? 0);
+        $extQuery = ReservationExtension::query()
+            ->where('status', ReservationExtensionStatus::Confirmed->value)
+            ->whereBetween('confirmed_at', [$startUtc, $end])
+            ->when($cityId !== null || $categoryId !== null, function (Builder $q) use ($cityId, $categoryId): void {
+                $q->whereHas('property', function (Builder $pq) use ($cityId, $categoryId): void {
+                    if ($cityId !== null) {
+                        $pq->where('city_id', $cityId);
+                    }
+                    if ($categoryId !== null) {
+                        $pq->where('property_category_id', $categoryId);
+                    }
+                });
+            });
+
+        $grossBookingValue = (int) ((clone $confirmedQuery)->sum('total_amount_minor') ?? 0)
+            + (int) ((clone $extQuery)->sum('total_amount_minor') ?? 0);
+        $commissionEarned = (int) ((clone $confirmedQuery)->sum('commission_amount_minor') ?? 0)
+            + (int) ((clone $extQuery)->sum('commission_amount_minor') ?? 0);
+        $commissionGst = (int) ((clone $confirmedQuery)->sum('commission_tax_amount_minor') ?? 0)
+            + (int) ((clone $extQuery)->sum('commission_tax_amount_minor') ?? 0);
 
         // Captured payments in period
         $capturedAmount = (int) (ReservationPayment::query()
@@ -530,7 +549,7 @@ class AdminDashboardMetricsService
                 })
                 ->count();
 
-            $payments = ! $canViewFinance ? 0 : (int) (ReservationPayment::query()
+            $payments = ! $canViewFinance ? 0 : (int) ReservationPayment::query()
                 ->where('status', PaymentStatus::Captured)
                 ->whereBetween('captured_at', [$cursorUtc, $nextUtc])
                 ->when($cityId !== null || $categoryId !== null, function (Builder $q) use ($cityId, $categoryId): void {
@@ -543,9 +562,24 @@ class AdminDashboardMetricsService
                         }
                     });
                 })
-                ->sum('amount_minor') ?? 0);
+                ->sum('amount_minor');
 
-            $commission = ! $canViewFinance ? 0 : (int) (Reservation::query()
+            $extCommission = ! $canViewFinance ? 0 : (int) ReservationExtension::query()
+                ->whereBetween('confirmed_at', [$cursorUtc, $nextUtc])
+                ->where('status', ReservationExtensionStatus::Confirmed->value)
+                ->when($cityId !== null || $categoryId !== null, function (Builder $q) use ($cityId, $categoryId): void {
+                    $q->whereHas('property', function (Builder $pq) use ($cityId, $categoryId): void {
+                        if ($cityId !== null) {
+                            $pq->where('city_id', $cityId);
+                        }
+                        if ($categoryId !== null) {
+                            $pq->where('property_category_id', $categoryId);
+                        }
+                    });
+                })
+                ->sum('commission_amount_minor');
+
+            $commission = (! $canViewFinance ? 0 : (int) Reservation::query()
                 ->whereBetween('created_at', [$cursorUtc, $nextUtc])
                 ->where('status', ReservationStatus::Confirmed)
                 ->when($cityId !== null || $categoryId !== null, function (Builder $q) use ($cityId, $categoryId): void {
@@ -558,7 +592,7 @@ class AdminDashboardMetricsService
                         }
                     });
                 })
-                ->sum('commission_amount_minor') ?? 0);
+                ->sum('commission_amount_minor')) + $extCommission;
 
             $points[] = [
                 'date' => $cursor->toDateString(),
@@ -599,11 +633,11 @@ class AdminDashboardMetricsService
 
             $bookingsCount = (clone $resQuery)->count();
 
-            $payments = ! $canViewFinance ? 0 : (int) (ReservationPayment::query()
+            $payments = ! $canViewFinance ? 0 : (int) ReservationPayment::query()
                 ->where('status', PaymentStatus::Captured)
                 ->whereBetween('captured_at', [$startUtc, $end])
                 ->whereHas('reservation.property', fn (Builder $q) => $q->where('city_id', $city->id))
-                ->sum('amount_minor') ?? 0);
+                ->sum('amount_minor');
 
             $distribution[] = [
                 'city_id' => $city->id,

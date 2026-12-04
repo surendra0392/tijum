@@ -28,6 +28,7 @@ import { BorderRadius, Shadows, Spacing } from '../../../src/theme/spacing';
 import {
     formatPartnerBookingAmounts,
     resolveFulfillmentBadge,
+    isReservationExtended,
 } from '../../../src/utils/reservationState';
 
 type PartnerStageFilter =
@@ -193,6 +194,29 @@ export default function PartnerReservationsScreen() {
                                         : item.status_label
                                 }
                             />
+                            {isReservationExtended(item) ? (
+                                <View
+                                    style={{
+                                        marginLeft: 6,
+                                        paddingHorizontal: 8,
+                                        paddingVertical: 2,
+                                        borderRadius: 999,
+                                        backgroundColor: '#ECFDF5',
+                                        borderWidth: 1,
+                                        borderColor: '#6EE7B7',
+                                    }}
+                                >
+                                    <Text
+                                        style={{
+                                            fontSize: 10,
+                                            fontWeight: '700',
+                                            color: '#065F46',
+                                        }}
+                                    >
+                                        Extended +{item.confirmed_extension_days ?? 0}d
+                                    </Text>
+                                </View>
+                            ) : null}
                         </View>
 
                         <Text style={styles.propertyName} numberOfLines={1}>
@@ -207,7 +231,12 @@ export default function PartnerReservationsScreen() {
                             />
                             <Text style={styles.metaText}>
                                 {item.check_in_date} - {item.check_out_date} (
-                                {nights} {nights === 1 ? 'Night' : 'Nights'})
+                                {nights} {nights === 1 ? 'Night' : 'Nights'}
+                                {isReservationExtended(item) &&
+                                item.original_checkout_date
+                                    ? `, Orig. ${item.original_checkout_date}`
+                                    : ''}
+                                )
                             </Text>
                         </View>
 

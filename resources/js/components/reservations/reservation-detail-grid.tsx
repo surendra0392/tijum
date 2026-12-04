@@ -61,7 +61,12 @@ export function ReservationDetailGrid({
                         icon={CalendarDays}
                         label="Stay dates"
                         value={`${formatReservationDate(reservation.check_in_date)} to ${formatReservationDate(reservation.checkout_date)}`}
-                        detail={`${reservation.duration_label} · ${reservation.total_stay_days} stay day${reservation.total_stay_days === 1 ? '' : 's'}`}
+                        detail={
+                            reservation.is_extended &&
+                            reservation.confirmed_extension_days
+                                ? `${reservation.effective_total_stay_days ?? reservation.total_stay_days} stay days (+${reservation.confirmed_extension_days} ext.${reservation.original_checkout_date ? `, orig. ${formatReservationDate(reservation.original_checkout_date)}` : ''})`
+                                : `${reservation.duration_label} · ${reservation.total_stay_days} stay day${reservation.total_stay_days === 1 ? '' : 's'}`
+                        }
                     />
                     <DetailItem
                         icon={Users}
@@ -113,11 +118,36 @@ export function ReservationDetailGrid({
                             label="Duration quantity"
                             value={String(reservation.duration_quantity)}
                         />
+                        {(reservation.confirmed_extensions_count ?? 0) > 0 && (
+                            <>
+                                <PriceRow
+                                    label="Initial booking"
+                                    value={formatReservationMoney(
+                                        reservation.total_amount_minor,
+                                        reservation.currency_code,
+                                    )}
+                                />
+                                <PriceRow
+                                    label={`Stay extensions (${reservation.confirmed_extensions_count})`}
+                                    value={formatReservationMoney(
+                                        reservation.extended_total_amount_minor ??
+                                            0,
+                                        reservation.currency_code,
+                                    )}
+                                />
+                            </>
+                        )}
                         <div className="border-t border-tijum-surface pt-3 dark:border-border">
                             <PriceRow
-                                label="Reservation total"
+                                label={
+                                    (reservation.confirmed_extensions_count ??
+                                        0) > 0
+                                        ? 'Combined reservation total'
+                                        : 'Reservation total'
+                                }
                                 value={formatReservationMoney(
-                                    reservation.total_amount_minor,
+                                    reservation.combined_total_amount_minor ??
+                                        reservation.total_amount_minor,
                                     reservation.currency_code,
                                 )}
                                 strong

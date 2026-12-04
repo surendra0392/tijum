@@ -1,4 +1,8 @@
-import type { PhysicalRoom, Reservation } from '../api/types.ts';
+import type {
+    PhysicalRoom,
+    Reservation,
+    ReservationExtensionSummary,
+} from '../api/types.ts';
 
 export type ReservationButtonTarget =
     | Reservation
@@ -270,4 +274,91 @@ export function filterAssignableRooms(
                 numeric: true,
             }),
         );
+}
+
+export function isReservationExtended(
+    reservation:
+        | Pick<
+              Reservation,
+              'is_extended' | 'confirmed_extensions_count' | 'confirmed_extension_days'
+          >
+        | null
+        | undefined,
+): boolean {
+    if (!reservation) {
+        return false;
+    }
+
+    return Boolean(
+        reservation.is_extended ||
+            (reservation.confirmed_extensions_count ?? 0) > 0 ||
+            (reservation.confirmed_extension_days ?? 0) > 0,
+    );
+}
+
+export function getActivePendingExtension(
+    reservation: Pick<Reservation, 'extensions'> | null | undefined,
+): ReservationExtensionSummary | null {
+    const list = reservation?.extensions ?? [];
+
+    return list.find((ext) => ext.is_awaiting_payment) ?? null;
+}
+
+export function getReconciliationExtensions(
+    reservation: Pick<Reservation, 'extensions'> | null | undefined,
+): ReservationExtensionSummary[] {
+    const list = reservation?.extensions ?? [];
+
+    return list.filter((ext) => ext.requires_reconciliation);
+}
+
+export function canExtendReservation(
+    reservation:
+        | Pick<
+              Reservation,
+              | 'status'
+              | 'can_extend'
+              | 'extension_eligibility'
+              | 'extensions'
+          >
+        | null
+        | undefined,
+): boolean {
+    if (!reservation || reservation.status !== 'confirmed') {
+        return false;
+    }
+
+    if (reservation.extension_eligibility?.eligible) {
+        return true;
+    }
+
+    if (getActivePendingExtension(reservation) !== null) {
+        return true;
+    }
+
+    return Boolean(reservation.can_extend);
+}
+
+export function formatExtensionCheckoutNote(
+    reservation:
+        | Pick<
+              Reservation,
+              | 'is_extended'
+              | 'check_out_date'
+              | 'original_checkout_date'
+              | 'confirmed_extension_days'
+          >
+        | null
+        | undefined,
+): string | null {
+    if (!reservation || !isReservationExtended(reservation)) {
+        return null;
+    }
+
+    const days = reservation.confirmed_extension_days ?? 0;
+    const orig = reservation.original_checkout_date
+        ? ` · Original: ${reservation.original_checkout_date}`
+        : '';
+
+    return `Extended +${days} day${days === 1 ? '' : 's'}${orig}`;
 }

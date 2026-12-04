@@ -22,6 +22,8 @@ import {
     filterAssignableRooms,
     formatIstDateTime,
     formatPartnerBookingAmounts,
+    formatExtensionCheckoutNote,
+    isReservationExtended,
     resolveFulfillmentBadge,
 } from '../../../src/utils/reservationState';
 import { getSafeOwnerKycSummary } from '../../../src/utils/customerKyc';
@@ -605,6 +607,9 @@ export default function PartnerReservationDetailScreen() {
                                 </Text>
                                 <Text style={styles.infoValue}>
                                     {reservation.check_out_date} (08:00 AM)
+                                    {formatExtensionCheckoutNote(reservation)
+                                        ? `\n${formatExtensionCheckoutNote(reservation)}`
+                                        : ''}
                                 </Text>
                             </View>
                             <View style={styles.infoRow}>
@@ -703,6 +708,60 @@ export default function PartnerReservationDetailScreen() {
                             ) : null}
                         </View>
                     </View>
+
+                    {/* Instant Stay Extensions (Read-only continuity; no partner approval needed) */}
+                    {isReservationExtended(reservation) ||
+                    (reservation.extensions ?? []).length > 0 ? (
+                        <View style={styles.section}>
+                            <View style={styles.sectionTitleRow}>
+                                <ClipboardList
+                                    size={18}
+                                    color={Colors.coral}
+                                    style={{ marginRight: 6 }}
+                                />
+                                <Text style={styles.sectionTitle}>
+                                    Instant Stay Extensions (
+                                    {(reservation.extensions ?? []).length})
+                                </Text>
+                            </View>
+                            <View style={styles.infoCard}>
+                                <Text
+                                    style={[
+                                        styles.infoLabel,
+                                        { marginBottom: 8 },
+                                    ]}
+                                >
+                                    Confirmed extensions activate automatically
+                                    on customer payment. Same room continuity
+                                    applies; no partner approval is required.
+                                </Text>
+                                {(reservation.extensions ?? []).map((ext) => (
+                                    <View
+                                        key={ext.extension_reference}
+                                        style={{
+                                            paddingVertical: 6,
+                                            borderTopWidth: 1,
+                                            borderTopColor: Colors.gray200,
+                                        }}
+                                    >
+                                        <Text style={styles.infoValue}>
+                                            {ext.extension_reference} ·{' '}
+                                            {ext.duration_label} (
+                                            {ext.status_label})
+                                        </Text>
+                                        <Text style={styles.infoLabel}>
+                                            {ext.previous_checkout_date} →{' '}
+                                            {ext.new_checkout_date} (08:00 IST) ·
+                                            ₹
+                                            {(
+                                                ext.total_amount_paise / 100
+                                            ).toLocaleString('en-IN')}
+                                        </Text>
+                                    </View>
+                                ))}
+                            </View>
+                        </View>
+                    ) : null}
 
                     {/* Food Inclusions Included */}
                     <View style={styles.section}>

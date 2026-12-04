@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Actions\Payments\ReconcileExpiredExtensions;
 use App\Actions\Payments\ReconcileExpiredReservations;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
@@ -28,20 +29,21 @@ class ExpireUnpaidReservationsCommand extends Command
     /**
      * Execute the console command.
      */
-    public function handle(ReconcileExpiredReservations $reconciler): int
+    public function handle(ReconcileExpiredReservations $reconciler, ReconcileExpiredExtensions $extensionReconciler): int
     {
         $start = microtime(true);
         $results = $reconciler->execute();
+        $extResults = $extensionReconciler->execute();
         $durationMs = (int) round((microtime(true) - $start) * 1000);
 
         Cache::put('tijum:heartbeat:expire-reservations', [
             'last_run_at' => CarbonImmutable::now('Asia/Kolkata')->toIso8601String(),
             'status' => 'success',
             'duration_ms' => $durationMs,
-            'details' => $results,
+            'details' => array_merge($results, ['extensions' => $extResults]),
         ], now()->addDays(7));
 
-        $this->info("Expired: {$results['expired']}, Confirmed: {$results['confirmed']}, Errors: {$results['errors']}");
+        $this->info("Expired: {$results['expired']}, Confirmed: {$results['confirmed']}, Errors: {$results['errors']} | Extensions Expired: {$extResults['expired']}, Confirmed: {$extResults['confirmed']}, Reconciliation: {$extResults['reconciliation']}, Errors: {$extResults['errors']}");
 
         return self::SUCCESS;
     }

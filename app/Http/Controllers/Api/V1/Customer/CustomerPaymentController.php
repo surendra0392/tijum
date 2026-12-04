@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Api\V1\Customer;
 
 use App\Actions\Payments\InitiatePaymentOrder;
 use App\Actions\Payments\VerifyCheckoutPayment;
+use App\Enums\PaymentPurpose;
 use App\Enums\ReservationStatus;
 use App\Http\Controllers\Api\V1\ApiController;
 use App\Http\Requests\Payments\VerifyPaymentRequest;
@@ -112,7 +113,7 @@ class CustomerPaymentController extends ApiController
                 (string) $validated['razorpay_signature'],
             );
 
-            $reservation->loadMissing(['property.city', 'property.media', 'roomType', 'payments', 'refunds', 'review', 'user']);
+            $reservation->loadMissing(['property.city', 'property.media', 'roomType', 'payments.extension', 'refunds', 'review', 'user.identityVerification', 'extensions.payments']);
 
             return $this->success(
                 new ReservationResource($reservation),
@@ -149,7 +150,10 @@ class CustomerPaymentController extends ApiController
             return $this->error("Reservation '{$reference}' not found.", 'RESERVATION_NOT_FOUND', 404);
         }
 
-        $latestPayment = $reservation->payments()->latest('id')->first();
+        $latestPayment = $reservation->payments()
+            ->where('payment_purpose', PaymentPurpose::InitialBooking->value)
+            ->latest('id')
+            ->first();
         $hasCapturedPayment = $reservation->successfulPayment()->exists();
 
         return $this->success([

@@ -20,6 +20,7 @@ import {
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
     Calendar,
+    CalendarPlus,
     CheckCircle,
     Clock,
     Receipt,
@@ -32,7 +33,11 @@ import {
     RotateCcw,
 } from 'lucide-react-native';
 import { CustomerApi } from '../../../src/api/customer';
-import { Reservation } from '../../../src/api/types';
+import {
+    Reservation,
+    StayExtensionOptionsResponse,
+    StayExtensionPackageOption,
+} from '../../../src/api/types';
 import { Colors } from '../../../src/theme/colors';
 import { BorderRadius, Spacing } from '../../../src/theme/spacing';
 import { Typography } from '../../../src/theme/typography';
@@ -51,9 +56,14 @@ import {
 } from '../../../src/payments/RazorpayService';
 import {
     canCancelReservation,
+    canExtendReservation,
     canPayReservation,
     canSubmitReview,
+    formatExtensionCheckoutNote,
     formatIstDateTime,
+    getActivePendingExtension,
+    getReconciliationExtensions,
+    isReservationExtended,
     resolveFulfillmentBadge,
     resolvePaymentVerifyAlert,
     resolveRefundNotice,
@@ -77,6 +87,22 @@ export default function ReservationDetailScreen() {
 
     const paymentInFlightRef = useRef(false);
     const hasTriggeredExpiryRef = useRef<string | null>(null);
+
+    // Instant Stay Extension State (CG-08)
+    const [showExtensionModal, setShowExtensionModal] = useState(false);
+    const [loadingExtOptions, setLoadingExtOptions] = useState(false);
+    const [extOptions, setExtOptions] =
+        useState<StayExtensionOptionsResponse | null>(null);
+    const [selectedExtPackage, setSelectedExtPackage] = useState<
+        'daily' | 'weekly' | 'monthly'
+    >('daily');
+    const [extendingStay, setExtendingStay] = useState(false);
+    const [cancellingExtension, setCancellingExtension] = useState(false);
+    const [activeExtPayRef, setActiveExtPayRef] = useState<string | null>(null);
+    const extensionPayInFlightRef = useRef(false);
+    const extensionSubmissionTokenRef = useRef<string>(
+        `mob_ext_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+    );
 
     // Customer Review State
     const [showReviewModal, setShowReviewModal] = useState(false);
@@ -238,18 +264,221 @@ export default function ReservationDetailScreen() {
     );
 
     const shouldReconcileOnResume = Boolean(
-        reservation && (paying || isWindowPayable),
+        reservation && (paying || isWindowPayable || activeExtPayRef !== null),
     );
+
+    const reconcileExtensionOnResume = useCallback(async () => {
+        if (!activeReservationRef || !activeExtPayRef) {
+            return;
+        }
+        try {
+            const statusRes = await CustomerApi.getExtensionPaymentStatus(
+                String(activeReservationRef),
+                activeExtPayRef,
+            );
+            if (
+                statusRes.data?.is_confirmed ||
+                statusRes.data?.requires_reconciliation
+            ) {
+                setActiveExtPayRef(null);
+                await loadReservation({ silent: true });
+            }
+        } catch {
+            // Preserve UI state until manual refresh
+        }
+    }, [activeReservationRef, activeExtPayRef, loadReservation]);
 
     // Reconcile payment state when returning to foreground during/around payment
     useEffect(() => {
         const sub = AppState.addEventListener('change', (nextState) => {
             if (nextState === 'active' && shouldReconcileOnResume) {
-                void handleCheckPaymentStatus({ silent: true });
+                if (activeExtPayRef) {
+                    void reconcileExtensionOnResume();
+                } else {
+                    void handleCheckPaymentStatus({ silent: true });
+                }
             }
         });
         return () => sub.remove();
-    }, [shouldReconcileOnResume, handleCheckPaymentStatus]);
+    }, [
+        shouldReconcileOnResume,
+        activeExtPayRef,
+        handleCheckPaymentStatus,
+        reconcileExtensionOnResume,
+    ]);
+
+    const loadExtensionOptions = useCallback(async () => {
+        if (!activeReservationRef) {
+            return;
+        }
+        try {
+            setLoadingExtOptions(true);
+            const res = await CustomerApi.getExtensionOptions(
+                String(activeReservationRef),
+            );
+            if (res.data) {
+                setExtOptions(res.data);
+                const firstAvail = res.data.packages.find((p) => p.available);
+                if (firstAvail) {
+                    setSelectedExtPackage(firstAvail.duration_type);
+                }
+            }
+        } catch (e: any) {
+            Alert.alert(
+                'Unable to Load Options',
+                e.message || 'Could not load extension options right now.',
+            );
+        } finally {
+            setLoadingExtOptions(false);
+        }
+    }, [activeReservationRef]);
+
+    const handleOpenExtensionModal = () => {
+        setShowExtensionModal(true);
+        void loadExtensionOptions();
+    };
+
+    const payForExtensionReference = async (extRef: string) => {
+        if (!reservation || extensionPayInFlightRef.current) {
+            return;
+        }
+        const bookingRef =
+            reservation.reference ?? reservation.booking_reference;
+
+        try {
+            extensionPayInFlightRef.current = true;
+            setExtendingStay(true);
+            setActiveExtPayRef(extRef);
+
+            const orderRes = await CustomerApi.initiateExtensionPayment(
+                bookingRef,
+                extRef,
+            );
+            const payload = orderRes.data;
+            if (!payload) {
+                throw new Error('Could not initialize extension payment order.');
+            }
+
+            const checkoutRes = await RazorpayService.openCheckout(payload, {
+                name: reservation.contact_name,
+                email: reservation.contact_email,
+                phone: reservation.contact_phone,
+            });
+
+            const verifyRes = await CustomerApi.verifyExtensionPayment(
+                bookingRef,
+                extRef,
+                {
+                    razorpay_order_id: checkoutRes.razorpay_order_id,
+                    razorpay_payment_id: checkoutRes.razorpay_payment_id,
+                    razorpay_signature: checkoutRes.razorpay_signature,
+                },
+            );
+
+            setActiveExtPayRef(null);
+            extensionSubmissionTokenRef.current = `mob_ext_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+
+            if (verifyRes.data?.reservation) {
+                setReservation(verifyRes.data.reservation);
+            } else {
+                await loadReservation({ silent: true });
+            }
+
+            setShowExtensionModal(false);
+            Alert.alert(
+                verifyRes.data?.extension?.requires_reconciliation
+                    ? 'Extension Under Review'
+                    : 'Stay Extended',
+                verifyRes.message ||
+                    'Your stay extension has been processed successfully.',
+            );
+        } catch (e: any) {
+            const classified = classifyRazorpayError(e, Platform.OS);
+            await loadReservation({ silent: true });
+            if (!classified.cancelled) {
+                Alert.alert('Extension Payment Incomplete', classified.message);
+            }
+        } finally {
+            extensionPayInFlightRef.current = false;
+            setExtendingStay(false);
+        }
+    };
+
+    const handleCreateAndPayExtension = async (
+        pkg: StayExtensionPackageOption,
+    ) => {
+        if (
+            !reservation ||
+            !pkg.available ||
+            pkg.total_amount_paise === null ||
+            extensionPayInFlightRef.current
+        ) {
+            return;
+        }
+        const bookingRef =
+            reservation.reference ?? reservation.booking_reference;
+
+        try {
+            setExtendingStay(true);
+            const createRes = await CustomerApi.createStayExtension(
+                bookingRef,
+                {
+                    duration_type: pkg.duration_type,
+                    submission_token: extensionSubmissionTokenRef.current,
+                    expected_total_amount_minor: pkg.total_amount_paise,
+                    quote_hash: pkg.quote_hash,
+                },
+            );
+
+            if (!createRes.data?.extension_reference) {
+                throw new Error('Could not create extension hold.');
+            }
+
+            await payForExtensionReference(createRes.data.extension_reference);
+        } catch (e: any) {
+            setExtendingStay(false);
+            Alert.alert(
+                'Extension Unavailable',
+                e.message ||
+                    'Your current accommodation is not available for the selected extension period. Your existing booking remains unchanged.',
+            );
+            void loadExtensionOptions();
+        }
+    };
+
+    const handleCancelPendingExtension = async (extRef: string) => {
+        if (!reservation || cancellingExtension) {
+            return;
+        }
+        const bookingRef =
+            reservation.reference ?? reservation.booking_reference;
+
+        try {
+            setCancellingExtension(true);
+            const cancelRes = await CustomerApi.cancelStayExtension(
+                bookingRef,
+                extRef,
+            );
+            extensionSubmissionTokenRef.current = `mob_ext_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+            if (cancelRes.data?.reservation) {
+                setReservation(cancelRes.data.reservation);
+            } else {
+                await loadReservation({ silent: true });
+            }
+            void loadExtensionOptions();
+            Alert.alert(
+                'Extension Hold Cancelled',
+                'Your original booking remains unchanged.',
+            );
+        } catch (e: any) {
+            Alert.alert(
+                'Cancellation Failed',
+                e.message || 'Unable to cancel pending stay extension.',
+            );
+        } finally {
+            setCancellingExtension(false);
+        }
+    };
 
     const handlePayWithRazorpay = async () => {
         if (!reservation || !canPayReservation(reservation) || paymentInFlightRef.current) {
@@ -685,6 +914,9 @@ export default function ReservationDetailScreen() {
                                 </Text>
                                 <Text style={styles.infoValue}>
                                     {reservation.check_out_date} at 08:00 AM
+                                    {formatExtensionCheckoutNote(reservation)
+                                        ? `\n${formatExtensionCheckoutNote(reservation)}`
+                                        : ''}
                                 </Text>
                             </View>
                             {reservation.checked_in_at ? (
@@ -935,14 +1167,34 @@ export default function ReservationDetailScreen() {
                                     </Text>
                                 </View>
                             ) : null}
+                            {(reservation.confirmed_extensions_count ?? 0) > 0 ? (
+                                <View style={styles.infoRow}>
+                                    <Text style={styles.infoLabel}>
+                                        Stay Extensions (
+                                        {reservation.confirmed_extensions_count}
+                                        ):
+                                    </Text>
+                                    <Text style={styles.infoValue}>
+                                        ₹
+                                        {(
+                                            (reservation.extended_total_amount_paise ??
+                                                0) / 100
+                                        ).toLocaleString('en-IN')}
+                                    </Text>
+                                </View>
+                            ) : null}
                             <View style={[styles.infoRow, styles.totalRow]}>
                                 <Text style={styles.totalLabel}>
-                                    Total Payable:
+                                    {isReservationExtended(reservation)
+                                        ? 'Combined Total Paid:'
+                                        : 'Total Payable:'}
                                 </Text>
                                 <Text style={styles.totalValue}>
                                     ₹
                                     {(
-                                        reservation.total_amount_paise / 100
+                                        (reservation.combined_total_amount_paise ??
+                                            reservation.total_amount_paise) /
+                                        100
                                     ).toLocaleString('en-IN')}
                                 </Text>
                             </View>
@@ -1181,6 +1433,186 @@ export default function ReservationDetailScreen() {
                         </View>
                     ) : null}
 
+                    {/* Instant Stay Extension & History Section (CG-08) */}
+                    {canExtendReservation(reservation) ||
+                    (reservation.extensions?.length ?? 0) > 0 ? (
+                        <View style={styles.section}>
+                            <View style={styles.sectionHeaderRow}>
+                                <CalendarPlus
+                                    size={18}
+                                    color={Colors.coral}
+                                    style={{ marginRight: 6 }}
+                                />
+                                <Text style={styles.sectionTitle}>
+                                    Extend Stay Instantly
+                                </Text>
+                            </View>
+
+                            {getReconciliationExtensions(reservation).map(
+                                (recExt) => (
+                                    <View
+                                        key={recExt.extension_reference}
+                                        style={[
+                                            styles.infoCard,
+                                            {
+                                                borderColor: '#F59E0B',
+                                                backgroundColor: '#FFFBEB',
+                                                marginBottom: Spacing.sm,
+                                            },
+                                        ]}
+                                    >
+                                        <Text
+                                            style={{
+                                                fontWeight: '700',
+                                                color: '#92400E',
+                                                marginBottom: 4,
+                                            }}
+                                        >
+                                            Extension Under Review (
+                                            {recExt.extension_reference})
+                                        </Text>
+                                        <Text style={styles.bodySmall}>
+                                            {recExt.reconciliation_reason ||
+                                                'Your extension payment is under TIJUM operations reconciliation. Your original stay remains protected.'}
+                                        </Text>
+                                    </View>
+                                ),
+                            )}
+
+                            {getActivePendingExtension(reservation) ? (
+                                (() => {
+                                    const pending =
+                                        getActivePendingExtension(reservation)!;
+                                    return (
+                                        <View
+                                            style={[
+                                                styles.infoCard,
+                                                {
+                                                    borderColor: Colors.coral,
+                                                    marginBottom: Spacing.sm,
+                                                },
+                                            ]}
+                                        >
+                                            <Text style={styles.infoValue}>
+                                                Pending Extension:{' '}
+                                                {pending.extension_reference} (
+                                                {pending.duration_label})
+                                            </Text>
+                                            <Text style={styles.bodySmall}>
+                                                Checkout:{' '}
+                                                {pending.new_checkout_date} at
+                                                08:00 IST · ₹
+                                                {(
+                                                    pending.total_amount_paise /
+                                                    100
+                                                ).toLocaleString('en-IN')}
+                                            </Text>
+                                            <View
+                                                style={{
+                                                    flexDirection: 'row',
+                                                    gap: Spacing.sm,
+                                                    marginTop: Spacing.sm,
+                                                }}
+                                            >
+                                                <Button
+                                                    testID="mobile-complete-extension-pay-btn"
+                                                    title="Pay Extension"
+                                                    size="sm"
+                                                    loading={extendingStay}
+                                                    onPress={() =>
+                                                        void payForExtensionReference(
+                                                            pending.extension_reference,
+                                                        )
+                                                    }
+                                                    style={{ flex: 1 }}
+                                                />
+                                                <Button
+                                                    testID="mobile-cancel-extension-btn"
+                                                    title="Cancel Hold"
+                                                    variant="outline"
+                                                    size="sm"
+                                                    loading={
+                                                        cancellingExtension
+                                                    }
+                                                    onPress={() =>
+                                                        void handleCancelPendingExtension(
+                                                            pending.extension_reference,
+                                                        )
+                                                    }
+                                                    style={{ flex: 1 }}
+                                                />
+                                            </View>
+                                        </View>
+                                    );
+                                })()
+                            ) : canExtendReservation(reservation) ? (
+                                <View style={styles.infoCard}>
+                                    <Text style={styles.bodySmall}>
+                                        Need extra days, weeks, or a month? Extend
+                                        with instant confirmation upon payment and
+                                        keep your same accommodation — no partner
+                                        approval required.
+                                    </Text>
+                                    <Button
+                                        testID="mobile-extend-stay-btn"
+                                        title="Extend Stay"
+                                        size="sm"
+                                        style={{ marginTop: Spacing.sm }}
+                                        onPress={handleOpenExtensionModal}
+                                    />
+                                </View>
+                            ) : null}
+
+                            {(reservation.extensions ?? []).some(
+                                (e) => e.is_confirmed,
+                            ) ? (
+                                <View
+                                    style={[
+                                        styles.infoCard,
+                                        { marginTop: Spacing.sm },
+                                    ]}
+                                >
+                                    <Text
+                                        style={{
+                                            fontWeight: '700',
+                                            color: Colors.deepPlum,
+                                            marginBottom: 6,
+                                        }}
+                                    >
+                                        Confirmed Extensions
+                                    </Text>
+                                    {(reservation.extensions ?? [])
+                                        .filter((e) => e.is_confirmed)
+                                        .map((ext) => (
+                                            <View
+                                                key={ext.extension_reference}
+                                                style={{
+                                                    paddingVertical: 6,
+                                                    borderTopWidth: 1,
+                                                    borderTopColor:
+                                                        Colors.gray200,
+                                                }}
+                                            >
+                                                <Text style={styles.infoValue}>
+                                                    {ext.extension_reference} ·{' '}
+                                                    {ext.duration_label}
+                                                </Text>
+                                                <Text style={styles.bodySmall}>
+                                                    {ext.previous_checkout_date}{' '}
+                                                    → {ext.new_checkout_date}{' '}
+                                                    (08:00 IST) · ₹
+                                                    {(
+                                                        ext.total_amount_paise /
+                                                        100
+                                                    ).toLocaleString('en-IN')}
+                                                </Text>
+                                            </View>
+                                        ))}
+                                </View>
+                            ) : null}
+                        </View>
+                    ) : null}
+
                     {/* Customer Protection Grievance Option */}
                     <View style={styles.section}>
                         <View style={styles.sectionHeaderRow}>
@@ -1400,6 +1832,161 @@ export default function ReservationDetailScreen() {
                     </View>
                 </View>
             ) : null}
+
+            {/* Stay Extension Modal (CG-08) */}
+            <Modal
+                visible={showExtensionModal}
+                transparent
+                animationType="slide"
+                onRequestClose={() => setShowExtensionModal(false)}
+            >
+                <View style={styles.modalOverlay}>
+                    <View
+                        style={[
+                            styles.reviewModalContent,
+                            {
+                                paddingBottom: Math.max(
+                                    insets.bottom,
+                                    Spacing.lg,
+                                ),
+                            },
+                        ]}
+                    >
+                        <View style={styles.modalHeader}>
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.modalTitle}>
+                                    Extend Stay Instantly
+                                </Text>
+                                <Text style={styles.bodySmall}>
+                                    Checkout:{' '}
+                                    {extOptions?.current_effective_checkout_date ??
+                                        reservation.check_out_date}{' '}
+                                    (08:00 IST)
+                                </Text>
+                            </View>
+                            <TouchableOpacity
+                                onPress={() => setShowExtensionModal(false)}
+                                accessibilityRole="button"
+                                accessibilityLabel="Close extension modal"
+                            >
+                                <X size={20} color={Colors.gray600} />
+                            </TouchableOpacity>
+                        </View>
+
+                        {loadingExtOptions ? (
+                            <ActivityIndicator
+                                size="large"
+                                color={Colors.coral}
+                                style={{ marginVertical: Spacing.lg }}
+                            />
+                        ) : extOptions?.eligible === false &&
+                          extOptions.reason ? (
+                            <View style={styles.infoCard}>
+                                <Text style={styles.bodySmall}>
+                                    {extOptions.reason}
+                                </Text>
+                            </View>
+                        ) : (
+                            <View style={{ gap: Spacing.sm }}>
+                                {(extOptions?.packages ?? []).map((pkg) => {
+                                    const selected =
+                                        selectedExtPackage ===
+                                        pkg.duration_type;
+                                    return (
+                                        <TouchableOpacity
+                                            key={pkg.duration_type}
+                                            disabled={!pkg.available}
+                                            onPress={() =>
+                                                setSelectedExtPackage(
+                                                    pkg.duration_type,
+                                                )
+                                            }
+                                            style={{
+                                                padding: Spacing.md,
+                                                borderRadius: BorderRadius.md,
+                                                borderWidth: 1.5,
+                                                borderColor: !pkg.available
+                                                    ? Colors.gray200
+                                                    : selected
+                                                      ? Colors.coral
+                                                      : Colors.gray200,
+                                                backgroundColor: selected
+                                                    ? '#FFF4EE'
+                                                    : Colors.white,
+                                                opacity: pkg.available ? 1 : 0.6,
+                                            }}
+                                        >
+                                            <View style={styles.rowBetween}>
+                                                <Text
+                                                    style={{
+                                                        fontWeight: '700',
+                                                        color: Colors.deepPlum,
+                                                    }}
+                                                >
+                                                    {pkg.duration_label}
+                                                </Text>
+                                                <Text
+                                                    style={{
+                                                        fontWeight: '700',
+                                                        color: Colors.deepPlum,
+                                                    }}
+                                                >
+                                                    {pkg.total_amount_paise !==
+                                                    null
+                                                        ? `₹${(pkg.total_amount_paise / 100).toLocaleString('en-IN')}`
+                                                        : 'Unavailable'}
+                                                </Text>
+                                            </View>
+                                            <Text style={styles.bodySmall}>
+                                                {pkg.available &&
+                                                pkg.new_checkout_date
+                                                    ? `New Checkout: ${pkg.new_checkout_date} (08:00 IST)`
+                                                    : pkg.unavailable_reason ||
+                                                      'Your current accommodation is not available for the selected extension period. Your existing booking remains unchanged.'}
+                                            </Text>
+                                        </TouchableOpacity>
+                                    );
+                                })}
+
+                                {(() => {
+                                    const activePkg =
+                                        extOptions?.packages.find(
+                                            (p) =>
+                                                p.duration_type ===
+                                                selectedExtPackage,
+                                        ) ?? extOptions?.packages[0];
+                                    if (!activePkg) {
+                                        return null;
+                                    }
+                                    return (
+                                        <Button
+                                            testID="mobile-confirm-extend-pay-btn"
+                                            title={
+                                                activePkg.available &&
+                                                activePkg.total_amount_paise !==
+                                                    null
+                                                    ? `Pay ₹${(activePkg.total_amount_paise / 100).toLocaleString('en-IN')} & Extend`
+                                                    : 'Selected Period Unavailable'
+                                            }
+                                            disabled={
+                                                !activePkg.available ||
+                                                extendingStay
+                                            }
+                                            loading={extendingStay}
+                                            onPress={() =>
+                                                void handleCreateAndPayExtension(
+                                                    activePkg,
+                                                )
+                                            }
+                                            style={{ marginTop: Spacing.xs }}
+                                        />
+                                    );
+                                })()}
+                            </View>
+                        )}
+                    </View>
+                </View>
+            </Modal>
 
             {/* Review Submission Modal */}
             <Modal

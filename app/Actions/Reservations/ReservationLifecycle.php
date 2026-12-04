@@ -7,7 +7,9 @@ namespace App\Actions\Reservations;
 use App\Enums\CaseCategory;
 use App\Enums\CasePriority;
 use App\Enums\CaseStatus;
+use App\Enums\PaymentPurpose;
 use App\Enums\PaymentStatus;
+use App\Enums\ReservationExtensionStatus;
 use App\Enums\ReservationStatus;
 use App\Models\CouponHold;
 use App\Models\CouponRedemption;
@@ -18,6 +20,7 @@ use App\Models\PointsReservationHold;
 use App\Models\Property;
 use App\Models\PropertyRoomType;
 use App\Models\Reservation;
+use App\Models\ReservationExtension;
 use App\Models\ReservationPayment;
 use App\Models\User;
 use App\Policies\ReservationPolicy;
@@ -47,8 +50,8 @@ class ReservationLifecycle
             Property::query()->whereKey($reservation->property_id)->lockForUpdate()->firstOrFail();
             $locked = Reservation::query()->whereKey($reservation->id)->lockForUpdate()->firstOrFail();
             $resolvedPayment = $payment !== null
-                ? $locked->payments()->whereKey($payment->id)->lockForUpdate()->firstOrFail()
-                : $locked->payments()->where('status', PaymentStatus::Captured)->latest('id')->lockForUpdate()->first();
+                ? $locked->payments()->where('payment_purpose', PaymentPurpose::InitialBooking->value)->whereKey($payment->id)->lockForUpdate()->firstOrFail()
+                : $locked->payments()->where('payment_purpose', PaymentPurpose::InitialBooking->value)->where('status', PaymentStatus::Captured)->latest('id')->lockForUpdate()->first();
 
             if ($resolvedPayment === null || $resolvedPayment->status !== PaymentStatus::Captured
                 || $resolvedPayment->gateway_payment_id === null || $resolvedPayment->user_id !== $locked->user_id
@@ -60,7 +63,9 @@ class ReservationLifecycle
             app(FinancialLedgerService::class)->recordPaymentCaptured($resolvedPayment);
 
             if ($locked->status === ReservationStatus::Confirmed) {
-                if ($locked->payments()->whereKeyNot($resolvedPayment->id)
+                if ($locked->payments()
+                    ->where('payment_purpose', PaymentPurpose::InitialBooking->value)
+                    ->whereKeyNot($resolvedPayment->id)
                     ->whereIn('status', [PaymentStatus::Captured, PaymentStatus::RefundPending, PaymentStatus::PartiallyRefunded, PaymentStatus::Refunded])->exists()) {
                     return $this->flagPaymentForReview($locked, $resolvedPayment, 'A second capture was received for a confirmed reservation.');
                 }
@@ -496,7 +501,7 @@ class ReservationLifecycle
             }
 
             $previousStatus = $locked->status;
-            $hasCapturedPayment = $locked->successfulPayment()->exists();
+            $hasCapturedPayment = $locked->capturedPayments()->exists();
 
             $updates = [
                 'status' => ReservationStatus::Cancelled->value,
@@ -513,12 +518,30 @@ class ReservationLifecycle
 
             $locked->forceFill($updates)->save();
 
+            // Reconcile stay extensions linked to this reservation cleanly upon parent cancellation
+            $locked->extensions()->lockForUpdate()->get()->each(function (ReservationExtension $ext): void {
+                if ($ext->status === ReservationExtensionStatus::AwaitingPayment) {
+                    $ext->forceFill([
+                        'status' => ReservationExtensionStatus::Cancelled->value,
+                        'cancelled_at' => now(),
+                        'failure_reason' => 'Parent reservation cancelled.',
+                    ])->save();
+                } elseif ($ext->status === ReservationExtensionStatus::Confirmed) {
+                    $ext->forceFill([
+                        'status' => ReservationExtensionStatus::Cancelled->value,
+                        'cancelled_at' => now(),
+                        'requires_refund_review' => true,
+                        'failure_reason' => 'Parent reservation cancelled.',
+                    ])->save();
+                }
+            });
+
             // Cancel any pending payment orders if cancelled before payment capture
-            if (! $hasCapturedPayment) {
-                $locked->payments()
-                    ->whereIn('status', [PaymentStatus::Created->value, PaymentStatus::Pending->value, PaymentStatus::Authorized->value])
-                    ->update(['status' => PaymentStatus::Cancelled->value]);
-            } else {
+            $locked->payments()
+                ->whereIn('status', [PaymentStatus::Created->value, PaymentStatus::Pending->value, PaymentStatus::Authorized->value])
+                ->update(['status' => PaymentStatus::Cancelled->value]);
+
+            if ($hasCapturedPayment) {
                 // Auto-create customer protection case for paid reservation cancellations
                 $nowUtc = CarbonImmutable::now();
                 $caseRef = 'TPC-'.$nowUtc->format('Y').'-'.strtoupper(Str::ulid()->toBase32());

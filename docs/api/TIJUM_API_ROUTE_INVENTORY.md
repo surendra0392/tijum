@@ -2,7 +2,7 @@
 
 **Document Reference:** `TIJUM-API-INVENTORY-V1.0-2026`  
 **Status:** Authoritative / Verified Against Route Table  
-**Total Registered Routes:** 78 Active Endpoints  
+**Total Registered Routes:** 84 Active Endpoints  
 **Base URL:** `/api/v1`  
 **Authentication Scheme:** Bearer Token via Laravel Sanctum (Custom abilities `role:customer` & `role:owner`)  
 
@@ -58,15 +58,21 @@
 | 38 | `GET` | `/api/v1/customer/rewards/points/ledger`| `api.v1.customer.rewards.points.ledger`| `CustomerRewardsController@ledger`| `sanctum` (`role:customer`)| 60/min |
 | 39 | `POST` | `/api/v1/customer/rewards/quote` | `api.v1.customer.rewards.quote` | `CustomerRewardsController@quote` | `sanctum` (`role:customer`) | 60/min |
 | 40 | `GET` | `/api/v1/customer/rewards/referrals` | `api.v1.customer.rewards.referrals` | `CustomerRewardsController@referrals`| `sanctum` (`role:customer`)| 60/min |
-| **RESERVATIONS & PAYMENTS (8 ROUTES)** |
+| **RESERVATIONS, STAY EXTENSIONS & PAYMENTS (14 ROUTES)** |
 | 41 | `POST` | `/api/v1/customer/reservations/quote/{property}` | `api.v1.customer.reservations.quote` | `CustomerReservationController@quote` | None / Optional Sanctum | 60/min |
 | 42 | `GET` | `/api/v1/customer/reservations` | `api.v1.customer.reservations.index` | `CustomerReservationController@index` | `sanctum` (`role:customer`) | 60/min |
 | 43 | `POST` | `/api/v1/customer/reservations` | `api.v1.customer.reservations.store` | `CustomerReservationController@store` | `sanctum` (`role:customer`) | 20/min |
 | 44 | `GET` | `/api/v1/customer/reservations/{reference}` | `api.v1.customer.reservations.show` | `CustomerReservationController@show` | `sanctum` (`role:customer`) | 60/min |
 | 45 | `POST` | `/api/v1/customer/reservations/{reference}/cancel` | `api.v1.customer.reservations.cancel` | `CustomerReservationController@cancel` | `sanctum` (`role:customer`) | 20/min |
-| 46 | `POST` | `/api/v1/customer/reservations/{ref}/payment/initiate`| `api.v1.customer.payment.initiate` | `CustomerReservationController@initiatePayment`| `sanctum` (`role:customer`)| 30/min |
-| 47 | `GET` | `/api/v1/customer/reservations/{ref}/payment/status` | `api.v1.customer.payment.status` | `CustomerReservationController@paymentStatus` | `sanctum` (`role:customer`)| 60/min |
-| 48 | `POST` | `/api/v1/customer/reservations/{ref}/payment/verify` | `api.v1.customer.payment.verify` | `CustomerReservationController@verifyPayment` | `sanctum` (`role:customer`)| 30/min |
+| 46 | `POST` | `/api/v1/customer/reservations/{ref}/payment/initiate`| `api.v1.customer.payment.initiate` | `CustomerPaymentController@initiate`| `sanctum` (`role:customer`)| 30/min |
+| 47 | `GET` | `/api/v1/customer/reservations/{ref}/payment/status` | `api.v1.customer.payment.status` | `CustomerPaymentController@status` | `sanctum` (`role:customer`)| 60/min |
+| 48 | `POST` | `/api/v1/customer/reservations/{ref}/payment/verify` | `api.v1.customer.payment.verify` | `CustomerPaymentController@verify` | `sanctum` (`role:customer`)| 30/min |
+| 49 | `GET` | `/api/v1/customer/reservations/{ref}/extensions/options` | `api.v1.customer.reservations.extensions.options` | `CustomerStayExtensionController@options` | `sanctum` (`role:customer`) | 60/min |
+| 50 | `POST` | `/api/v1/customer/reservations/{ref}/extensions` | `api.v1.customer.reservations.extensions.store` | `CustomerStayExtensionController@store` | `sanctum` (`role:customer`) | 20/min |
+| 51 | `POST` | `/api/v1/customer/reservations/{ref}/extensions/{extRef}/payment/initiate` | `api.v1.customer.reservations.extensions.payment.initiate` | `CustomerStayExtensionController@initiatePayment` | `sanctum` (`role:customer`) | 20/min |
+| 52 | `POST` | `/api/v1/customer/reservations/{ref}/extensions/{extRef}/payment/verify` | `api.v1.customer.reservations.extensions.payment.verify` | `CustomerStayExtensionController@verifyPayment` | `sanctum` (`role:customer`) | 30/min |
+| 53 | `GET` | `/api/v1/customer/reservations/{ref}/extensions/{extRef}/payment/status` | `api.v1.customer.reservations.extensions.payment.status` | `CustomerStayExtensionController@paymentStatus` | `sanctum` (`role:customer`) | 60/min |
+| 54 | `POST` | `/api/v1/customer/reservations/{ref}/extensions/{extRef}/cancel` | `api.v1.customer.reservations.extensions.cancel` | `CustomerStayExtensionController@cancel` | `sanctum` (`role:customer`) | 20/min |
 | **REVIEWS & GRIEVANCES (6 ROUTES)** |
 | 49 | `GET` | `/api/v1/customer/reviews` | `api.v1.customer.reviews.index` | `CustomerReviewController@index` | `sanctum` (`role:customer`) | 60/min |
 | 50 | `GET` | `/api/v1/customer/reviews/eligible` | `api.v1.customer.reviews.eligible` | `CustomerReviewController@eligible` | `sanctum` (`role:customer`) | 60/min |

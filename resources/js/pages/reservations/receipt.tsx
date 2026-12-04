@@ -166,7 +166,10 @@ export default function ReservationReceipt({
                                 {reservation.checkout_date}
                             </p>
                             <p className="text-[11px] text-tijum-plum-muted dark:text-muted-foreground">
-                                until {reservation.standard_check_out_time}
+                                {reservation.is_extended &&
+                                reservation.original_checkout_date
+                                    ? `until ${reservation.standard_check_out_time} (Orig. ${reservation.original_checkout_date})`
+                                    : `until ${reservation.standard_check_out_time}`}
                             </p>
                         </div>
 
@@ -178,7 +181,13 @@ export default function ReservationReceipt({
                                 {reservation.duration_label}
                             </p>
                             <p className="text-[11px] text-tijum-plum-muted dark:text-muted-foreground">
-                                {reservation.total_stay_days} Nights
+                                {reservation.effective_total_stay_days ??
+                                    reservation.total_stay_days}{' '}
+                                Nights
+                                {reservation.is_extended &&
+                                reservation.confirmed_extension_days
+                                    ? ` (+${reservation.confirmed_extension_days} ext.)`
+                                    : ''}
                             </p>
                         </div>
 
@@ -326,6 +335,37 @@ export default function ReservationReceipt({
                             </div>
                         )}
 
+                        {(reservation.extensions ?? []).some(
+                            (e) => e.is_confirmed,
+                        ) && (
+                            <div className="mt-4 space-y-2 border-t border-tijum-surface/70 pt-3 text-xs dark:border-border">
+                                <p className="font-heading font-semibold text-tijum-plum dark:text-foreground">
+                                    Confirmed Stay Extensions
+                                </p>
+                                {(reservation.extensions ?? [])
+                                    .filter((e) => e.is_confirmed)
+                                    .map((ext) => (
+                                        <div
+                                            key={ext.extension_reference}
+                                            className="flex items-center justify-between gap-4"
+                                        >
+                                            <span className="text-tijum-plum-muted dark:text-muted-foreground">
+                                                {ext.extension_reference} ·{' '}
+                                                {ext.duration_label} (
+                                                {ext.previous_checkout_date} →{' '}
+                                                {ext.new_checkout_date})
+                                            </span>
+                                            <span className="font-medium tabular-nums text-tijum-plum dark:text-foreground">
+                                                {formatPrice(
+                                                    ext.total_amount_minor,
+                                                    ext.currency_code,
+                                                )}
+                                            </span>
+                                        </div>
+                                    ))}
+                            </div>
+                        )}
+
                         <div className="mt-6 flex items-center justify-between rounded-xl border border-tijum-surface/80 bg-tijum-cream/70 p-4 dark:border-border dark:bg-muted/45 print:border-neutral-200 print:bg-neutral-100">
                             <div>
                                 <p className="font-heading text-sm font-semibold text-tijum-plum dark:text-foreground print:text-neutral-950">
@@ -338,7 +378,8 @@ export default function ReservationReceipt({
                             </div>
                             <span className="font-heading text-2xl font-bold tabular-nums text-tijum-plum dark:text-foreground print:text-neutral-950">
                                 {formatPrice(
-                                    reservation.total_amount_minor,
+                                    reservation.combined_total_amount_minor ??
+                                        reservation.total_amount_minor,
                                     reservation.currency_code,
                                 )}
                             </span>

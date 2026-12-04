@@ -100,6 +100,8 @@ class AdminPaymentController extends Controller
             'can_view_reservation' => $admin->hasPermission('bookings.view') || $admin->hasPermission('bookings.manage'),
             'payment' => [
                 'id' => $payment->id,
+                'payment_purpose' => $payment->payment_purpose->value,
+                'extension_reference' => $payment->extension?->extension_reference,
                 'gateway' => $payment->gateway,
                 'gateway_order_id' => $payment->gateway_order_id,
                 'gateway_payment_id' => $payment->gateway_payment_id,
@@ -125,8 +127,12 @@ class AdminPaymentController extends Controller
                 'property_name' => $payment->reservation->property?->name,
                 'room_type_name' => $payment->reservation->roomType?->name,
                 'check_in_date' => $payment->reservation->check_in_date->toDateString(),
-                'checkout_date' => $payment->reservation->checkout_date->toDateString(),
-                'total_amount_minor' => $payment->reservation->total_amount_minor,
+                'checkout_date' => $payment->reservation->effectiveCheckoutDate()->toDateString(),
+                'original_checkout_date' => $payment->reservation->checkout_date->toDateString(),
+                'is_extended' => $payment->reservation->hasConfirmedExtensions(),
+                'payment_purpose' => $payment->payment_purpose->value,
+                'extension_reference' => $payment->extension?->extension_reference,
+                'total_amount_minor' => $payment->reservation->combinedTotalAmountMinor(),
             ],
             'customer' => [
                 'id' => $payment->user?->id,

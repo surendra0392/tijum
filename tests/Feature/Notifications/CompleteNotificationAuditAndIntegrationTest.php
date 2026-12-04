@@ -152,6 +152,14 @@ class CompleteNotificationAuditAndIntegrationTest extends TestCase
             'correction_summary' => 'Reclassified fulfillment record after evidence review.',
             'overdue_type' => 'Overdue Arrival Confirmation',
             'overdue_since' => '15 Nov 2026, 09:00 IST',
+            'extension_reference' => 'EXT-20261115-001',
+            'extension_duration_label' => 'Weekly Stay (7 days)',
+            'guest_name' => 'Aarav Sharma',
+            'previous_checkout_date' => '21 Nov 2026',
+            'new_checkout_date' => '28 Nov 2026',
+            'additional_days' => '7',
+            'confirmed_at' => '15 Nov 2026, 14:10 IST',
+            'expired_at' => '15 Nov 2026, 14:25 IST',
             'review_url' => 'https://tijum.com/reservations/TIJ-HYD-7829/reviews/create',
             'action_url' => 'https://tijum.com/reservations/TIJ-HYD-7829',
         ];
@@ -187,7 +195,7 @@ class CompleteNotificationAuditAndIntegrationTest extends TestCase
         $events = $catalogue->all();
         $sampleVars = $this->completeSampleVariables();
 
-        $this->assertCount(58, $events);
+        $this->assertCount(62, $events);
         foreach ([
             'kyc.initiated',
             'kyc.completed',
@@ -199,6 +207,10 @@ class CompleteNotificationAuditAndIntegrationTest extends TestCase
             'reservation.checked_out',
             'reservation.no_show_reported',
             'reservation.fulfillment_corrected',
+            'reservation.extension_confirmed',
+            'partner.reservation_extension_confirmed',
+            'reservation.extension_expired',
+            'reservation.extension_reconciliation_required',
             'partner.fulfillment_overdue_alert',
             'admin.fulfillment_review_required',
         ] as $kycEvent) {

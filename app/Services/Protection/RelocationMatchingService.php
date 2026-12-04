@@ -9,6 +9,7 @@ use App\Enums\OwnerStatus;
 use App\Enums\PropertyGenderPolicy;
 use App\Enums\PropertyOperationalStatus;
 use App\Enums\RelocationStatus;
+use App\Enums\ReservationExtensionStatus;
 use App\Enums\ReservationQuantityBasis;
 use App\Enums\ReservationStatus;
 use App\Models\CustomerProtectionCase;
@@ -34,10 +35,12 @@ class RelocationMatchingService
      */
     public function findAlternatives(Reservation $reservation): array
     {
+        $reservation->loadMissing(['property', 'confirmedExtensions']);
         $cityId = $reservation->property->city_id;
         $checkIn = $reservation->check_in_date->toDateString();
-        $checkout = $reservation->checkout_date->toDateString();
+        $checkout = $reservation->effectiveCheckoutDate()->toDateString();
         $quantity = $reservation->quantity;
+        $combinedSourceTotalMinor = $reservation->combinedTotalAmountMinor();
 
         // Query verified, booking-eligible properties in the same city with active operational status and food provided
         $candidateProperties = Property::query()
@@ -58,18 +61,13 @@ class RelocationMatchingService
                     continue;
                 }
 
-                // Calculate alternative price in integer paise (skip if rate for duration type is missing/zero)
-                $alternativePriceMinor = $this->calculateStayPrice(
-                    $roomType,
-                    $reservation->duration_type,
-                    $reservation->duration_quantity,
-                    $quantity,
-                );
+                // Calculate alternative price in integer paise (skip if rate for any stay segment is missing/zero)
+                $alternativePriceMinor = $this->calculateCombinedStayPrice($roomType, $reservation);
                 if ($alternativePriceMinor === null || $alternativePriceMinor <= 0) {
                     continue;
                 }
 
-                // Check authoritative capacity over the entire stay interval
+                // Check authoritative capacity over the entire effective stay interval
                 $stayCapacity = $this->availability->stayCapacity(
                     $roomType,
                     $checkIn,
@@ -81,10 +79,10 @@ class RelocationMatchingService
                     continue;
                 }
 
-                // Price difference: original - alternative.
+                // Price difference: combined original - alternative.
                 // Positive => alternative is cheaper, customer receives refund for the difference.
                 // Negative => alternative is more expensive; customer NEVER pays extra.
-                $priceDifferenceMinor = $reservation->total_amount_minor - $alternativePriceMinor;
+                $priceDifferenceMinor = $combinedSourceTotalMinor - $alternativePriceMinor;
 
                 $alternatives[] = [
                     'property_id' => $property->id,
@@ -101,7 +99,7 @@ class RelocationMatchingService
                     'breakfast_included' => (bool) $property->breakfast_included,
                     'lunch_included' => (bool) $property->lunch_included,
                     'dinner_included' => (bool) $property->dinner_included,
-                    'original_amount_minor' => $reservation->total_amount_minor,
+                    'original_amount_minor' => $combinedSourceTotalMinor,
                     'alternative_amount_minor' => $alternativePriceMinor,
                     'price_difference_minor' => $priceDifferenceMinor,
                     'refund_due_to_customer_minor' => max(0, $priceDifferenceMinor),
@@ -131,7 +129,8 @@ class RelocationMatchingService
         if ((! $hostCancelled && $reservation->status !== ReservationStatus::Confirmed)
             || $reservation->is_relocated_replacement
             || $reservation->relocations()->where('status', RelocationStatus::Accepted)->exists()
-            || $reservation->checkout_date->toDateString() <= CarbonImmutable::now($this->timing->timezone())->toDateString()) {
+            || $reservation->extensions()->where('status', ReservationExtensionStatus::AwaitingPayment->value)->exists()
+            || $reservation->effectiveCheckoutDate()->toDateString() <= CarbonImmutable::now($this->timing->timezone())->toDateString()) {
             throw ValidationException::withMessages(['reservation' => 'This reservation is no longer eligible for relocation.']);
         }
     }
@@ -174,6 +173,40 @@ class RelocationMatchingService
             PropertyGenderPolicy::FemaleOnly => $gender === 'female',
             PropertyGenderPolicy::AllGenders, PropertyGenderPolicy::NotApplicable, null => in_array($gender, ['male', 'female', 'mixed'], true),
         };
+    }
+
+    public function calculateCombinedStayPrice(
+        PropertyRoomType $roomType,
+        Reservation $reservation,
+    ): ?int {
+        $base = $this->calculateStayPrice(
+            $roomType,
+            $reservation->duration_type,
+            $reservation->duration_quantity,
+            $reservation->quantity,
+        );
+
+        if ($base === null) {
+            return null;
+        }
+
+        $total = $base;
+        $reservation->loadMissing('confirmedExtensions');
+
+        foreach ($reservation->confirmedExtensions as $ext) {
+            $extPrice = $this->calculateStayPrice(
+                $roomType,
+                $ext->duration_type,
+                $ext->duration_quantity,
+                $ext->quantity,
+            );
+            if ($extPrice === null) {
+                return null;
+            }
+            $total += $extPrice;
+        }
+
+        return $total;
     }
 
     public function calculateStayPrice(

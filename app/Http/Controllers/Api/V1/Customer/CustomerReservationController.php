@@ -41,7 +41,7 @@ class CustomerReservationController extends ApiController
 
         $query = Reservation::query()
             ->where('user_id', $user->id)
-            ->with(['property.city', 'property.media', 'roomType', 'payments', 'refunds', 'review', 'user.identityVerification', 'allocations.room'])
+            ->with(['property.city', 'property.media', 'roomType', 'payments', 'refunds', 'review', 'user.identityVerification', 'allocations.room', 'extensions'])
             ->latest('created_at');
 
         $validated = $request->validate([
@@ -53,11 +53,11 @@ class CustomerReservationController extends ApiController
         match ($validated['stage'] ?? null) {
             'upcoming' => $query
                 ->where('status', ReservationStatus::Confirmed)
-                ->whereDate('checkout_date', '>=', $todayIst),
+                ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) >= ?', [$todayIst]),
             'awaiting_action' => $query->where('status', ReservationStatus::AwaitingPayment),
             'past' => $query
                 ->where('status', ReservationStatus::Confirmed)
-                ->whereDate('checkout_date', '<', $todayIst),
+                ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) < ?', [$todayIst]),
             'cancelled' => $query->whereIn('status', [ReservationStatus::Cancelled, ReservationStatus::Expired]),
             default => null,
         };
@@ -187,7 +187,7 @@ class CustomerReservationController extends ApiController
         $reservation = Reservation::query()
             ->where('booking_reference', $reference)
             ->where('user_id', $user->id)
-            ->with(['property.city', 'property.media', 'roomType', 'payments', 'refunds', 'review', 'user.identityVerification', 'allocations.room'])
+            ->with(['property.city', 'property.media', 'roomType', 'payments.extension', 'refunds', 'review', 'user.identityVerification', 'allocations.room', 'extensions.payments'])
             ->first();
 
         if ($reservation === null) {

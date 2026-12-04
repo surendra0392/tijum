@@ -122,6 +122,12 @@ export default function AdminReservationShow({
                         {reservation.is_relocated_replacement && (
                             <Badge variant="peach">Relocated Replacement</Badge>
                         )}
+                        {reservation.is_extended && (
+                            <Badge variant="outline">
+                                Extended (+
+                                {reservation.confirmed_extension_days ?? 0}d)
+                            </Badge>
+                        )}
                     </>
                 }
                 actions={
@@ -319,6 +325,8 @@ export default function AdminReservationShow({
                                             reservation.payment_summary
                                                 .gateway_order_id}
                                     </span>
+                                    {(reservation.payments?.length ?? 0) > 1 &&
+                                        ` · Combined Paid: ${formatReservationMoney(reservation.combined_total_amount_minor ?? reservation.total_amount_minor, reservation.currency_code)}`}
                                 </p>
                             </div>
                         </div>
@@ -340,6 +348,87 @@ export default function AdminReservationShow({
             )}
 
             <ReservationDetailGrid reservation={reservation} />
+
+            {(reservation.extensions ?? []).length > 0 && (
+                <Card>
+                    <CardHeader className="flex-row flex-wrap items-center justify-between gap-3">
+                        <div className="space-y-0.5">
+                            <CardTitle className="text-base sm:text-lg">
+                                Stay Extensions &amp; Reconciliation Audit
+                            </CardTitle>
+                            <CardDescription>
+                                Self-service extension records and split payment
+                                links for continuous accommodation.
+                            </CardDescription>
+                        </div>
+                        <Badge variant="outline" className="tabular-nums">
+                            {reservation.extensions?.length ?? 0} extension(s)
+                        </Badge>
+                    </CardHeader>
+                    <CardContent className="space-y-3 text-xs">
+                        {(reservation.extensions ?? []).map((ext) => (
+                            <div
+                                key={ext.extension_reference}
+                                className={`flex flex-col gap-2 rounded-xl border p-3.5 sm:flex-row sm:items-center sm:justify-between ${
+                                    ext.requires_reconciliation
+                                        ? 'border-amber-400 bg-amber-50/75 dark:border-amber-600/50 dark:bg-amber-950/30'
+                                        : 'border-tijum-surface/80 bg-tijum-cream/35 dark:border-border dark:bg-muted/30'
+                                }`}
+                            >
+                                <div className="space-y-1">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <span className="font-mono font-bold text-tijum-plum dark:text-foreground">
+                                            {ext.extension_reference}
+                                        </span>
+                                        <StatusBadge
+                                            status={ext.status_semantic}
+                                            label={ext.status_label}
+                                        />
+                                        <span className="font-medium text-tijum-plum-muted dark:text-muted-foreground">
+                                            {ext.duration_label}
+                                        </span>
+                                    </div>
+                                    <p className="tabular-nums text-tijum-plum-muted dark:text-muted-foreground">
+                                        {ext.previous_checkout_date} →{' '}
+                                        <strong className="text-tijum-plum dark:text-foreground">
+                                            {ext.new_checkout_date}
+                                        </strong>{' '}
+                                        · Amount:{' '}
+                                        <strong className="text-tijum-plum dark:text-foreground">
+                                            {formatReservationMoney(
+                                                ext.total_amount_minor,
+                                                ext.currency_code,
+                                            )}
+                                        </strong>
+                                    </p>
+                                    {ext.requires_reconciliation &&
+                                        ext.reconciliation_reason && (
+                                            <p className="font-medium text-amber-900 dark:text-amber-200">
+                                                Reconciliation Required:{' '}
+                                                {ext.reconciliation_reason}
+                                            </p>
+                                        )}
+                                </div>
+                                {ext.payment_summary && (
+                                    <Button asChild size="sm" variant="outline">
+                                        <Link
+                                            href={paymentShow.url(
+                                                ext.payment_summary.id,
+                                            )}
+                                        >
+                                            <span>Extension Payment</span>
+                                            <ArrowRight
+                                                className="size-3.5"
+                                                aria-hidden="true"
+                                            />
+                                        </Link>
+                                    </Button>
+                                )}
+                            </div>
+                        ))}
+                    </CardContent>
+                </Card>
+            )}
 
             <Card>
                 <CardHeader className="flex-row flex-wrap items-center justify-between gap-3">

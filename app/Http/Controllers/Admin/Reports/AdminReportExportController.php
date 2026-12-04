@@ -91,9 +91,9 @@ class AdminReportExportController extends Controller
                         $this->sanitizeCell($r->property?->name ?? 'N/A'),
                         $this->sanitizeCell($r->property?->city?->name ?? 'N/A'),
                         $r->check_in_date->toDateString(),
-                        $r->checkout_date->toDateString(),
+                        $r->effectiveCheckoutDate()->toDateString(),
                         $r->status->label(),
-                        number_format($r->total_amount_minor / 100, 2, '.', ''),
+                        number_format($r->combinedTotalAmountMinor() / 100, 2, '.', ''),
                         number_format(($r->commission_amount_minor ?? 0) / 100, 2, '.', ''),
                         $r->created_at?->toIso8601String(),
                     ]);

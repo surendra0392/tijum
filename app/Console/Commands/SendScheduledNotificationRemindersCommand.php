@@ -162,11 +162,11 @@ class SendScheduledNotificationRemindersCommand extends Command
         CarbonImmutable $now,
         ReviewEligibilityService $reviewEligibility
     ): void {
-        // Find confirmed reservations checked out within last 3 days
+        // Find confirmed reservations whose effective stay ended within last 3 days
         $candidates = Reservation::query()
             ->where('status', ReservationStatus::Confirmed->value)
-            ->whereDate('checkout_date', '>=', $now->subDays(3)->toDateString())
-            ->whereDate('checkout_date', '<=', $now->toDateString())
+            ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) >= ?', [$now->subDays(3)->toDateString()])
+            ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) <= ?', [$now->toDateString()])
             ->with(['user', 'property', 'review'])
             ->get();
 
@@ -289,11 +289,11 @@ class SendScheduledNotificationRemindersCommand extends Command
                 $query->where(function ($arrival) use ($now, $today): void {
                     $arrival->whereNull('checked_in_at')
                         ->whereDate('check_in_date', '<=', $today)
-                        ->whereDate('checkout_date', '>=', $now->subDays(3)->toDateString());
+                        ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) >= ?', [$now->subDays(3)->toDateString()]);
                 })->orWhere(function ($departure) use ($now, $today): void {
                     $departure->whereNotNull('checked_in_at')
-                        ->whereDate('checkout_date', '<=', $today)
-                        ->whereDate('checkout_date', '>=', $now->subDays(7)->toDateString());
+                        ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) <= ?', [$today])
+                        ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) >= ?', [$now->subDays(7)->toDateString()]);
                 });
             })
             ->with(['property.owner'])

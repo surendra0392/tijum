@@ -98,6 +98,14 @@ export type ReservationSummary = {
     guest_count: number;
     check_in_date: string;
     checkout_date: string;
+    original_checkout_date?: string;
+    effective_checkout_date?: string;
+    is_extended?: boolean;
+    confirmed_extension_days?: number;
+    confirmed_extensions_count?: number;
+    extended_total_amount_minor?: number;
+    combined_total_amount_minor?: number;
+    effective_total_stay_days?: number;
     duration_label: string;
     total_amount_minor: number;
     currency_code: string;
@@ -159,6 +167,105 @@ export type ReservationAvailableRoom = {
     available_quantity: number;
 };
 
+export type ReservationExtensionStatus =
+    | 'awaiting_payment'
+    | 'confirmed'
+    | 'expired'
+    | 'failed'
+    | 'cancelled'
+    | 'requires_reconciliation';
+
+export type ReservationExtensionSummary = {
+    id: number;
+    extension_reference: string;
+    sequence_number: number;
+    status: ReservationExtensionStatus;
+    status_label: string;
+    status_semantic: SemanticStatus;
+    duration_type: 'daily' | 'weekly' | 'monthly';
+    duration_label: string;
+    duration_quantity: number;
+    additional_days: number;
+    previous_checkout_date: string;
+    new_checkout_date: string;
+    unit_rate_minor: number;
+    total_amount_minor: number;
+    currency_code: string;
+    payment_deadline_at?: string | null;
+    confirmed_at?: string | null;
+    expired_at?: string | null;
+    cancelled_at?: string | null;
+    failed_at?: string | null;
+    failure_reason?: string | null;
+    requires_refund_review?: boolean;
+    reconciliation_reason?: string | null;
+    is_awaiting_payment: boolean;
+    is_confirmed: boolean;
+    requires_reconciliation: boolean;
+    can_pay: boolean;
+    can_cancel: boolean;
+    payment_summary?: {
+        id: number;
+        gateway_payment_id?: string | null;
+        status: PaymentStatus;
+        status_label: string;
+        amount_minor: number;
+        payment_method?: string | null;
+        captured_at?: string | null;
+    } | null;
+};
+
+export type StayExtensionEligibility = {
+    eligible: boolean;
+    reason_code: string | null;
+    reason: string | null;
+    has_reconciliation_issue: boolean;
+    active_extension_reference: string | null;
+};
+
+export type StayExtensionPackageOption = {
+    duration_type: 'daily' | 'weekly' | 'monthly';
+    duration_label: string;
+    additional_days: number;
+    previous_checkout_date: string;
+    new_checkout_date: string | null;
+    new_checkout_at: string | null;
+    quantity?: number;
+    guest_count?: number;
+    quantity_basis?: 'guest_places' | 'private_rooms';
+    quantity_basis_label?: string;
+    rate_unit?: 'per_guest' | 'per_private_room';
+    unit_rate_minor: number | null;
+    total_amount_minor: number | null;
+    currency_code: string;
+    available: boolean;
+    unavailable_reason_code: string | null;
+    unavailable_reason: string | null;
+    quote_hash: string | null;
+    food_inclusions: {
+        food_provided: boolean;
+        breakfast_included: boolean;
+        lunch_included: boolean;
+        dinner_included: boolean;
+        differs_from_original: boolean;
+    };
+};
+
+export type StayExtensionOptionsResponse = {
+    eligible: boolean;
+    reason_code: string | null;
+    reason: string | null;
+    has_reconciliation_issue: boolean;
+    active_extension: ReservationExtensionSummary | null;
+    reservation_reference: string;
+    current_effective_checkout_date: string;
+    current_effective_checkout_at: string;
+    standard_check_out_time: string;
+    timezone: string;
+    quote_expires_at: string;
+    packages: StayExtensionPackageOption[];
+};
+
 export type ReservationDetail = ReservationSummary & {
     property_id?: number;
     owner_id?: number;
@@ -203,6 +310,7 @@ export type ReservationDetail = ReservationSummary & {
     can_pay?: boolean;
     can_view_receipt?: boolean;
     can_refund?: boolean;
+    can_extend?: boolean;
     id?: number;
     stay_duration_summary?: string;
     cases?: Array<{
@@ -248,6 +356,9 @@ export type ReservationDetail = ReservationSummary & {
         window_deadline?: string | null;
     };
     payment_summary?: PaymentSummary | null;
+    payments?: PaymentSummary[];
+    extensions?: ReservationExtensionSummary[];
+    extension_eligibility?: StayExtensionEligibility | null;
     refunds?: RefundSummary[];
     allocations?: ReservationAllocation[];
     available_rooms?: ReservationAvailableRoom[];

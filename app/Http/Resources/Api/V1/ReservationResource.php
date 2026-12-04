@@ -5,15 +5,19 @@ declare(strict_types=1);
 namespace App\Http\Resources\Api\V1;
 
 use App\Enums\CommissionSnapshotStatus;
+use App\Enums\PaymentPurpose;
 use App\Enums\PropertyGuestComposition;
+use App\Enums\ReservationExtensionStatus;
 use App\Enums\ReservationStatus;
 use App\Models\Owner;
 use App\Models\Reservation;
+use App\Models\ReservationExtension;
 use App\Models\ReservationPayment;
 use App\Models\ReservationRefund;
 use App\Models\User;
 use App\Services\Kyc\CustomerKycEligibilityService;
 use App\Services\Reservations\ReservationFulfillmentService;
+use App\Services\Reservations\StayExtensionEligibilityService;
 use App\Services\Reviews\ReviewEligibilityService;
 use App\Services\StayTimingPolicy;
 use Illuminate\Http\Request;
@@ -51,12 +55,18 @@ class ReservationResource extends JsonResource
         if ($this->relationLoaded('successfulPayment') && $this->successfulPayment !== null) {
             $latestPayment = $this->successfulPayment;
         } elseif ($this->relationLoaded('payments')) {
-            $latestPayment = $this->payments->first(static fn (ReservationPayment $payment): bool => $payment->status->isSuccess())
+            $initialPayments = $this->payments->filter(
+                static fn (ReservationPayment $payment): bool => ($payment->payment_purpose ?? PaymentPurpose::InitialBooking) === PaymentPurpose::InitialBooking,
+            );
+            $latestPayment = $initialPayments->first(static fn (ReservationPayment $payment): bool => $payment->status->isSuccess())
+                ?? $initialPayments->sortByDesc('id')->first()
+                ?? $this->payments->first(static fn (ReservationPayment $payment): bool => $payment->status->isSuccess())
                 ?? $this->payments->sortByDesc('id')->first();
         }
 
         $paymentSummary = $latestPayment !== null ? [
             'id' => $latestPayment->id,
+            'payment_purpose' => ($latestPayment->payment_purpose ?? PaymentPurpose::InitialBooking)->value,
             'gateway' => $latestPayment->gateway,
             'gateway_order_id' => $latestPayment->gateway_order_id,
             'gateway_payment_id' => $latestPayment->gateway_payment_id,
@@ -94,6 +104,24 @@ class ReservationResource extends JsonResource
             && $this->checked_out_at === null
             && ! $this->isNoShow();
 
+        $extensionEligibility = null;
+        $canExtend = false;
+        if (! $isOwner && $this->relationLoaded('extensions')) {
+            $actingCustomer = $request->user() instanceof User ? $request->user() : $this->user;
+            $eval = app(StayExtensionEligibilityService::class)->evaluate($this->resource, $actingCustomer);
+            $extensionEligibility = [
+                'eligible' => $eval['eligible'],
+                'reason_code' => $eval['reason_code'],
+                'reason' => $eval['reason'],
+                'has_reconciliation_issue' => $eval['has_reconciliation_issue'],
+                'active_extension_reference' => $eval['active_extension']?->extension_reference,
+            ];
+            $canExtend = $eval['eligible']
+                || $eval['active_extension'] !== null
+                || $eval['has_reconciliation_issue']
+                || $this->hasConfirmedExtensions();
+        }
+
         return array_merge([
             'id' => $this->id,
             'reference' => $this->booking_reference,
@@ -115,12 +143,18 @@ class ReservationResource extends JsonResource
             'payment_status_label' => $paymentStatus?->label(),
             'payment_summary' => $paymentSummary,
             'check_in_date' => $this->check_in_date?->format('Y-m-d'),
-            'check_out_date' => $this->checkout_date->format('Y-m-d'),
+            'check_out_date' => $this->effectiveCheckoutDate()->format('Y-m-d'),
+            'original_checkout_date' => $this->checkout_date->format('Y-m-d'),
+            'effective_checkout_date' => $this->effectiveCheckoutDate()->format('Y-m-d'),
+            'is_extended' => $this->hasConfirmedExtensions(),
+            'confirmed_extension_days' => (int) $this->confirmed_extension_days,
+            'confirmed_extensions_count' => (int) $this->confirmed_extensions_count,
             'check_in_time' => $checkInTime,
             'check_out_time' => $checkOutTime,
             'duration_type' => $this->duration_type ?: 'monthly',
             'duration_quantity' => (int) $this->duration_quantity,
             'total_stay_days' => (int) ($this->total_stay_days ?? 0),
+            'effective_total_stay_days' => $this->effectiveTotalStayDays(),
             'quantity' => (int) $this->quantity,
             'guest_count' => (int) $this->guest_count,
             'guest_gender' => $this->guest_gender,
@@ -132,6 +166,8 @@ class ReservationResource extends JsonResource
             'customer_name' => $this->contact_name ?: ($this->relationLoaded('user') ? $this->user?->name : null),
             'original_amount_paise' => (int) ($this->original_amount_minor ?? $this->total_amount_minor ?? 0),
             'total_amount_paise' => (int) ($this->total_amount_minor ?? 0),
+            'extended_total_amount_paise' => (int) $this->extended_total_amount_minor,
+            'combined_total_amount_paise' => $this->combinedTotalAmountMinor(),
             'coupon_code' => $this->coupon_code,
             'coupon_discount_paise' => (int) ($this->coupon_discount_minor ?? 0),
             'points_redeemed' => (int) ($this->points_redeemed ?? 0),
@@ -223,6 +259,78 @@ class ReservationResource extends JsonResource
                 'created_at' => $review->created_at->toIso8601String(),
             ] : null,
             'review_eligibility' => $reviewEligibility,
+            'can_extend' => $canExtend,
+            'extension_eligibility' => $extensionEligibility,
+            'extensions' => $this->relationLoaded('extensions')
+                ? $this->extensions->sortBy('sequence_number')->map(static function (ReservationExtension $ext): array {
+                    $extPayment = $ext->relationLoaded('payments')
+                        ? ($ext->payments->first(static fn (ReservationPayment $p): bool => $p->isCaptured()) ?? $ext->payments->sortByDesc('id')->first())
+                        : null;
+
+                    return [
+                        'id' => $ext->id,
+                        'extension_reference' => $ext->extension_reference,
+                        'sequence_number' => (int) $ext->sequence_number,
+                        'status' => $ext->status->value,
+                        'status_label' => $ext->status->label(),
+                        'status_semantic' => $ext->status->semantic(),
+                        'duration_type' => $ext->duration_type,
+                        'duration_label' => match ($ext->duration_type) {
+                            'daily' => 'Daily Stay (+1 day)',
+                            'weekly' => 'Weekly Stay (+7 days)',
+                            'monthly' => 'Monthly Stay (+30 days)',
+                            default => $ext->durationLabel(),
+                        },
+                        'duration_quantity' => (int) $ext->duration_quantity,
+                        'additional_days' => (int) $ext->additional_days,
+                        'previous_checkout_date' => $ext->previous_checkout_date->toDateString(),
+                        'new_checkout_date' => $ext->new_checkout_date->toDateString(),
+                        'unit_rate_paise' => (int) $ext->unit_rate_minor,
+                        'total_amount_paise' => (int) $ext->total_amount_minor,
+                        'currency_code' => $ext->currency_code,
+                        'payment_deadline_at' => $ext->payment_deadline_at?->toIso8601String(),
+                        'confirmed_at' => $ext->confirmed_at?->toIso8601String(),
+                        'expired_at' => $ext->expired_at?->toIso8601String(),
+                        'cancelled_at' => $ext->cancelled_at?->toIso8601String(),
+                        'failed_at' => $ext->failed_at?->toIso8601String(),
+                        'failure_reason' => $ext->failure_reason,
+                        'requires_refund_review' => (bool) $ext->requires_refund_review,
+                        'reconciliation_reason' => is_array($ext->metadata) && isset($ext->metadata['reconciliation_reason'])
+                            ? (string) $ext->metadata['reconciliation_reason']
+                            : $ext->failure_reason,
+                        'is_awaiting_payment' => $ext->isAwaitingPayment(),
+                        'is_confirmed' => $ext->isConfirmed(),
+                        'requires_reconciliation' => $ext->status === ReservationExtensionStatus::RequiresReconciliation,
+                        'can_pay' => $ext->canAcceptPayment(),
+                        'can_cancel' => $ext->isAwaitingPayment(),
+                        'payment_summary' => $extPayment !== null ? [
+                            'id' => $extPayment->id,
+                            'gateway_payment_id' => $extPayment->gateway_payment_id,
+                            'status' => $extPayment->status->value,
+                            'status_label' => $extPayment->status->label(),
+                            'amount_minor' => (int) $extPayment->amount_minor,
+                            'payment_method' => $extPayment->payment_method,
+                            'captured_at' => $extPayment->captured_at?->toIso8601String(),
+                        ] : null,
+                    ];
+                })->values()->all()
+                : [],
+            'payments' => $this->relationLoaded('payments')
+                ? $this->payments->map(static fn (ReservationPayment $p): array => [
+                    'id' => $p->id,
+                    'payment_purpose' => ($p->payment_purpose ?? PaymentPurpose::InitialBooking)->value,
+                    'extension_reference' => $p->relationLoaded('extension') ? $p->extension?->extension_reference : null,
+                    'gateway_order_id' => $p->gateway_order_id,
+                    'gateway_payment_id' => $p->gateway_payment_id,
+                    'status' => $p->status->value,
+                    'status_label' => $p->status->label(),
+                    'amount_paise' => (int) $p->amount_minor,
+                    'refunded_amount_paise' => (int) $p->refunded_amount_minor,
+                    'payment_method' => $p->payment_method,
+                    'captured_at' => $p->captured_at?->toIso8601String(),
+                    'created_at' => $p->created_at->toIso8601String(),
+                ])->values()->all()
+                : [],
             'timing' => $timing,
         ], $isOwner ? [
             'is_allocated' => $this->relationLoaded('allocations')
@@ -255,6 +363,21 @@ class ReservationResource extends JsonResource
                 CommissionSnapshotStatus::Settled => $this->net_partner_payable_minor,
                 default => null,
             },
+            'confirmed_extensions_commission_paise' => $this->relationLoaded('extensions')
+                ? (int) $this->extensions
+                    ->where('status', ReservationExtensionStatus::Confirmed)
+                    ->sum(static fn (ReservationExtension $e): int => (int) ($e->commission_amount_minor ?? 0))
+                : 0,
+            'confirmed_extensions_commission_tax_paise' => $this->relationLoaded('extensions')
+                ? (int) $this->extensions
+                    ->where('status', ReservationExtensionStatus::Confirmed)
+                    ->sum(static fn (ReservationExtension $e): int => (int) ($e->commission_tax_amount_minor ?? 0))
+                : 0,
+            'confirmed_extensions_owner_payable_paise' => $this->relationLoaded('extensions')
+                ? (int) $this->extensions
+                    ->where('status', ReservationExtensionStatus::Confirmed)
+                    ->sum(static fn (ReservationExtension $e): int => (int) ($e->net_partner_payable_minor ?? 0))
+                : 0,
         ] : []);
     }
 }

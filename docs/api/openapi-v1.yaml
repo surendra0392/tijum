@@ -255,6 +255,137 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/KycRequiredError'
+  /customer/reservations/{reference}/extensions/options:
+    get:
+      tags: [Customer Reservations]
+      summary: Get live stay extension eligibility, packages, same-room availability, and pricing quotes
+      operationId: getCustomerStayExtensionOptions
+      parameters:
+        - in: path
+          name: reference
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Stay extension eligibility and quoted packages (daily, weekly, monthly)
+        '404':
+          description: Reservation not found
+  /customer/reservations/{reference}/extensions:
+    post:
+      tags: [Customer Reservations]
+      summary: Create an authoritative awaiting-payment instant stay extension hold
+      operationId: storeCustomerStayExtension
+      parameters:
+        - in: path
+          name: reference
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [duration_type]
+              properties:
+                duration_type:
+                  type: string
+                  enum: [daily, weekly, monthly]
+                submission_token:
+                  type: string
+                expected_total_amount_minor:
+                  type: integer
+                quote_hash:
+                  type: string
+      responses:
+        '201':
+          description: Stay extension hold created awaiting payment
+        '422':
+          description: Validation, eligibility, pricing tamper, or same-room availability failure
+  /customer/reservations/{reference}/extensions/{extensionReference}/payment/initiate:
+    post:
+      tags: [Customer Reservations]
+      summary: Initiate Razorpay order for a stay extension hold
+      operationId: initiateCustomerStayExtensionPayment
+      parameters:
+        - in: path
+          name: reference
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: extensionReference
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Razorpay payment order payload
+        '422':
+          description: Extension not awaiting payment or expired
+  /customer/reservations/{reference}/extensions/{extensionReference}/payment/verify:
+    post:
+      tags: [Customer Reservations]
+      summary: Verify Razorpay checkout payment and instantly confirm stay extension
+      operationId: verifyCustomerStayExtensionPayment
+      parameters:
+        - in: path
+          name: reference
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: extensionReference
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Extension confirmed (or flagged for reconciliation if late) with updated reservation resource
+        '422':
+          description: Signature or payment verification failed
+  /customer/reservations/{reference}/extensions/{extensionReference}/payment/status:
+    get:
+      tags: [Customer Reservations]
+      summary: Poll stay extension payment and confirmation status
+      operationId: getCustomerStayExtensionPaymentStatus
+      parameters:
+        - in: path
+          name: reference
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: extensionReference
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Stay extension payment status
+  /customer/reservations/{reference}/extensions/{extensionReference}/cancel:
+    post:
+      tags: [Customer Reservations]
+      summary: Cancel an awaiting-payment stay extension hold without affecting the original stay
+      operationId: cancelCustomerStayExtension
+      parameters:
+        - in: path
+          name: reference
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: extensionReference
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Pending extension hold cancelled
+        '422':
+          description: Extension cannot be cancelled
   /owner/reservations:
     get:
       tags: [Owner Reservations]

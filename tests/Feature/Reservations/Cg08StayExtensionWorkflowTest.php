@@ -1,0 +1,844 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature\Reservations;
+
+use App\Actions\Financial\ApprovePartnerSettlement;
+use App\Actions\Financial\CreatePartnerSettlement;
+use App\Actions\Financial\ReleasePartnerSettlement;
+use App\Actions\Payments\InitiateExtensionPaymentOrder;
+use App\Actions\Payments\ReconcileExpiredExtensions;
+use App\Actions\Payments\VerifyExtensionCheckoutPayment;
+use App\Actions\Reservations\CreateStayExtension;
+use App\Contracts\PaymentGateway;
+use App\Enums\AdminRole;
+use App\Enums\FinancialOnboardingStatus;
+use App\Enums\LinkedAccountStatus;
+use App\Enums\PaymentPurpose;
+use App\Enums\PropertyAvailabilityBlockScope;
+use App\Enums\PropertyAvailabilityBlockStatus;
+use App\Enums\PropertyRoomTypeMode;
+use App\Enums\ReservationExtensionStatus;
+use App\Enums\ReservationFulfillmentStatus;
+use App\Enums\ReservationStatus;
+use App\Enums\SettlementItemType;
+use App\Enums\SettlementStatus;
+use App\Models\Admin;
+use App\Models\Owner;
+use App\Models\OwnerFinancialProfile;
+use App\Models\Property;
+use App\Models\PropertyAvailabilityBlock;
+use App\Models\PropertyRoom;
+use App\Models\PropertyRoomType;
+use App\Models\Reservation;
+use App\Models\ReservationPayment;
+use App\Models\ReservationRoomAllocation;
+use App\Models\User;
+use App\Services\Admin\AdminDashboardMetricsService;
+use App\Services\Analytics\PartnerAnalyticsService;
+use App\Services\Payments\RazorpayGateway;
+use App\Services\Payments\RazorpayRouteService;
+use App\Services\Protection\RelocationMatchingService;
+use App\Services\Reservations\ReservationFulfillmentService;
+use App\Services\Reservations\StayExtensionEligibilityService;
+use App\Services\Reservations\StayExtensionQuoteService;
+use App\Services\Reviews\ReviewEligibilityService;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\Client\Request as HttpClientRequest;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
+use Tests\Support\ReservationTestHelpers;
+use Tests\TestCase;
+
+class Cg08StayExtensionWorkflowTest extends TestCase
+{
+    use ReservationTestHelpers;
+
+    private string $keyId = 'rzp_test_cg08_key';
+
+    private string $keySecret = 'secret_cg08_key_123';
+
+    private string $webhookSecret = 'whsec_cg08_secret_123';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->assertSame('sqlite', DB::getDriverName());
+        $this->assertSame(':memory:', DB::getDatabaseName());
+        $this->artisan('migrate', ['--force' => true])->assertSuccessful();
+
+        $this->app->instance(
+            PaymentGateway::class,
+            new RazorpayGateway(
+                keyId: $this->keyId,
+                keySecret: $this->keySecret,
+                webhookSecret: $this->webhookSecret,
+                liveEnabled: false,
+            ),
+        );
+    }
+
+    /**
+     * @return array{owner: Owner, property: Property, roomType: PropertyRoomType, room: PropertyRoom, customer: User, reservation: Reservation}
+     */
+    private function createExtendedCandidateStay(
+        string $checkInOffsetDays = '+1',
+        string $durationType = 'daily',
+        int $durationQty = 2,
+        bool $allocated = true,
+        PropertyRoomTypeMode $mode = PropertyRoomTypeMode::Private,
+        int $maxGuests = 1,
+        int $quantity = 1,
+    ): array {
+        $owner = $this->createActiveOwner();
+        $property = $this->createBookableProperty($owner);
+        $roomType = $this->createBookableRoomType(
+            $property,
+            name: $mode === PropertyRoomTypeMode::Shared ? 'Twin Sharing Dorm' : 'Private Comfort Room',
+            mode: $mode,
+            maxGuests: $maxGuests,
+            dailyRate: 120000,
+            weeklyRate: 770000,
+            monthlyRate: 3000000,
+        );
+        $room = $this->createActiveRoom($property, $roomType, '201');
+        $customer = $this->createCustomerUser();
+
+        $tz = 'Asia/Kolkata';
+        $daysDelta = (int) $checkInOffsetDays;
+        $checkIn = $daysDelta >= 0
+            ? CarbonImmutable::now($tz)->addDays($daysDelta)->toDateString()
+            : CarbonImmutable::now($tz)->subDays(abs($daysDelta))->toDateString();
+
+        $nights = match ($durationType) {
+            'weekly' => 7 * $durationQty,
+            'monthly' => 30 * $durationQty,
+            default => $durationQty,
+        };
+        $checkout = CarbonImmutable::parse($checkIn, $tz)->addDays($nights)->toDateString();
+
+        $reservation = Reservation::factory()->confirmed()->create([
+            'property_id' => $property->id,
+            'property_room_type_id' => $roomType->id,
+            'user_id' => $customer->id,
+            'status' => ReservationStatus::Confirmed,
+            'fulfillment_status' => ReservationFulfillmentStatus::AwaitingArrival,
+            'check_in_date' => $checkIn,
+            'checkout_date' => $checkout,
+            'effective_checkout_date' => null,
+            'duration_type' => $durationType,
+            'duration_quantity' => $durationQty,
+            'total_stay_days' => $nights,
+            'quantity' => $quantity,
+            'guest_count' => $quantity,
+            'unit_rate_minor' => 120000,
+            'original_amount_minor' => 240000,
+            'total_amount_minor' => 240000,
+            'commission_rate_bps' => 1000,
+            'commission_amount_minor' => 24000,
+            'commission_tax_amount_minor' => 4320,
+            'net_partner_payable_minor' => 211680,
+            'snapshot_food_provided' => true,
+            'snapshot_breakfast_included' => true,
+            'snapshot_lunch_included' => true,
+            'snapshot_dinner_included' => true,
+        ]);
+
+        $this->createCapturedPayment($reservation);
+
+        if ($allocated) {
+            ReservationRoomAllocation::query()->create([
+                'reservation_id' => $reservation->id,
+                'property_room_id' => $room->id,
+                'allocated_quantity' => $quantity,
+            ]);
+        }
+
+        return [
+            'owner' => $owner,
+            'property' => $property,
+            'roomType' => $roomType,
+            'room' => $room,
+            'customer' => $customer,
+            'reservation' => $reservation->fresh(),
+        ];
+    }
+
+    private function fakeRazorpayCheckout(
+        string $orderId = '',
+        string $paymentId = '',
+        int $amountMinor = 0,
+        string $currency = 'INR',
+    ): void {
+        // Use HTTP stub manager safely across multiple calls inside one test by replacing factory callbacks cleanly.
+        Http::clearResolvedInstances();
+        Http::fake([
+            'https://api.razorpay.com/v1/orders' => fn (HttpClientRequest $request) => Http::response([
+                'id' => 'order_dyn_'.Str::lower(Str::random(10)),
+                'entity' => 'order',
+                'receipt' => $request['receipt'],
+                'amount' => $request['amount'],
+                'amount_paid' => 0,
+                'currency' => $currency,
+                'status' => 'created',
+            ], 200),
+            'https://api.razorpay.com/v1/payments/*/transfers' => fn (HttpClientRequest $request) => Http::response([
+                'items' => [[
+                    'id' => 'trf_'.Str::random(10),
+                    'status' => 'processed',
+                    'source' => basename(dirname($request->url())),
+                    'recipient' => $request['transfers'][0]['account'] ?? 'acc_partner_cg08_test',
+                    'amount' => $request['transfers'][0]['amount'] ?? 0,
+                    'currency' => $currency,
+                    'notes' => $request['transfers'][0]['notes'] ?? [],
+                ]],
+            ], 200),
+            'https://api.razorpay.com/v1/payments/*' => function (HttpClientRequest $request) use ($currency) {
+                $pid = basename($request->url());
+                $record = ReservationPayment::query()
+                    ->where('gateway_payment_id', $pid)
+                    ->first()
+                    ?? ReservationPayment::query()
+                        ->where('payment_purpose', PaymentPurpose::StayExtension->value)
+                        ->latest('id')
+                        ->first();
+
+                return Http::response([
+                    'id' => $pid,
+                    'entity' => 'payment',
+                    'amount' => $record?->amount_minor ?? 120000,
+                    'currency' => $currency,
+                    'status' => 'captured',
+                    'order_id' => $record?->gateway_order_id ?? 'order_unknown',
+                    'method' => 'upi',
+                    'created_at' => now()->timestamp,
+                ], 200);
+            },
+        ]);
+    }
+
+    public function test_eligibility_matrix_permits_confirmed_active_stays_and_blocks_ineligible_states(): void
+    {
+        $eligibility = app(StayExtensionEligibilityService::class);
+        ['customer' => $customer, 'reservation' => $stay, 'roomType' => $roomType, 'property' => $property] = $this->createExtendedCandidateStay('+1');
+
+        $ok = $eligibility->evaluate($stay, $customer);
+        $this->assertTrue($ok['eligible']);
+        $this->assertNull($ok['reason_code']);
+
+        // Other customer blocked
+        $otherUser = $this->createCustomerUser();
+        $wrongOwner = $eligibility->evaluate($stay, $otherUser);
+        $this->assertFalse($wrongOwner['eligible']);
+        $this->assertSame('unauthorized', $wrongOwner['reason_code']);
+
+        // Awaiting payment blocked
+        $awaiting = Reservation::factory()->create([
+            'property_id' => $property->id,
+            'property_room_type_id' => $roomType->id,
+            'user_id' => $customer->id,
+            'status' => ReservationStatus::AwaitingPayment,
+        ]);
+        $this->assertSame('reservation_not_confirmed', $eligibility->evaluate($awaiting, $customer)['reason_code']);
+
+        // Cancelled blocked
+        $cancelled = Reservation::factory()->cancelled()->create([
+            'property_id' => $property->id,
+            'property_room_type_id' => $roomType->id,
+            'user_id' => $customer->id,
+        ]);
+        $this->assertSame('reservation_not_confirmed', $eligibility->evaluate($cancelled, $customer)['reason_code']);
+
+        // Checked out blocked
+        $stay->forceFill([
+            'checked_in_at' => now()->subDay(),
+            'checked_out_at' => now(),
+            'fulfillment_status' => ReservationFulfillmentStatus::CheckedOut,
+        ])->save();
+        $this->assertSame('already_checked_out', $eligibility->evaluate($stay->fresh(), $customer)['reason_code']);
+
+        // Reset checked out -> test NoShow & ReviewRequired
+        $stay->forceFill([
+            'checked_in_at' => null,
+            'checked_out_at' => null,
+            'fulfillment_status' => ReservationFulfillmentStatus::NoShow,
+            'no_show_reported_at' => now(),
+        ])->save();
+        $this->assertSame('fulfillment_review_pending', $eligibility->evaluate($stay->fresh(), $customer)['reason_code']);
+
+        // Reset fulfillment -> test Deactivated room type
+        $stay->forceFill([
+            'fulfillment_status' => ReservationFulfillmentStatus::AwaitingArrival,
+            'no_show_reported_at' => null,
+        ])->save();
+        $roomType->forceFill(['is_active' => false])->save();
+        $this->assertFalse($eligibility->evaluate($stay->fresh(), $customer)['eligible']);
+    }
+
+    public function test_authoritative_quotes_rejects_client_tampering_and_confirms_chained_extensions_instantly(): void
+    {
+        ['customer' => $customer, 'reservation' => $stay] = $this->createExtendedCandidateStay('+1');
+        $originalCheckout = $stay->checkout_date->toDateString();
+
+        $quoteService = app(StayExtensionQuoteService::class);
+        $options = $quoteService->getOptions($stay, $customer);
+
+        $this->assertTrue($options['eligible']);
+        $this->assertCount(3, $options['packages']);
+        $this->assertSame(120000, $options['packages'][0]['total_amount_minor']); // daily
+        $this->assertSame(770000, $options['packages'][1]['total_amount_minor']); // weekly
+        $this->assertSame(3000000, $options['packages'][2]['total_amount_minor']); // monthly
+
+        // Client price tampering must fail loudly
+        $dailyPkg = $options['packages'][0];
+        $tamperRejected = false;
+        try {
+            app(CreateStayExtension::class)->execute($stay, $customer, [
+                'duration_type' => 'daily',
+                'submission_token' => (string) Str::uuid(),
+                'expected_total_amount_minor' => 1000,
+                'quote_hash' => $dailyPkg['quote_hash'],
+            ]);
+        } catch (ValidationException $e) {
+            $tamperRejected = true;
+            $this->assertArrayHasKey('expected_total_amount_minor', $e->errors());
+        }
+        $this->assertTrue($tamperRejected);
+
+        // Tampered hash must also fail
+        $hashRejected = false;
+        try {
+            app(CreateStayExtension::class)->execute($stay, $customer, [
+                'duration_type' => 'daily',
+                'submission_token' => (string) Str::uuid(),
+                'expected_total_amount_minor' => $dailyPkg['total_amount_minor'],
+                'quote_hash' => 'forged-hash',
+            ]);
+        } catch (ValidationException $e) {
+            $hashRejected = true;
+            $this->assertArrayHasKey('quote_hash', $e->errors());
+        }
+        $this->assertTrue($hashRejected);
+
+        // 1st instant extension: Daily (+1 day)
+        $ext1 = app(CreateStayExtension::class)->execute($stay, $customer, [
+            'duration_type' => 'daily',
+            'submission_token' => (string) Str::uuid(),
+            'expected_total_amount_minor' => $dailyPkg['total_amount_minor'],
+            'quote_hash' => $dailyPkg['quote_hash'],
+        ]);
+
+        $this->assertSame(ReservationExtensionStatus::AwaitingPayment, $ext1->status);
+        $this->assertSame($originalCheckout, $ext1->previous_checkout_date->toDateString());
+        $expectedNew1 = CarbonImmutable::parse($originalCheckout, 'Asia/Kolkata')->addDays(1)->toDateString();
+        $this->assertSame($expectedNew1, $ext1->new_checkout_date->toDateString());
+
+        // Pay & verify extension #1 -> confirms automatically without partner approval
+        $this->fakeRazorpayCheckout('order_ext_1', 'pay_ext_1', $ext1->total_amount_minor);
+        $order1 = app(InitiateExtensionPaymentOrder::class)->execute($ext1, $customer);
+        $sig1 = hash_hmac('sha256', $order1['gateway_order_id'].'|pay_ext_1', $this->keySecret);
+        $confirmed1 = app(VerifyExtensionCheckoutPayment::class)->execute($ext1, $customer, $order1['gateway_order_id'], 'pay_ext_1', $sig1);
+
+        $this->assertSame(ReservationExtensionStatus::Confirmed, $confirmed1->status);
+
+        $stay->refresh();
+        $this->assertSame($originalCheckout, $stay->checkout_date->toDateString()); // original immutable!
+        $this->assertSame($expectedNew1, $stay->effectiveCheckoutDate()->toDateString());
+        $this->assertSame(1, (int) $stay->confirmed_extension_days);
+        $this->assertSame(1, (int) $stay->confirmed_extensions_count);
+        $this->assertSame(120000, (int) $stay->extended_total_amount_minor);
+        $this->assertSame(360000, $stay->combinedTotalAmountMinor());
+
+        // Chained 2nd extension: Weekly (+7 days) anchored off effective checkout date
+        $options2 = $quoteService->getOptions($stay, $customer);
+        $weeklyPkg = $options2['packages'][1];
+        $this->assertSame($expectedNew1, $weeklyPkg['previous_checkout_date']);
+
+        $ext2 = app(CreateStayExtension::class)->execute($stay, $customer, [
+            'duration_type' => 'weekly',
+            'submission_token' => (string) Str::uuid(),
+            'expected_total_amount_minor' => $weeklyPkg['total_amount_minor'],
+            'quote_hash' => $weeklyPkg['quote_hash'],
+        ]);
+
+        $this->fakeRazorpayCheckout('order_ext_2', 'pay_ext_2', $ext2->total_amount_minor);
+        $order2 = app(InitiateExtensionPaymentOrder::class)->execute($ext2, $customer);
+        $sig2 = hash_hmac('sha256', $order2['gateway_order_id'].'|pay_ext_2', $this->keySecret);
+        $confirmed2 = app(VerifyExtensionCheckoutPayment::class)->execute($ext2, $customer, $order2['gateway_order_id'], 'pay_ext_2', $sig2);
+
+        $stay->refresh();
+        $expectedNew2 = CarbonImmutable::parse($expectedNew1, 'Asia/Kolkata')->addDays(7)->toDateString();
+        $this->assertSame(ReservationExtensionStatus::Confirmed, $confirmed2->status);
+        $this->assertSame(2, (int) $confirmed2->sequence_number);
+        $this->assertSame($originalCheckout, $stay->checkout_date->toDateString());
+        $this->assertSame($expectedNew2, $stay->effectiveCheckoutDate()->toDateString());
+        $this->assertSame(8, (int) $stay->confirmed_extension_days);
+        $this->assertSame(2, (int) $stay->confirmed_extensions_count);
+        $this->assertSame(1130000, $stay->combinedTotalAmountMinor());
+
+    }
+
+    public function test_same_room_continuity_blocks_overlap_conflicts_and_preserves_original_stay(): void
+    {
+        ['customer' => $customer, 'reservation' => $stay, 'property' => $property, 'roomType' => $roomType, 'room' => $room] = $this->createExtendedCandidateStay('+1');
+        $extStart = $stay->checkout_date->toDateString();
+
+        // Add a second physical room in same category so category-level count is 2, BUT $room (Room 201) gets booked by a future guest starting on $extStart!
+        $room202 = $this->createActiveRoom($property, $roomType, '202');
+        $competingGuest = $this->createCustomerUser();
+        $futureRes = Reservation::factory()->confirmed()->create([
+            'property_id' => $property->id,
+            'property_room_type_id' => $roomType->id,
+            'user_id' => $competingGuest->id,
+            'status' => ReservationStatus::Confirmed,
+            'check_in_date' => $extStart,
+            'checkout_date' => CarbonImmutable::parse($extStart, 'Asia/Kolkata')->addDays(3)->toDateString(),
+            'quantity' => 1,
+        ]);
+        ReservationRoomAllocation::query()->create([
+            'reservation_id' => $futureRes->id,
+            'property_room_id' => $room->id,
+            'allocated_quantity' => 1,
+        ]);
+
+        // Even though Room 202 is free, Guest's allotted Room 201 is booked on extension dates -> must reject!
+        $options = app(StayExtensionQuoteService::class)->getOptions($stay, $customer);
+        $this->assertFalse($options['packages'][0]['available']);
+        $this->assertStringContainsString(
+            'Your current accommodation is not available for the selected extension period. Your existing booking remains unchanged.',
+            (string) $options['packages'][0]['unavailable_reason'],
+        );
+
+        // Remove competing room allocation & test room maintenance block
+        $futureRes->allocations()->delete();
+        $futureRes->forceFill(['status' => ReservationStatus::Cancelled, 'cancelled_at' => now()])->save();
+
+        (new PropertyAvailabilityBlock)->forceFill([
+            'property_id' => $property->id,
+            'property_room_type_id' => $roomType->id,
+            'property_room_id' => $room->id,
+            'scope' => PropertyAvailabilityBlockScope::Room->value,
+            'status' => PropertyAvailabilityBlockStatus::Active->value,
+            'start_date' => $extStart,
+            'end_date' => CarbonImmutable::parse($extStart, 'Asia/Kolkata')->addDays(2)->toDateString(),
+            'reason' => 'Scheduled plumbing work',
+        ])->save();
+
+        $blockedOptions = app(StayExtensionQuoteService::class)->getOptions($stay, $customer);
+        $this->assertFalse($blockedOptions['packages'][0]['available']);
+
+        $rejected = false;
+        try {
+            app(CreateStayExtension::class)->execute($stay, $customer, [
+                'duration_type' => 'daily',
+                'submission_token' => (string) Str::uuid(),
+            ]);
+        } catch (ValidationException|InvalidArgumentException) {
+            $rejected = true;
+        }
+        $this->assertTrue($rejected);
+
+        // Confirm original stay dates are completely unchanged
+        $stay->refresh();
+        $this->assertSame($extStart, $stay->effectiveCheckoutDate()->toDateString());
+        $this->assertNotNull($room202);
+    }
+
+    public function test_shared_room_partial_capacity_continuity_allows_within_bed_limit_and_blocks_exceeding(): void
+    {
+        // Shared room with max_guests=2; guest holds 1 bed; another guest holds 2nd bed during extension dates -> rejected!
+        ['customer' => $customer, 'reservation' => $stay, 'property' => $property, 'roomType' => $roomType, 'room' => $room] = $this->createExtendedCandidateStay(
+            '+1',
+            mode: PropertyRoomTypeMode::Shared,
+            maxGuests: 2,
+            quantity: 1,
+        );
+
+        $extStart = $stay->checkout_date->toDateString();
+        $otherGuest = $this->createCustomerUser();
+        $coOccupant = Reservation::factory()->confirmed()->create([
+            'property_id' => $property->id,
+            'property_room_type_id' => $roomType->id,
+            'user_id' => $otherGuest->id,
+            'status' => ReservationStatus::Confirmed,
+            'check_in_date' => $extStart,
+            'checkout_date' => CarbonImmutable::parse($extStart, 'Asia/Kolkata')->addDays(5)->toDateString(),
+            'quantity' => 1,
+        ]);
+        ReservationRoomAllocation::query()->create([
+            'reservation_id' => $coOccupant->id,
+            'property_room_id' => $room->id,
+            'allocated_quantity' => 1,
+        ]);
+
+        // 1 + 1 = 2 <= max 2 -> STILL AVAILABLE for 1 bed!
+        $options1BedFree = app(StayExtensionQuoteService::class)->getOptions($stay, $customer);
+        $this->assertTrue($options1BedFree['packages'][0]['available']);
+
+        // Second guest books remaining bed in that same shared room -> 1 + 1 + 1 > 2 -> BLOCKED!
+        $thirdGuest = $this->createCustomerUser();
+        $secondCoOccupant = Reservation::factory()->confirmed()->create([
+            'property_id' => $property->id,
+            'property_room_type_id' => $roomType->id,
+            'user_id' => $thirdGuest->id,
+            'status' => ReservationStatus::Confirmed,
+            'check_in_date' => $extStart,
+            'checkout_date' => CarbonImmutable::parse($extStart, 'Asia/Kolkata')->addDays(3)->toDateString(),
+            'quantity' => 1,
+        ]);
+        ReservationRoomAllocation::query()->create([
+            'reservation_id' => $secondCoOccupant->id,
+            'property_room_id' => $room->id,
+            'allocated_quantity' => 1,
+        ]);
+
+        $optionsFull = app(StayExtensionQuoteService::class)->getOptions($stay, $customer);
+        $this->assertFalse($optionsFull['packages'][0]['available']);
+    }
+
+    public function test_extension_expiry_job_expires_unpaid_hold_and_preserves_original_stay(): void
+    {
+        ['customer' => $customer, 'reservation' => $stay] = $this->createExtendedCandidateStay('+2');
+
+        $extExpired = app(CreateStayExtension::class)->execute($stay, $customer, [
+            'duration_type' => 'daily',
+            'submission_token' => (string) Str::uuid(),
+        ]);
+        $extExpired->forceFill(['payment_deadline_at' => now()->subMinutes(5)])->save();
+
+        Http::fake(['https://api.razorpay.com/*' => Http::response([], 404)]);
+        $reconciled = app(ReconcileExpiredExtensions::class)->execute();
+        $this->assertSame(1, $reconciled['expired']);
+        $this->assertSame(ReservationExtensionStatus::Expired, $extExpired->fresh()->status);
+
+        // Original stay untouched and new extension hold allowed immediately after expiry
+        $ext2 = app(CreateStayExtension::class)->execute($stay->fresh(), $customer, [
+            'duration_type' => 'daily',
+            'submission_token' => (string) Str::uuid(),
+        ]);
+        $this->assertSame(ReservationExtensionStatus::AwaitingPayment, $ext2->status);
+    }
+
+    public function test_extension_webhook_idempotency_and_late_capture_reconciliation(): void
+    {
+        ['customer' => $customer, 'reservation' => $stay] = $this->createExtendedCandidateStay('+2');
+
+        $ext2 = app(CreateStayExtension::class)->execute($stay->fresh(), $customer, [
+            'duration_type' => 'daily',
+            'submission_token' => (string) Str::uuid(),
+        ]);
+        $this->fakeRazorpayCheckout('order_wh_1', 'pay_wh_1', $ext2->total_amount_minor);
+        $order = app(InitiateExtensionPaymentOrder::class)->execute($ext2, $customer);
+
+        // 2. Capture via Razorpay webhook twice -> second is idempotent replay
+        $webhookPayload = json_encode([
+            'event' => 'payment.captured',
+            'payload' => [
+                'payment' => [
+                    'entity' => [
+                        'id' => 'pay_wh_1',
+                        'order_id' => $order['gateway_order_id'],
+                        'amount' => $ext2->total_amount_minor,
+                        'currency' => 'INR',
+                        'status' => 'captured',
+                        'method' => 'card',
+                        'created_at' => now()->timestamp,
+                    ],
+                ],
+            ],
+        ], JSON_THROW_ON_ERROR);
+        $whSig = hash_hmac('sha256', $webhookPayload, $this->webhookSecret);
+
+        $this->withHeaders([
+            'X-Razorpay-Signature' => $whSig,
+            'X-Razorpay-Event-Id' => 'evt_cg08_1',
+        ])->postJson('/webhooks/razorpay', json_decode($webhookPayload, true))->assertOk();
+
+        $this->assertSame(ReservationExtensionStatus::Confirmed, $ext2->fresh()->status);
+        $stay->refresh();
+        $this->assertSame(1, (int) $stay->confirmed_extension_days);
+
+        // Duplicate webhook event
+        $this->withHeaders([
+            'X-Razorpay-Signature' => $whSig,
+            'X-Razorpay-Event-Id' => 'evt_cg08_1',
+        ])->postJson('/webhooks/razorpay', json_decode($webhookPayload, true))->assertOk();
+        $this->assertSame(1, (int) $stay->fresh()->confirmed_extension_days);
+
+        // 3. Late capture on checked-out stay routes safely into RequiresReconciliation
+        $extLate = app(CreateStayExtension::class)->execute($stay, $customer, [
+            'duration_type' => 'daily',
+            'submission_token' => (string) Str::uuid(),
+        ]);
+        $this->fakeRazorpayCheckout('order_late_1', 'pay_late_1', $extLate->total_amount_minor);
+        $lateOrder = app(InitiateExtensionPaymentOrder::class)->execute($extLate, $customer);
+
+        // Mark guest checked in & checked out in the meantime (which normally cancels awaiting extensions; simulate concurrent status expiry/checkout)
+        $extLate->forceFill(['status' => ReservationExtensionStatus::Expired, 'expired_at' => now()])->save();
+
+        $latePayload = json_encode([
+            'event' => 'payment.captured',
+            'payload' => [
+                'payment' => [
+                    'entity' => [
+                        'id' => 'pay_late_1',
+                        'order_id' => $lateOrder['gateway_order_id'],
+                        'amount' => $extLate->total_amount_minor,
+                        'currency' => 'INR',
+                        'status' => 'captured',
+                        'method' => 'upi',
+                        'created_at' => now()->timestamp,
+                    ],
+                ],
+            ],
+        ], JSON_THROW_ON_ERROR);
+        $lateSig = hash_hmac('sha256', $latePayload, $this->webhookSecret);
+
+        $this->withHeaders([
+            'X-Razorpay-Signature' => $lateSig,
+            'X-Razorpay-Event-Id' => 'evt_cg08_late',
+        ])->postJson('/webhooks/razorpay', json_decode($latePayload, true))->assertOk();
+
+        $extLate->refresh();
+        $this->assertSame(ReservationExtensionStatus::RequiresReconciliation, $extLate->status);
+        $this->assertTrue((bool) $extLate->requires_refund_review);
+        // Stay checkout days MUST NOT increment on reconciliation
+        $this->assertSame(1, (int) $stay->fresh()->confirmed_extension_days);
+    }
+
+    public function test_downstream_fulfillment_reviews_settlements_route_transfers_and_cg07_analytics(): void
+    {
+        $tz = 'Asia/Kolkata';
+        $pastCheckIn = CarbonImmutable::now($tz)->subDays(3)->toDateString();
+        $stayCheckOut = CarbonImmutable::now($tz)->subDays(1)->toDateString();
+
+        $owner = $this->createActiveOwner();
+        OwnerFinancialProfile::create([
+            'owner_id' => $owner->id,
+            'legal_business_name' => 'CG08 Test Stays LLP',
+            'business_constitution' => 'llp',
+            'pan_number' => 'ABCDE1234F',
+            'pan_verified_at' => now(),
+            'gst_registered' => false,
+            'supplier_legal_classification' => 'unregistered',
+            'onboarding_status' => FinancialOnboardingStatus::Active->value,
+            'linked_account_status' => LinkedAccountStatus::Active->value,
+            'razorpay_account_id' => 'acc_partner_cg08_test',
+            'bank_beneficiary_name' => 'CG08 Test Stays',
+            'bank_account_number_masked' => '•••• •••• 1212',
+            'bank_ifsc' => 'HDFC0001234',
+            'bank_name' => 'HDFC Bank',
+            'verified_at' => now(),
+        ]);
+        $property = $this->createBookableProperty($owner);
+        $roomType = $this->createBookableRoomType($property, mode: PropertyRoomTypeMode::Private, maxGuests: 1, dailyRate: 100000);
+        $room = $this->createActiveRoom($property, $roomType, '301');
+        $customer = $this->createCustomerUser();
+
+        $stay = Reservation::factory()->confirmed()->create([
+            'property_id' => $property->id,
+            'property_room_type_id' => $roomType->id,
+            'user_id' => $customer->id,
+            'status' => ReservationStatus::Confirmed,
+            'fulfillment_status' => ReservationFulfillmentStatus::CheckedIn,
+            'checked_in_at' => CarbonImmutable::parse($pastCheckIn.' 10:00:00', $tz),
+            'check_in_date' => $pastCheckIn,
+            'checkout_date' => $stayCheckOut,
+            'duration_type' => 'daily',
+            'duration_quantity' => 2,
+            'total_stay_days' => 2,
+            'quantity' => 1,
+            'guest_count' => 1,
+            'unit_rate_minor' => 100000,
+            'original_amount_minor' => 200000,
+            'total_amount_minor' => 200000,
+            'commission_rate_bps' => 1000,
+            'commission_amount_minor' => 20000,
+            'commission_tax_amount_minor' => 3600,
+            'net_partner_payable_minor' => 176400,
+            'confirmed_at' => CarbonImmutable::parse($pastCheckIn, $tz)->subDay(),
+        ]);
+        $this->createCapturedPayment($stay);
+        ReservationRoomAllocation::query()->create([
+            'reservation_id' => $stay->id,
+            'property_room_id' => $room->id,
+            'allocated_quantity' => 1,
+        ]);
+
+        // Extend stay while original checkout is still upcoming, pushing effective_checkout_date to $today
+        $today = CarbonImmutable::now($tz)->toDateString();
+        $this->travelTo(CarbonImmutable::parse($stayCheckOut, $tz)->subDay()->setTime(14, 0));
+        $ext = app(CreateStayExtension::class)->execute($stay, $customer, [
+            'duration_type' => 'daily',
+            'submission_token' => (string) Str::uuid(),
+        ]);
+        $this->fakeRazorpayCheckout('order_fin_1', 'pay_fin_1', $ext->total_amount_minor);
+        $order = app(InitiateExtensionPaymentOrder::class)->execute($ext, $customer);
+        $sig = hash_hmac('sha256', $order['gateway_order_id'].'|pay_fin_1', $this->keySecret);
+        app(VerifyExtensionCheckoutPayment::class)->execute($ext, $customer, $order['gateway_order_id'], 'pay_fin_1', $sig);
+
+        $stay->refresh();
+        $this->assertSame($today, $stay->effectiveCheckoutDate()->toDateString());
+
+        // Review eligibility must WAIT until effective_checkout_date 08:00 IST passes!
+        $this->travelTo(CarbonImmutable::parse($today.' 07:30:00', $tz));
+        $beforeOut = app(ReviewEligibilityService::class)->checkEligibility($stay, $customer);
+        $this->assertFalse($beforeOut->isEligible);
+
+        // Travel past 08:00 IST on $today + checkout guest (leaving another pending ext hold to verify checkout cancels unpaid hold)
+        $pendingExt = app(CreateStayExtension::class)->execute($stay, $customer, [
+            'duration_type' => 'daily',
+            'submission_token' => (string) Str::uuid(),
+        ]);
+        $this->assertSame(ReservationExtensionStatus::AwaitingPayment, $pendingExt->status);
+
+        $this->travelTo(CarbonImmutable::parse($today.' 09:00:00', $tz));
+        app(ReservationFulfillmentService::class)->confirmCheckOut($stay, 'owner', $owner->id, 'Completed extended stay');
+
+        $this->assertSame(ReservationExtensionStatus::Cancelled, $pendingExt->fresh()->status);
+
+        $afterOut = app(ReviewEligibilityService::class)->checkEligibility($stay->fresh(), $customer);
+        $this->assertTrue($afterOut->isEligible);
+
+        // Advance past 24h post-effective-checkout settlement hold
+        $this->travelTo(CarbonImmutable::parse($today.' 10:00:00', $tz)->addDays(2));
+
+        $admin = Admin::factory()->create([
+            'role' => AdminRole::SuperAdmin,
+            'is_active' => true,
+        ]);
+
+        $settlement = app(CreatePartnerSettlement::class)->execute($owner, $admin, [$stay->id]);
+        $this->assertSame(2, $settlement->items()->count());
+        $this->assertDatabaseHas('partner_settlement_items', [
+            'partner_settlement_id' => $settlement->id,
+            'reservation_id' => $stay->id,
+            'item_type' => SettlementItemType::BookingPayable->value,
+            'settlement_scope_key' => 'base',
+        ]);
+        $this->assertDatabaseHas('partner_settlement_items', [
+            'partner_settlement_id' => $settlement->id,
+            'reservation_id' => $stay->id,
+            'item_type' => SettlementItemType::StayExtensionPayable->value,
+            'reservation_extension_id' => $ext->id,
+            'settlement_scope_key' => 'ext:'.$ext->id,
+        ]);
+
+        // Approve & Release settlement -> Razorpay Route creates 2 distinct payment transfers (base payment + extension payment)
+        config()->set('tijum.settlements.enabled', true);
+        config()->set('tijum.settlements.route_enabled', true);
+        config()->set('tijum.payments.live_enabled', false);
+        config()->set('tijum.payments.razorpay.key_id', $this->keyId);
+        config()->set('tijum.payments.razorpay.key_secret', $this->keySecret);
+        $this->app->instance(
+            RazorpayRouteService::class,
+            new RazorpayRouteService($this->keyId, $this->keySecret, routeEnabled: true, liveEnabled: false),
+        );
+
+        app(ApprovePartnerSettlement::class)->execute($settlement, $admin);
+
+        $this->fakeRazorpayCheckout();
+        $released = app()->make(ReleasePartnerSettlement::class)->execute($settlement->fresh(), $admin);
+        $this->assertSame(SettlementStatus::Settled, $released->status);
+        $this->assertSame(2, $released->providerTransfers()->count());
+
+        // CG-07 Partner Analytics includes confirmed extension revenue without inflating confirmed bookings count
+        $analytics = app(PartnerAnalyticsService::class)->buildDashboardAnalytics(
+            $owner,
+            'custom',
+            $property->id,
+            CarbonImmutable::parse($pastCheckIn, $tz)->subDays(2)->toDateString(),
+            $today,
+        );
+        $this->assertSame(1, $analytics['booking_metrics']['confirmed_bookings']);
+        $this->assertSame(300000, $analytics['financial']['period']['gross_booking_value_minor']);
+
+        // Admin dashboard metrics remain healthy
+        $adminMetrics = app(AdminDashboardMetricsService::class)->getPaymentMetrics(
+            CarbonImmutable::now($tz)->subDays(7),
+            CarbonImmutable::now($tz)->addDay(),
+        );
+        $this->assertGreaterThanOrEqual(300000, $adminMetrics['captured_amount_minor']);
+
+        // Suppress unused variable warning for RelocationMatchingService reference
+        $this->assertInstanceOf(RelocationMatchingService::class, app(RelocationMatchingService::class));
+    }
+
+    public function test_web_and_api_v1_stay_extension_endpoints_and_authorization(): void
+    {
+        ['customer' => $customer, 'reservation' => $stay] = $this->createExtendedCandidateStay('+1', allocated: true);
+        $otherUser = $this->createCustomerUser();
+
+        // API v1 customer isolation
+        $this->actingAs($otherUser, 'sanctum')
+            ->getJson('/api/v1/customer/reservations/'.$stay->booking_reference.'/extensions/options')
+            ->assertNotFound();
+
+        // API v1 options quote never leaks physical room numbers
+        $optRes = $this->actingAs($customer, 'sanctum')
+            ->getJson('/api/v1/customer/reservations/'.$stay->booking_reference.'/extensions/options')
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.eligible', true);
+
+        $this->assertStringNotContainsString('allocated_rooms', json_encode($optRes->json()));
+        $dailyPkg = $optRes->json('data.packages.0');
+
+        // API v1 create extension hold + initiate + verify + cancel test
+        $storeRes = $this->actingAs($customer, 'sanctum')
+            ->postJson('/api/v1/customer/reservations/'.$stay->booking_reference.'/extensions', [
+                'duration_type' => 'daily',
+                'submission_token' => (string) Str::uuid(),
+                'expected_total_amount_minor' => $dailyPkg['total_amount_minor'],
+                'quote_hash' => $dailyPkg['quote_hash'],
+            ])
+            ->assertCreated();
+
+        $extRef = (string) $storeRes->json('data.extension_reference');
+
+        $this->actingAs($customer, 'sanctum')
+            ->postJson('/api/v1/customer/reservations/'.$stay->booking_reference.'/extensions/'.$extRef.'/cancel')
+            ->assertOk()
+            ->assertJsonPath('data.extension.status', 'cancelled');
+
+        // Web endpoint full flow: create hold -> initiate -> verify -> receipt
+        $webOpt = $this->actingAs($customer, 'web')
+            ->getJson(route('reservations.extensions.options', $stay))
+            ->assertOk();
+        $webDaily = $webOpt->json('packages.0');
+
+        $webStore = $this->actingAs($customer, 'web')
+            ->postJson(route('reservations.extensions.store', $stay), [
+                'duration_type' => 'daily',
+                'submission_token' => (string) Str::uuid(),
+                'expected_total_amount_minor' => $webDaily['total_amount_minor'],
+                'quote_hash' => $webDaily['quote_hash'],
+            ])
+            ->assertCreated();
+        $webExtRef = (string) $webStore->json('extension.extension_reference');
+
+        $this->fakeRazorpayCheckout('order_web_1', 'pay_web_1', $webDaily['total_amount_minor']);
+        $initWeb = $this->actingAs($customer, 'web')
+            ->postJson(route('reservations.extensions.pay', [$stay, $webExtRef]))
+            ->assertOk();
+
+        $sigWeb = hash_hmac('sha256', $initWeb->json('gateway_order_id').'|pay_web_1', $this->keySecret);
+        $this->actingAs($customer, 'web')
+            ->postJson(route('reservations.extensions.verify-payment', [$stay, $webExtRef]), [
+                'razorpay_order_id' => $initWeb->json('gateway_order_id'),
+                'razorpay_payment_id' => 'pay_web_1',
+                'razorpay_signature' => $sigWeb,
+            ])
+            ->assertOk()
+            ->assertJsonPath('extension.status', 'confirmed');
+
+        $this->actingAs($customer, 'web')
+            ->get(route('reservations.receipt', $stay))
+            ->assertOk();
+    }
+}

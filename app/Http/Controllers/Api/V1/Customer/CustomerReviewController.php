@@ -55,7 +55,7 @@ class CustomerReviewController extends ApiController
             ->where('status', ReservationStatus::Confirmed)
             ->whereDoesntHave('review')
             ->with(['property.city', 'roomType'])
-            ->latest('checkout_date')
+            ->orderByRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) desc')
             ->get();
 
         $eligibleList = [];
@@ -67,7 +67,7 @@ class CustomerReviewController extends ApiController
                     'property_name' => $res->property?->name,
                     'property_slug' => $res->property?->slug,
                     'check_in_date' => $res->check_in_date->format('Y-m-d'),
-                    'check_out_date' => $res->checkout_date->format('Y-m-d'),
+                    'check_out_date' => $res->effectiveCheckoutDate()->format('Y-m-d'),
                     'days_remaining' => $check->daysRemaining,
                     'deadline' => $check->windowDeadline?->toIso8601String(),
                 ];

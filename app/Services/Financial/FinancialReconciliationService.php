@@ -40,7 +40,7 @@ class FinancialReconciliationService
     {
         $settlement->loadMissing([
             'items.reservation.refunds',
-            'items.payment',
+            'items.payment.refunds',
             'providerTransfers.reversals',
         ]);
 
@@ -131,9 +131,13 @@ class FinancialReconciliationService
                     continue;
                 }
 
-                $processedRefunds = (int) $reservation->refunds
-                    ->where('status', RefundStatus::Processed)
-                    ->sum('amount_minor');
+                $processedRefunds = $item->payment !== null
+                    ? (int) $item->payment->refunds
+                        ->where('status', RefundStatus::Processed)
+                        ->sum('amount_minor')
+                    : (int) $reservation->refunds
+                        ->where('status', RefundStatus::Processed)
+                        ->sum('amount_minor');
 
                 if ($processedRefunds > $item->refund_deduction_minor) {
                     $lateRefundTotal += ($processedRefunds - $item->refund_deduction_minor);

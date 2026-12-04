@@ -1377,6 +1377,72 @@ export default function OwnerReservationShow({
                 </DialogContent>
             </Dialog>
 
+            {/* Instant Stay Extensions (Read-only continuity notice; no partner approval required) */}
+            {(reservation.extensions ?? []).length > 0 && (
+                <Card className="border-emerald-300/80 dark:border-emerald-500/40">
+                    <CardHeader className="pb-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <CardTitle className="flex items-center gap-2 font-heading text-base font-semibold text-tijum-plum dark:text-foreground">
+                                <CalendarCheck className="size-4 text-tijum-coral" />
+                                Instant Stay Extensions
+                            </CardTitle>
+                            {reservation.is_extended && (
+                                <Badge className="border-emerald-300 bg-emerald-100 text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/60 dark:text-emerald-200">
+                                    Extended (+
+                                    {reservation.confirmed_extension_days ?? 0}{' '}
+                                    day
+                                    {(reservation.confirmed_extension_days ??
+                                        0) === 1
+                                        ? ''
+                                        : 's'}
+                                    )
+                                </Badge>
+                            )}
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                            Confirmed stay extensions take effect automatically
+                            upon customer payment. Maintain the current physical
+                            room assignment; no partner approval is required.
+                        </p>
+                    </CardHeader>
+                    <CardContent className="space-y-2 text-xs">
+                        {(reservation.extensions ?? []).map((ext) => (
+                            <div
+                                key={ext.extension_reference}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-tijum-surface/80 bg-tijum-cream/35 px-3.5 py-2.5 dark:border-border dark:bg-muted/30"
+                            >
+                                <div className="space-y-0.5">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <span className="font-mono font-semibold text-tijum-plum dark:text-foreground">
+                                            {ext.extension_reference}
+                                        </span>
+                                        <Badge variant="outline">
+                                            {ext.status_label}
+                                        </Badge>
+                                        <span className="text-tijum-plum-muted dark:text-muted-foreground">
+                                            {ext.duration_label}
+                                        </span>
+                                    </div>
+                                    <p className="tabular-nums text-tijum-plum-muted dark:text-muted-foreground">
+                                        {ext.previous_checkout_date} →{' '}
+                                        <strong className="text-tijum-plum dark:text-foreground">
+                                            {ext.new_checkout_date}
+                                        </strong>{' '}
+                                        (08:00 IST)
+                                    </p>
+                                </div>
+                                <span className="font-heading font-bold tabular-nums text-tijum-plum dark:text-foreground">
+                                    ₹
+                                    {(
+                                        ext.total_amount_minor / 100
+                                    ).toLocaleString('en-IN')}
+                                </span>
+                            </div>
+                        ))}
+                    </CardContent>
+                </Card>
+            )}
+
             {/* Payment Captured Summary Card */}
             {reservation.status === 'confirmed' &&
                 reservation.payment_summary && (
@@ -1392,13 +1458,18 @@ export default function OwnerReservationShow({
                             <strong className="tabular-nums">
                                 ₹
                                 {(
-                                    reservation.payment_summary.amount_minor /
-                                    100
+                                    (reservation.combined_total_amount_minor ??
+                                        reservation.payment_summary
+                                            .amount_minor) / 100
                                 ).toLocaleString('en-IN')}
                             </strong>{' '}
                             was captured online via{' '}
                             {reservation.payment_summary.gateway}. This
-                            reservation is confirmed.
+                            reservation is confirmed
+                            {reservation.is_extended
+                                ? ` through extended checkout (${reservation.checkout_date}, orig. ${reservation.original_checkout_date})`
+                                : ''}
+                            .
                         </CardContent>
                     </Card>
                 )}
@@ -1692,7 +1763,9 @@ function BookingLifecycleBar({
                     <p className="truncate text-[11px] opacity-80">
                         {isCheckedOut
                             ? formatDateTime(reservation.checked_out_at)
-                            : `Scheduled: ${reservation.checkout_date}`}
+                            : reservation.is_extended
+                              ? `Extended: ${reservation.checkout_date} (Orig. ${reservation.original_checkout_date})`
+                              : `Scheduled: ${reservation.checkout_date}`}
                     </p>
                 </div>
             </div>

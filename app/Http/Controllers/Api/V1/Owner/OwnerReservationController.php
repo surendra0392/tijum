@@ -68,7 +68,7 @@ class OwnerReservationController extends ApiController
                 ->where('status', ReservationStatus::Confirmed)
                 ->whereNotNull('checked_in_at')
                 ->whereNull('checked_out_at')
-                ->whereDate('checkout_date', '<=', $today),
+                ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) <= ?', [$today]),
             'overdue' => $query
                 ->where('status', ReservationStatus::Confirmed)
                 ->whereNull('checked_out_at')
@@ -82,7 +82,7 @@ class OwnerReservationController extends ApiController
                             ->whereDate('check_in_date', '<', $today);
                     })->orWhere(function ($dep) use ($today): void {
                         $dep->whereNotNull('checked_in_at')
-                            ->whereDate('checkout_date', '<', $today);
+                            ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) < ?', [$today]);
                     });
                 }),
             'no_show' => $query
@@ -94,10 +94,10 @@ class OwnerReservationController extends ApiController
                     $sub->whereNull('fulfillment_status')
                         ->orWhere('fulfillment_status', '!=', ReservationFulfillmentStatus::NoShow->value);
                 })
-                ->whereDate('checkout_date', '>=', $today),
+                ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) >= ?', [$today]),
             'past' => $query
                 ->where('status', ReservationStatus::Confirmed)
-                ->whereDate('checkout_date', '<', $today),
+                ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) < ?', [$today]),
             'cancelled' => $query->whereIn('status', [ReservationStatus::Cancelled, ReservationStatus::Expired]),
             default => null,
         };
@@ -129,7 +129,7 @@ class OwnerReservationController extends ApiController
         $reservation = Reservation::query()
             ->where('booking_reference', $reference)
             ->whereHas('property', fn ($p) => $p->where('owner_id', $owner->id))
-            ->with(['property.city', 'property.media', 'roomType', 'user.identityVerification', 'payments', 'refunds', 'allocations.room'])
+            ->with(['property.city', 'property.media', 'roomType', 'user.identityVerification', 'payments.extension', 'refunds', 'allocations.room', 'extensions.payments'])
             ->first();
 
         if ($reservation === null) {
@@ -298,12 +298,12 @@ class OwnerReservationController extends ApiController
         return Reservation::query()
             ->where('booking_reference', $reference)
             ->whereHas('property', fn ($p) => $p->where('owner_id', $owner->id))
-            ->with(['property.city', 'property.media', 'roomType', 'user.identityVerification', 'payments', 'refunds', 'allocations.room'])
+            ->with(['property.city', 'property.media', 'roomType', 'user.identityVerification', 'payments.extension', 'refunds', 'allocations.room', 'extensions.payments'])
             ->first();
     }
 
     private function reloadForResource(Reservation $reservation): Reservation
     {
-        return $reservation->fresh(['property.city', 'property.media', 'roomType', 'user.identityVerification', 'payments', 'refunds', 'allocations.room']) ?? $reservation;
+        return $reservation->fresh(['property.city', 'property.media', 'roomType', 'user.identityVerification', 'payments.extension', 'refunds', 'allocations.room', 'extensions.payments']) ?? $reservation;
     }
 }

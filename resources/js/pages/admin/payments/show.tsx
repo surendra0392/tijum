@@ -47,6 +47,8 @@ type PaymentDetailProps = {
     can_view_reservation: boolean;
     payment: {
         id: number;
+        payment_purpose?: 'initial_booking' | 'stay_extension' | string;
+        extension_reference?: string | null;
         gateway: string;
         gateway_order_id: string;
         gateway_payment_id: string | null;
@@ -73,6 +75,8 @@ type PaymentDetailProps = {
         room_type_name: string | null;
         check_in_date: string;
         checkout_date: string;
+        original_checkout_date?: string;
+        is_extended?: boolean;
         total_amount_minor: number;
     };
     customer: {
@@ -140,10 +144,21 @@ export default function AdminPaymentShow({
                 title={`Transaction #${payment.id}`}
                 description={`Gateway Reference: ${payment.gateway_payment_id || payment.gateway_order_id}`}
                 badges={
-                    <StatusBadge
-                        status={getPaymentSemantic(payment.status)}
-                        label={payment.status_label}
-                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                        <StatusBadge
+                            status={getPaymentSemantic(payment.status)}
+                            label={payment.status_label}
+                        />
+                        {payment.payment_purpose === 'stay_extension' ? (
+                            <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-800 dark:border-indigo-700/60 dark:bg-indigo-950/60 dark:text-indigo-200">
+                                Stay Extension
+                            </span>
+                        ) : (
+                            <span className="inline-flex items-center rounded-full border border-border bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
+                                Initial Booking
+                            </span>
+                        )}
+                    </div>
                 }
                 actions={
                     <Button asChild variant="outline">
@@ -254,6 +269,16 @@ export default function AdminPaymentShow({
                     </CardHeader>
                     <CardContent className="text-xs text-muted-foreground capitalize">
                         Status: {reservation.status_label}
+                        {reservation.is_extended && (
+                            <span className="ml-2 inline-block rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                                Extended Stay
+                            </span>
+                        )}
+                        {payment.extension_reference && (
+                            <span className="mt-1 block font-mono text-[11px] text-tijum-plum dark:text-foreground">
+                                Extension: {payment.extension_reference}
+                            </span>
+                        )}
                     </CardContent>
                 </Card>
             </section>
@@ -274,6 +299,26 @@ export default function AdminPaymentShow({
                             </CardTitle>
                         </CardHeader>
                         <CardContent className="space-y-3 text-xs">
+                            <div className="flex items-center justify-between gap-4 border-b border-tijum-surface/60 pb-2.5 dark:border-border">
+                                <span className="text-tijum-plum-muted dark:text-muted-foreground">
+                                    Payment Purpose
+                                </span>
+                                <span className="font-heading font-semibold text-tijum-plum dark:text-foreground">
+                                    {payment.payment_purpose === 'stay_extension'
+                                        ? 'Stay Extension'
+                                        : 'Initial Booking'}
+                                </span>
+                            </div>
+                            {payment.extension_reference && (
+                                <div className="flex items-center justify-between gap-4 border-b border-tijum-surface/60 pb-2.5 dark:border-border">
+                                    <span className="text-tijum-plum-muted dark:text-muted-foreground">
+                                        Extension Reference
+                                    </span>
+                                    <span className="font-mono font-semibold text-tijum-plum tabular-nums dark:text-foreground">
+                                        {payment.extension_reference}
+                                    </span>
+                                </div>
+                            )}
                             <div className="flex items-center justify-between gap-4 border-b border-tijum-surface/60 pb-2.5 dark:border-border">
                                 <span className="text-tijum-plum-muted dark:text-muted-foreground">
                                     Gateway Provider
@@ -371,6 +416,10 @@ export default function AdminPaymentShow({
                                     {reservation.room_type_name} ·{' '}
                                     {reservation.check_in_date} to{' '}
                                     {reservation.checkout_date}
+                                    {reservation.is_extended &&
+                                    reservation.original_checkout_date
+                                        ? ` (Orig. ${reservation.original_checkout_date})`
+                                        : ''}
                                 </p>
                             </div>
                         </CardContent>

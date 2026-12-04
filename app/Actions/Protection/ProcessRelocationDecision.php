@@ -10,10 +10,12 @@ use App\Enums\CaseStatus;
 use App\Enums\PaymentStatus;
 use App\Enums\RefundStatus;
 use App\Enums\RelocationStatus;
+use App\Enums\ReservationExtensionStatus;
 use App\Enums\ReservationStatus;
 use App\Models\Admin;
 use App\Models\CustomerProtectionCase;
 use App\Models\Reservation;
+use App\Models\ReservationExtension;
 use App\Models\ReservationPayment;
 use App\Models\ReservationRelocation;
 use App\Models\User;
@@ -105,7 +107,7 @@ class ProcessRelocationDecision
             // Customer ACCEPTED:
             // 1. Re-validate capacity on destination room type
             $checkIn = $source->check_in_date->toDateString();
-            $checkout = $source->checkout_date->toDateString();
+            $checkout = $source->effectiveCheckoutDate()->toDateString();
             $capacity = $this->availability->stayCapacity(
                 $destinationRoomType,
                 $checkIn,
@@ -115,7 +117,8 @@ class ProcessRelocationDecision
 
             if ($source->quantity !== $lockedRelocation->offered_quantity
                 || ! $source->check_in_date->isSameDay($lockedRelocation->offered_check_in_date)
-                || ! $source->checkout_date->isSameDay($lockedRelocation->offered_checkout_date)
+                || ! $source->effectiveCheckoutDate()->isSameDay($lockedRelocation->offered_checkout_date)
+                || $source->extensions()->where('status', ReservationExtensionStatus::AwaitingPayment->value)->exists()
                 || ! $matching->destinationEligible($source, $destinationProperty, $destinationRoomType)
                 || $destinationProperty->owner_id !== $lockedRelocation->destination_owner_id
                 || ! $capacity['available']) {
@@ -123,7 +126,7 @@ class ProcessRelocationDecision
                 $case?->forceFill(['status' => CaseStatus::RefundReview])->save();
                 $lockedRelocation->forceFill([
                     'status' => RelocationStatus::Cancelled,
-                    'admin_notes' => 'Alternative capacity became unavailable prior to customer acceptance.',
+                    'admin_notes' => 'Alternative capacity became unavailable or stay dates changed prior to customer acceptance.',
                 ])->save();
                 $capacityUnavailable = true;
 
@@ -141,10 +144,10 @@ class ProcessRelocationDecision
                 'booking_reference' => $newReference,
                 'submission_token' => (string) Str::uuid(),
                 'check_in_date' => $source->check_in_date,
-                'checkout_date' => $source->checkout_date,
+                'checkout_date' => $source->effectiveCheckoutDate(),
                 'duration_type' => $source->duration_type,
                 'duration_quantity' => $source->duration_quantity,
-                'total_stay_days' => $source->total_stay_days,
+                'total_stay_days' => $source->effectiveTotalStayDays(),
                 'quantity' => $source->quantity,
                 'guest_count' => $source->guest_count,
                 'quantity_basis' => $source->quantity_basis,
@@ -183,12 +186,22 @@ class ProcessRelocationDecision
                 'original_reservation_id' => $source->id,
             ]);
 
-            // 3. Mark original reservation as cancelled with relocation audit, releasing original inventory
+            // 3. Mark original reservation and any extensions as cancelled with relocation audit, releasing original inventory
             $source->forceFill([
                 'status' => ReservationStatus::Cancelled,
                 'cancelled_at' => $now,
                 'cancellation_reason' => "Relocated to {$destinationProperty->name} ({$replacement->booking_reference})",
             ])->save();
+
+            $source->extensions()->lockForUpdate()->get()->each(function (ReservationExtension $ext) use ($destinationProperty, $replacement, $now): void {
+                if (in_array($ext->status, [ReservationExtensionStatus::AwaitingPayment, ReservationExtensionStatus::Confirmed], true)) {
+                    $ext->forceFill([
+                        'status' => ReservationExtensionStatus::Cancelled->value,
+                        'cancelled_at' => $now,
+                        'failure_reason' => "Source reservation relocated to {$destinationProperty->name} ({$replacement->booking_reference}).",
+                    ])->save();
+                }
+            });
 
             // 4. Update relocation record
             $lockedRelocation->forceFill([
@@ -198,12 +211,18 @@ class ProcessRelocationDecision
                 'customer_decision_at' => $now,
             ])->save();
 
-            // 5. If alternative is cheaper, trigger difference refund if an action is available and payment exists
+            // 5. If alternative is cheaper, trigger difference refund against payment with sufficient refundable balance
             $refundNeedsReview = false;
+            $sourceCombinedTotal = $source->combinedTotalAmountMinor();
             if ($lockedRelocation->price_difference_minor > 0) {
                 $refundNeedsReview = true;
-                /** @var ReservationPayment|null $capturedPayment */
-                $capturedPayment = $source->payments()->whereIn('status', [PaymentStatus::Captured, PaymentStatus::PartiallyRefunded])->first();
+                $diffNeeded = (int) $lockedRelocation->price_difference_minor;
+                $capturedPayment = $source->payments()
+                    ->whereIn('status', [PaymentStatus::Captured, PaymentStatus::PartiallyRefunded])
+                    ->orderBy('id')
+                    ->get()
+                    ->first(static fn (ReservationPayment $p): bool => $p->remainingRefundableAmount() >= $diffNeeded)
+                    ?? $source->payments()->whereIn('status', [PaymentStatus::Captured, PaymentStatus::PartiallyRefunded])->first();
                 if ($capturedPayment !== null && $this->refundAction !== null) {
                     $systemAdmin = Admin::query()->where('is_active', true)->where('role', 'super_admin')->first();
                     if ($systemAdmin !== null) {
@@ -211,7 +230,7 @@ class ProcessRelocationDecision
                             $refund = $this->refundAction->execute(
                                 $capturedPayment,
                                 $systemAdmin,
-                                (int) $lockedRelocation->price_difference_minor,
+                                $diffNeeded,
                                 "Relocation price difference refund for {$source->booking_reference}",
                                 'relocation-'.$lockedRelocation->id,
                                 $lockedRelocation->customer_protection_case_id,
@@ -227,13 +246,13 @@ class ProcessRelocationDecision
                         }
                     }
                 }
-            } elseif ($replacement->total_amount_minor > $source->total_amount_minor) {
+            } elseif ($replacement->total_amount_minor > $sourceCombinedTotal) {
                 // If alternative is more expensive, customer is never charged extra; platform absorbs difference
                 try {
                     app(RecordRelocationSubsidy::class)->execute(
                         sourceReservation: $source,
                         replacementReservation: $replacement,
-                        sourceAmountMinor: (int) $source->total_amount_minor,
+                        sourceAmountMinor: $sourceCombinedTotal,
                         destinationAmountMinor: (int) $replacement->total_amount_minor,
                         case: $lockedRelocation->case,
                     );

@@ -353,7 +353,7 @@ class LoyaltyPointsService
         if ($reservation->status !== ReservationStatus::Confirmed
             || $reservation->checked_in_at === null
             || $reservation->checked_out_at === null
-            || CarbonImmutable::parse($reservation->checkout_date->toDateString(), 'Asia/Kolkata')->startOfDay()->isFuture()
+            || CarbonImmutable::parse($reservation->effectiveCheckoutDate()->toDateString(), 'Asia/Kolkata')->startOfDay()->isFuture()
             || $reservation->requires_refund_review) {
             return false;
         }
@@ -392,23 +392,24 @@ class LoyaltyPointsService
 
     public function netSettledPaidAmountMinor(Reservation $reservation): int
     {
-        /** @var ReservationPayment|null $capturedPayment */
-        $capturedPayment = $reservation->payments()
+        $capturedPayments = $reservation->payments()
             ->whereIn('status', [PaymentStatus::Captured->value, PaymentStatus::PartiallyRefunded->value])
-            ->latest('id')
-            ->first();
+            ->get();
 
-        if ($capturedPayment === null) {
+        if ($capturedPayments->isEmpty()) {
             return 0;
         }
 
-        $refundedMinor = $capturedPayment->totalRefundedAmount();
-        $netPaymentRemaining = $capturedPayment->amount_minor - $refundedMinor;
+        $totalCaptured = (int) $capturedPayments->sum('amount_minor');
+        $refundedMinor = (int) $capturedPayments->sum(
+            static fn (ReservationPayment $payment): int => $payment->totalRefundedAmount(),
+        );
+        $netPaymentRemaining = $totalCaptured - $refundedMinor;
         if ($netPaymentRemaining <= 0) {
             return 0;
         }
 
-        return max(0, (int) $reservation->total_amount_minor - $refundedMinor);
+        return max(0, $reservation->combinedTotalAmountMinor() - $refundedMinor);
     }
 
     /**

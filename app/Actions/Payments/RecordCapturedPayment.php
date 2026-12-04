@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace App\Actions\Payments;
 
+use App\Actions\Reservations\ConfirmStayExtension;
 use App\Actions\Reservations\ReservationLifecycle;
 use App\Contracts\PaymentGateway;
 use App\Enums\PaymentStatus;
 use App\Models\Property;
 use App\Models\Reservation;
+use App\Models\ReservationExtension;
 use App\Models\ReservationPayment;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -16,10 +18,15 @@ use Illuminate\Validation\ValidationException;
 
 class RecordCapturedPayment
 {
+    private readonly ConfirmStayExtension $confirmExtension;
+
     public function __construct(
         private readonly PaymentGateway $gateway,
         private readonly ReservationLifecycle $lifecycle,
-    ) {}
+        ?ConfirmStayExtension $confirmExtension = null,
+    ) {
+        $this->confirmExtension = $confirmExtension ?? app(ConfirmStayExtension::class);
+    }
 
     /** @param array<string, mixed> $providerPayment */
     public function execute(ReservationPayment $payment, array $providerPayment, ?string $expectedPaymentId = null): Reservation
@@ -97,15 +104,37 @@ class RecordCapturedPayment
                 throw ValidationException::withMessages(['payment' => 'Gateway order reference does not match checkout attempt.']);
             }
 
-            if (($providerPayment['amount'] ?? null) !== $lockedPayment->amount_minor
-                || $lockedPayment->amount_minor !== $reservation->total_amount_minor) {
-                throw ValidationException::withMessages(['amount' => 'Payment amount mismatch between gateway and reservation.']);
-            }
+            $isExtensionPayment = $lockedPayment->isStayExtension();
+            $lockedExtension = null;
 
-            $currency = $providerPayment['currency'] ?? null;
-            if (! is_string($currency) || strtoupper($currency) !== strtoupper($lockedPayment->currency)
-                || strtoupper($lockedPayment->currency) !== strtoupper($reservation->currency_code)) {
-                throw ValidationException::withMessages(['currency' => 'Payment currency mismatch.']);
+            if ($isExtensionPayment) {
+                $lockedExtension = ReservationExtension::query()
+                    ->whereKey($lockedPayment->reservation_extension_id)
+                    ->where('reservation_id', $reservation->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                if (($providerPayment['amount'] ?? null) !== $lockedPayment->amount_minor
+                    || $lockedPayment->amount_minor !== $lockedExtension->total_amount_minor) {
+                    throw ValidationException::withMessages(['amount' => 'Payment amount mismatch between gateway and stay extension.']);
+                }
+
+                $currency = $providerPayment['currency'] ?? null;
+                if (! is_string($currency) || strtoupper($currency) !== strtoupper($lockedPayment->currency)
+                    || strtoupper($lockedPayment->currency) !== strtoupper($lockedExtension->currency_code)) {
+                    throw ValidationException::withMessages(['currency' => 'Payment currency mismatch.']);
+                }
+            } else {
+                if (($providerPayment['amount'] ?? null) !== $lockedPayment->amount_minor
+                    || $lockedPayment->amount_minor !== $reservation->total_amount_minor) {
+                    throw ValidationException::withMessages(['amount' => 'Payment amount mismatch between gateway and reservation.']);
+                }
+
+                $currency = $providerPayment['currency'] ?? null;
+                if (! is_string($currency) || strtoupper($currency) !== strtoupper($lockedPayment->currency)
+                    || strtoupper($lockedPayment->currency) !== strtoupper($reservation->currency_code)) {
+                    throw ValidationException::withMessages(['currency' => 'Payment currency mismatch.']);
+                }
             }
 
             $status = $providerPayment['status'] ?? null;
@@ -118,6 +147,16 @@ class RecordCapturedPayment
                     throw ValidationException::withMessages(['payment' => 'A different captured payment is already recorded for this order.']);
                 }
 
+                if ($lockedExtension instanceof ReservationExtension) {
+                    if ($lockedPayment->status === PaymentStatus::Captured && $lockedExtension->isAwaitingPayment()) {
+                        $this->confirmExtension->confirmPaid($reservation, $lockedExtension, $lockedPayment);
+
+                        return $reservation->fresh() ?? $reservation;
+                    }
+
+                    return $reservation;
+                }
+
                 if ($lockedPayment->status === PaymentStatus::Captured && $reservation->isAwaitingPayment()) {
                     return $this->lifecycle->confirmPaid($reservation, $lockedPayment);
                 }
@@ -125,11 +164,18 @@ class RecordCapturedPayment
                 return $reservation;
             }
 
+            $capturedAt = $lockedPayment->captured_at;
+            if ($capturedAt === null) {
+                $capturedAt = isset($providerPayment['created_at']) && is_numeric($providerPayment['created_at'])
+                    ? CarbonImmutable::createFromTimestamp((int) $providerPayment['created_at'])
+                    : CarbonImmutable::now();
+            }
+
             $lockedPayment->forceFill([
                 'gateway_order_id' => $orderId,
                 'gateway_payment_id' => $paymentId,
                 'status' => $lockedPayment->isCaptured() ? $lockedPayment->status : PaymentStatus::Captured,
-                'captured_at' => $lockedPayment->captured_at ?? CarbonImmutable::now(),
+                'captured_at' => $capturedAt,
                 'failure_code' => null,
                 'failure_description' => null,
                 'metadata' => array_merge((array) $lockedPayment->metadata, [
@@ -137,6 +183,16 @@ class RecordCapturedPayment
                     'method' => $providerPayment['method'] ?? null,
                 ]),
             ])->save();
+
+            if ($lockedExtension instanceof ReservationExtension) {
+                if ($lockedPayment->status === PaymentStatus::Captured) {
+                    $this->confirmExtension->confirmPaid($reservation, $lockedExtension, $lockedPayment);
+
+                    return $reservation->fresh() ?? $reservation;
+                }
+
+                return $reservation;
+            }
 
             return $lockedPayment->status === PaymentStatus::Captured
                 ? $this->lifecycle->confirmPaid($reservation, $lockedPayment)

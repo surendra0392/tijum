@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Enums\PaymentPurpose;
 use App\Enums\PaymentStatus;
 use App\Enums\ProviderTransferStatus;
 use App\Enums\RefundStatus;
@@ -17,6 +18,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property int $id
  * @property int $reservation_id
  * @property int $user_id
+ * @property PaymentPurpose $payment_purpose
+ * @property int|null $reservation_extension_id
  * @property string $gateway
  * @property string $gateway_order_id
  * @property string|null $gateway_payment_id
@@ -32,6 +35,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property CarbonImmutable $created_at
  * @property CarbonImmutable $updated_at
  * @property-read Reservation $reservation
+ * @property-read ReservationExtension|null $extension
  * @property-read User $user
  * @property-read Collection<int, ReservationRefund> $refunds
  */
@@ -40,17 +44,12 @@ class ReservationPayment extends Model
     protected $guarded = [];
 
     /**
-     * @return array{
-     *     status: 'App\\Enums\\PaymentStatus',
-     *     amount_minor: 'integer',
-     *     metadata: 'array',
-     *     gateway_order_created_at: 'datetime',
-     *     captured_at: 'datetime',
-     * }
+     * @return array<string, string>
      */
     protected function casts(): array
     {
         return [
+            'payment_purpose' => PaymentPurpose::class,
             'status' => PaymentStatus::class,
             'amount_minor' => 'integer',
             'metadata' => 'array',
@@ -65,6 +64,20 @@ class ReservationPayment extends Model
     public function reservation(): BelongsTo
     {
         return $this->belongsTo(Reservation::class);
+    }
+
+    /**
+     * @return BelongsTo<ReservationExtension, $this>
+     */
+    public function extension(): BelongsTo
+    {
+        return $this->belongsTo(ReservationExtension::class, 'reservation_extension_id');
+    }
+
+    public function isStayExtension(): bool
+    {
+        return $this->payment_purpose === PaymentPurpose::StayExtension
+            || $this->reservation_extension_id !== null;
     }
 
     /**

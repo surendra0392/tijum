@@ -12,6 +12,7 @@ use App\Http\Controllers\Customer\NotificationController;
 use App\Http\Controllers\Customer\ReservationCancellationController;
 use App\Http\Controllers\Customer\ReservationController;
 use App\Http\Controllers\Customer\RewardsController;
+use App\Http\Controllers\Customer\StayExtensionController;
 use App\Http\Controllers\Customer\WishlistController;
 use App\Http\Controllers\Dev\DesignSystemController;
 use App\Http\Controllers\Notifications\WebPushSubscriptionController;
@@ -137,6 +138,11 @@ Route::middleware(['auth:web', 'verified'])->group(function () {
     Route::post('reservations/{reservation}/pay', [CustomerPaymentController::class, 'initiate'])->name('reservations.pay');
     Route::post('reservations/{reservation}/verify-payment', [CustomerPaymentController::class, 'verify'])->name('reservations.verify-payment');
     Route::get('reservations/{reservation}/receipt', [CustomerPaymentController::class, 'receipt'])->name('reservations.receipt');
+    Route::get('reservations/{reservation}/extensions/options', [StayExtensionController::class, 'options'])->name('reservations.extensions.options');
+    Route::post('reservations/{reservation}/extensions', [StayExtensionController::class, 'store'])->middleware('throttle:20,1')->name('reservations.extensions.store');
+    Route::post('reservations/{reservation}/extensions/{extension}/pay', [StayExtensionController::class, 'initiatePayment'])->middleware('throttle:20,1')->name('reservations.extensions.pay');
+    Route::post('reservations/{reservation}/extensions/{extension}/verify-payment', [StayExtensionController::class, 'verifyPayment'])->middleware('throttle:30,1')->name('reservations.extensions.verify-payment');
+    Route::post('reservations/{reservation}/extensions/{extension}/cancel', [StayExtensionController::class, 'cancel'])->middleware('throttle:20,1')->name('reservations.extensions.cancel');
 
     Route::post('reservations/{reservation}/report-problem', [CustomerProtectionCaseController::class, 'store'])->name('reservations.report-problem');
     Route::get('my-support', [CustomerProtectionCaseController::class, 'index'])->name('support.cases.index');

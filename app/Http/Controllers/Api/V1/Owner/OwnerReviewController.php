@@ -46,7 +46,7 @@ class OwnerReviewController extends ApiController
             ->with([
                 'property:id,name,slug',
                 'roomType:id,name',
-                'reservation:id,booking_reference,check_in_date,checkout_date',
+                'reservation:id,booking_reference,check_in_date,checkout_date,effective_checkout_date',
                 'response',
             ])
             ->latest('created_at');
@@ -76,7 +76,7 @@ class OwnerReviewController extends ApiController
             'room_type_name' => $review->roomType instanceof PropertyRoomType ? $review->roomType->name : 'Standard',
             'stay_dates' => [
                 'check_in_date' => $review->reservation->check_in_date->format('Y-m-d'),
-                'checkout_date' => $review->reservation->checkout_date->format('Y-m-d'),
+                'checkout_date' => $review->reservation->effectiveCheckoutDate()->format('Y-m-d'),
             ],
             'overall_rating' => $review->overall_rating,
             'cleanliness_rating' => $review->cleanliness_rating,

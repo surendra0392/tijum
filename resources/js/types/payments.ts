@@ -11,8 +11,13 @@ export type PaymentStatus =
 
 export type RefundStatus = 'pending' | 'processed' | 'failed';
 
+export type PaymentPurpose = 'initial_booking' | 'stay_extension';
+
 export type PaymentSummary = {
     id: number;
+    payment_purpose?: PaymentPurpose;
+    reservation_extension_id?: number | null;
+    extension_reference?: string | null;
     gateway: string;
     gateway_order_id: string;
     gateway_payment_id: string | null;
@@ -56,5 +61,10 @@ export type PaymentOrderResponse = {
     notes: {
         booking_reference: string;
         reservation_id: number;
+        payment_purpose?: PaymentPurpose;
+        extension_reference?: string;
     };
+    extension_reference?: string;
+    new_checkout_date?: string;
+    additional_days?: number;
 };

@@ -11,6 +11,7 @@ use App\Models\PartnerCommissionAgreement;
 use App\Models\PlatformSetting;
 use App\Models\Property;
 use App\Models\Reservation;
+use App\Models\ReservationExtension;
 use Carbon\CarbonImmutable;
 
 class CommissionCalculationService
@@ -138,5 +139,56 @@ class CommissionCalculationService
         ])->save();
 
         return $reservation;
+    }
+
+    public function snapshotCommissionOnExtension(
+        ReservationExtension $extension,
+        ?PartnerCommissionAgreement $agreement = null,
+    ): ReservationExtension {
+        if ($agreement === null) {
+            $extension->loadMissing('property');
+            $agreement = $this->resolveActiveAgreementForProperty(
+                $extension->property,
+                CarbonImmutable::now(),
+            );
+        }
+
+        $baseAmount = (int) $extension->total_amount_minor;
+        $currency = strtoupper(trim((string) ($extension->currency_code ?: 'INR')));
+
+        if ($agreement === null) {
+            $extension->forceFill([
+                'commission_status' => CommissionSnapshotStatus::Unassigned,
+                'commission_agreement_id' => null,
+                'commission_agreement_version' => null,
+                'commission_rate_bps' => null,
+                'commission_base_type' => null,
+                'commissionable_base_minor' => null,
+                'commission_amount_minor' => null,
+                'commission_tax_amount_minor' => null,
+                'net_partner_payable_minor' => $baseAmount,
+                'commission_currency' => $currency,
+            ])->save();
+
+            return $extension;
+        }
+
+        $gstBps = (int) (PlatformSetting::get('financial.commission_gst_rate_bps') ?? config('tijum.settlements.commission_gst_rate_bps', 1800));
+        $calc = $this->calculate($baseAmount, $agreement, $gstBps);
+
+        $extension->forceFill([
+            'commission_agreement_id' => $agreement->id,
+            'commission_agreement_version' => $agreement->terms_version,
+            'commission_rate_bps' => $calc['commission_rate_bps'],
+            'commission_base_type' => $agreement->commission_base_type,
+            'commissionable_base_minor' => $calc['commissionable_base_minor'],
+            'commission_amount_minor' => $calc['commission_amount_minor'],
+            'commission_tax_amount_minor' => $calc['commission_tax_amount_minor'],
+            'net_partner_payable_minor' => $calc['net_partner_payable_minor'],
+            'commission_currency' => $currency,
+            'commission_status' => CommissionSnapshotStatus::Snapshotted,
+        ])->save();
+
+        return $extension;
     }
 }

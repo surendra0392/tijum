@@ -6,6 +6,7 @@ namespace App\Services\Reservations;
 
 use App\Enums\PaymentStatus;
 use App\Enums\RefundStatus;
+use App\Enums\ReservationExtensionStatus;
 use App\Enums\ReservationFulfillmentStatus;
 use App\Enums\ReservationStatus;
 use App\Enums\SettlementStatus;
@@ -13,6 +14,7 @@ use App\Models\Admin;
 use App\Models\PartnerSettlementItem;
 use App\Models\Property;
 use App\Models\Reservation;
+use App\Models\ReservationExtension;
 use App\Models\ReservationFulfillmentEvent;
 use App\Services\Notifications\NotificationDispatcher;
 use App\Services\StayTimingPolicy;
@@ -41,7 +43,7 @@ class ReservationFulfillmentService
         $tz = $this->timing->timezone();
         [$hour, $minute] = array_map('intval', explode(':', $this->timing->getStandardCheckOutTime()));
 
-        return CarbonImmutable::parse($reservation->checkout_date->toDateString(), $tz)
+        return CarbonImmutable::parse($reservation->effectiveCheckoutDate()->toDateString(), $tz)
             ->setTime($hour, $minute, 0);
     }
 
@@ -426,7 +428,7 @@ class ReservationFulfillmentService
             $now = CarbonImmutable::now($tz);
             $scheduledOut = $this->scheduledCheckOutAt($locked);
 
-            $isEarlyDeparture = $now->toDateString() < $locked->checkout_date->toDateString()
+            $isEarlyDeparture = $now->toDateString() < $locked->effectiveCheckoutDate()->toDateString()
                 || ($isEarlyDepartureFlag && $now->lessThan($scheduledOut));
             $isDelayedCheckout = $now->greaterThan($scheduledOut);
 
@@ -453,6 +455,27 @@ class ReservationFulfillmentService
                 'departure_reason' => $cleanDepartureReason,
                 'fulfillment_status' => ReservationFulfillmentStatus::CheckedOut->value,
             ])->save();
+
+            // Cancel any awaiting-payment extension holds deterministically upon check-out
+            $locked->extensions()
+                ->where('status', ReservationExtensionStatus::AwaitingPayment->value)
+                ->lockForUpdate()
+                ->get()
+                ->each(function (ReservationExtension $ext): void {
+                    $ext->forceFill([
+                        'status' => ReservationExtensionStatus::Cancelled->value,
+                        'cancelled_at' => now(),
+                        'failure_reason' => 'Parent reservation checked out before extension payment confirmation.',
+                    ])->save();
+
+                    $ext->payments()
+                        ->whereIn('status', [
+                            PaymentStatus::Created->value,
+                            PaymentStatus::Pending->value,
+                            PaymentStatus::Authorized->value,
+                        ])
+                        ->update(['status' => PaymentStatus::Cancelled->value]);
+                });
 
             $event = ReservationFulfillmentEvent::record(
                 reservation: $locked,
@@ -962,7 +985,7 @@ class ReservationFulfillmentService
             ->where('status', RefundStatus::Processed->value)
             ->sum('amount_minor');
 
-        return $processedRefunds < (int) $reservation->total_amount_minor;
+        return $processedRefunds < max($reservation->totalCapturedAmountMinor(), $reservation->combinedTotalAmountMinor());
     }
 
     private function earlyRequestEligibleForApproval(Reservation $reservation): bool
@@ -1041,7 +1064,7 @@ class ReservationFulfillmentService
                     'booking_reference' => $res->booking_reference,
                     'property_name' => $res->property->name,
                     'actual_check_in_at' => $res->checked_in_at->setTimezone($tz)->format('d M Y, H:i').' IST',
-                    'checkout_date' => $res->checkout_date->format('d M Y'),
+                    'checkout_date' => $res->effectiveCheckoutDate()->format('d M Y'),
                     'checkout_time' => $this->timing->getStandardCheckOutTime().' IST',
                     'action_url' => route('reservations.show', $res),
                 ],

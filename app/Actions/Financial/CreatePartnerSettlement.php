@@ -11,6 +11,7 @@ use App\Models\Owner;
 use App\Models\PartnerSettlement;
 use App\Models\PartnerSettlementItem;
 use App\Models\Reservation;
+use App\Models\ReservationExtension;
 use App\Services\Financial\SettlementCalculationService;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -66,26 +67,61 @@ class CreatePartnerSettlement
 
         $now = CarbonImmutable::now();
         $start = $periodStart ?? $eligible->min('check_in_date') ?? $now;
-        $end = $periodEnd ?? $eligible->max('checkout_date') ?? $now;
+        $end = $periodEnd ?? $eligible->map(static fn (Reservation $res): CarbonImmutable => $res->effectiveCheckoutDate())->max() ?? $now;
 
         $summary = $this->calculationService->calculateSettlementSummary($owner, $eligible, $now);
 
+        if ($summary['items'] === []) {
+            throw ValidationException::withMessages([
+                'settlement' => 'No unsettled booking or extension items remain eligible for settlement.',
+            ]);
+        }
+
         return DB::transaction(function () use ($owner, $profile, $admin, $eligible, $summary, $start, $end, $now): PartnerSettlement {
-            // Lock reservations under InnoDB row lock to prevent concurrent settlement generation races
+            // Lock reservations & extensions under InnoDB row lock to prevent concurrent settlement generation races
+            $baseReservationIds = array_values(array_unique(array_map(
+                static fn (array $item): int => (int) $item['reservation_id'],
+                array_filter($summary['items'], static fn (array $item): bool => ($item['reservation_extension_id'] ?? null) === null),
+            )));
+            $extensionIds = array_values(array_unique(array_filter(array_map(
+                static fn (array $item): ?int => $item['reservation_extension_id'] ?? null,
+                $summary['items'],
+            ))));
+
             $lockedReservations = Reservation::query()
                 ->whereIn('id', $eligible->pluck('id'))
+                ->orderBy('id')
                 ->lockForUpdate()
-                ->get();
+                ->get()
+                ->keyBy('id');
 
-            $alreadyProcessed = $lockedReservations->filter(function (Reservation $res): bool {
-                return $res->commission_status === CommissionSnapshotStatus::SettlementPending
-                    || $res->commission_status === CommissionSnapshotStatus::Settled;
-            });
+            foreach ($baseReservationIds as $resId) {
+                $res = $lockedReservations->get($resId);
+                if ($res !== null && ($res->commission_status === CommissionSnapshotStatus::SettlementPending
+                    || $res->commission_status === CommissionSnapshotStatus::Settled)) {
+                    throw ValidationException::withMessages([
+                        'settlement' => 'One or more selected reservations are already undergoing settlement processing or have been settled.',
+                    ]);
+                }
+            }
 
-            if ($alreadyProcessed->isNotEmpty()) {
-                throw ValidationException::withMessages([
-                    'settlement' => 'One or more selected reservations are already undergoing settlement processing or have been settled.',
-                ]);
+            $lockedExtensions = $extensionIds !== []
+                ? ReservationExtension::query()
+                    ->whereIn('id', $extensionIds)
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->get()
+                    ->keyBy('id')
+                : collect();
+
+            foreach ($extensionIds as $extId) {
+                $ext = $lockedExtensions->get($extId);
+                if ($ext !== null && ($ext->commission_status === CommissionSnapshotStatus::SettlementPending
+                    || $ext->commission_status === CommissionSnapshotStatus::Settled)) {
+                    throw ValidationException::withMessages([
+                        'settlement' => 'One or more selected stay extensions are already undergoing settlement processing or have been settled.',
+                    ]);
+                }
             }
 
             $ref = 'TPS-'.$now->format('Y').'-'.strtoupper(Str::ulid()->toBase32());
@@ -119,7 +155,9 @@ class CreatePartnerSettlement
                     'partner_settlement_id' => $settlement->id,
                     'reservation_id' => $item['reservation_id'],
                     'reservation_payment_id' => $item['reservation_payment_id'],
+                    'reservation_extension_id' => $item['reservation_extension_id'] ?? null,
                     'item_type' => $item['item_type'],
+                    'settlement_scope_key' => $item['settlement_scope_key'] ?? 'base',
                     'gross_amount_minor' => $item['gross_amount_minor'],
                     'commission_amount_minor' => $item['commission_amount_minor'],
                     'commission_tax_amount_minor' => $item['commission_tax_amount_minor'],
@@ -130,10 +168,14 @@ class CreatePartnerSettlement
                 ]);
             }
 
-            // Mark included reservations as settlement pending
-            $eligible->each(function ($res): void {
-                $res->forceFill(['commission_status' => CommissionSnapshotStatus::SettlementPending])->save();
-            });
+            // Mark included base reservations and stay extensions as settlement pending
+            foreach ($baseReservationIds as $resId) {
+                $lockedReservations->get($resId)?->forceFill(['commission_status' => CommissionSnapshotStatus::SettlementPending])->save();
+            }
+
+            foreach ($extensionIds as $extId) {
+                $lockedExtensions->get($extId)?->forceFill(['commission_status' => CommissionSnapshotStatus::SettlementPending])->save();
+            }
 
             return $settlement;
         });

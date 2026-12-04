@@ -14,6 +14,7 @@ use App\Http\Controllers\Api\V1\Customer\CustomerProtectionController;
 use App\Http\Controllers\Api\V1\Customer\CustomerReservationController;
 use App\Http\Controllers\Api\V1\Customer\CustomerReviewController;
 use App\Http\Controllers\Api\V1\Customer\CustomerRewardsController;
+use App\Http\Controllers\Api\V1\Customer\CustomerStayExtensionController;
 use App\Http\Controllers\Api\V1\Customer\CustomerSupportTicketController;
 use App\Http\Controllers\Api\V1\Customer\CustomerWishlistController;
 use App\Http\Controllers\Api\V1\Owner\OwnerAmenityController;
@@ -128,6 +129,14 @@ Route::prefix('v1')->group(function (): void {
         Route::post('reservations', [CustomerReservationController::class, 'store'])->middleware('verified')->name('api.v1.customer.reservations.store');
         Route::get('reservations/{reference}', [CustomerReservationController::class, 'show'])->name('api.v1.customer.reservations.show');
         Route::post('reservations/{reference}/cancel', [CustomerReservationController::class, 'cancel'])->name('api.v1.customer.reservations.cancel');
+
+        // Instant Stay Extensions (CG-08)
+        Route::get('reservations/{reference}/extensions/options', [CustomerStayExtensionController::class, 'options'])->name('api.v1.customer.reservations.extensions.options');
+        Route::post('reservations/{reference}/extensions', [CustomerStayExtensionController::class, 'store'])->middleware(['verified', 'throttle:20,1'])->name('api.v1.customer.reservations.extensions.store');
+        Route::post('reservations/{reference}/extensions/{extensionReference}/payment/initiate', [CustomerStayExtensionController::class, 'initiatePayment'])->middleware(['verified', 'throttle:20,1'])->name('api.v1.customer.reservations.extensions.payment.initiate');
+        Route::post('reservations/{reference}/extensions/{extensionReference}/payment/verify', [CustomerStayExtensionController::class, 'verifyPayment'])->middleware(['verified', 'throttle:30,1'])->name('api.v1.customer.reservations.extensions.payment.verify');
+        Route::get('reservations/{reference}/extensions/{extensionReference}/payment/status', [CustomerStayExtensionController::class, 'paymentStatus'])->name('api.v1.customer.reservations.extensions.payment.status');
+        Route::post('reservations/{reference}/extensions/{extensionReference}/cancel', [CustomerStayExtensionController::class, 'cancel'])->middleware(['verified', 'throttle:20,1'])->name('api.v1.customer.reservations.extensions.cancel');
 
         // Payments (Authoritative backend verification)
         Route::post('reservations/{reference}/payment/initiate', [CustomerPaymentController::class, 'initiate'])->middleware('verified')->name('api.v1.customer.payment.initiate');

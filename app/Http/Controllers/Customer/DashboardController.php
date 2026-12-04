@@ -63,8 +63,8 @@ class DashboardController extends Controller
         $activeStayModel = (clone $reservationQuery)
             ->where('status', ReservationStatus::Confirmed->value)
             ->whereNull('checked_out_at')
-            ->whereDate('checkout_date', '>=', CarbonImmutable::now('Asia/Kolkata')->toDateString())
-            ->with(['property', 'roomType', 'successfulPayment', 'review'])
+            ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) >= ?', [CarbonImmutable::now('Asia/Kolkata')->toDateString()])
+            ->with(['property', 'roomType', 'successfulPayment', 'review', 'extensions'])
             ->orderBy('check_in_date')
             ->first();
 

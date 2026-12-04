@@ -127,8 +127,8 @@ class AdminSettlementController extends Controller
                         'id' => $r->id,
                         'booking_reference' => $r->booking_reference,
                         'property_name' => $r->property?->name,
-                        'stay_dates' => $r->check_in_date->format('M d').' – '.$r->checkout_date->format('M d, Y'),
-                        'total_amount_minor' => $r->total_amount_minor,
+                        'stay_dates' => $r->check_in_date->format('M d').' – '.$r->effectiveCheckoutDate()->format('M d, Y'),
+                        'total_amount_minor' => $r->combinedTotalAmountMinor(),
                     ]),
                 ];
             })
@@ -209,7 +209,7 @@ class AdminSettlementController extends Controller
                     'id' => $item->id,
                     'booking_reference' => $item->reservation->booking_reference,
                     'property_name' => $item->reservation->property?->name,
-                    'stay_dates' => $item->reservation->check_in_date->format('M d, Y').' – '.$item->reservation->checkout_date->format('M d, Y'),
+                    'stay_dates' => $item->reservation->check_in_date->format('M d, Y').' – '.$item->reservation->effectiveCheckoutDate()->format('M d, Y'),
                     'item_type' => $item->item_type->value,
                     'item_type_label' => $item->item_type->label(),
                     'gross_amount_minor' => $item->gross_amount_minor,
@@ -354,7 +354,7 @@ class AdminSettlementController extends Controller
                 fputcsv($file, [
                     $this->sanitizeCsvCell($item->reservation->booking_reference),
                     $this->sanitizeCsvCell($item->reservation->property?->name ?? 'N/A'),
-                    $item->reservation->check_in_date->toDateString().' – '.$item->reservation->checkout_date->toDateString(),
+                    $item->reservation->check_in_date->toDateString().' – '.$item->reservation->effectiveCheckoutDate()->toDateString(),
                     $item->item_type->label(),
                     number_format($item->gross_amount_minor / 100, 2, '.', ''),
                     number_format($item->commission_amount_minor / 100, 2, '.', ''),

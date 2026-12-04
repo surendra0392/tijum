@@ -98,10 +98,10 @@ class OwnerFrontDeskController extends Controller
         // 2. Departures (In-house due on or before selected date)
         $departures = (clone $baseQuery)
             ->where('status', ReservationStatus::Confirmed)
-            ->whereDate('checkout_date', '<=', $selectedDate)
+            ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) <= ?', [$selectedDate])
             ->whereNotNull('checked_in_at')
             ->whereNull('checked_out_at')
-            ->orderBy('checkout_date', 'asc')
+            ->orderByRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) asc')
             ->get()
             ->map(fn (Reservation $res): array => $this->formatReservation($res));
 
@@ -110,7 +110,7 @@ class OwnerFrontDeskController extends Controller
             ->where('status', ReservationStatus::Confirmed)
             ->whereNotNull('checked_in_at')
             ->whereNull('checked_out_at')
-            ->orderBy('checkout_date', 'asc')
+            ->orderByRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) asc')
             ->get()
             ->map(fn (Reservation $res): array => $this->formatReservation($res));
 
@@ -196,7 +196,8 @@ class OwnerFrontDeskController extends Controller
     {
         $tz = $this->timing->timezone();
         $checkIn = CarbonImmutable::parse($res->check_in_date->toDateString(), $tz)->startOfDay();
-        $checkOut = CarbonImmutable::parse($res->checkout_date->toDateString(), $tz)->startOfDay();
+        $effectiveCheckout = $res->effectiveCheckoutDate();
+        $checkOut = CarbonImmutable::parse($effectiveCheckout->toDateString(), $tz)->startOfDay();
         $snapshot = $this->fulfillment->evaluateSnapshot($res);
         $openCase = $res->cases->first(static fn ($c): bool => ! in_array($c->status, [CaseStatus::Resolved, CaseStatus::Closed], true))
             ?? $res->cases->first();
@@ -214,7 +215,12 @@ class OwnerFrontDeskController extends Controller
             'guest_composition' => $res->guest_composition,
             'guests_count' => $res->guest_count ?: $res->quantity,
             'check_in_date' => $res->check_in_date->toDateString(),
-            'checkout_date' => $res->checkout_date->toDateString(),
+            'checkout_date' => $effectiveCheckout->toDateString(),
+            'original_checkout_date' => $res->checkout_date->toDateString(),
+            'effective_checkout_date' => $effectiveCheckout->toDateString(),
+            'is_extended' => $res->hasConfirmedExtensions(),
+            'confirmed_extension_days' => (int) $res->confirmed_extension_days,
+            'confirmed_extensions_count' => (int) $res->confirmed_extensions_count,
             'stay_nights' => max(1, (int) $checkIn->diffInDays($checkOut)),
             'status' => $res->status->value,
             'status_label' => $res->statusLabel(),

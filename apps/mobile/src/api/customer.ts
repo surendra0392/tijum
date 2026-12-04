@@ -13,6 +13,8 @@ import type {
     PaymentOrderPayload,
     PropertyCard,
     Reservation,
+    ReservationExtensionSummary,
+    StayExtensionOptionsResponse,
     StayQuoteResponse,
 } from './types.ts';
 
@@ -137,6 +139,74 @@ export const CustomerApi = {
     getPaymentStatus: (reference: string) =>
         ApiClient.get<ApiResponse<any>>(
             `customer/reservations/${reference}/payment/status`,
+        ),
+
+    // Instant Stay Extensions (CG-08)
+    getExtensionOptions: (reference: string) =>
+        ApiClient.get<ApiResponse<StayExtensionOptionsResponse>>(
+            `customer/reservations/${reference}/extensions/options`,
+        ),
+
+    createStayExtension: (
+        reference: string,
+        data: {
+            duration_type: 'daily' | 'weekly' | 'monthly';
+            submission_token: string;
+            expected_total_amount_minor?: number;
+            quote_hash?: string | null;
+        },
+    ) =>
+        ApiClient.post<ApiResponse<ReservationExtensionSummary>>(
+            `customer/reservations/${reference}/extensions`,
+            data,
+            { idempotencyKey: data.submission_token },
+        ),
+
+    initiateExtensionPayment: (reference: string, extensionReference: string) =>
+        ApiClient.post<ApiResponse<PaymentOrderPayload>>(
+            `customer/reservations/${reference}/extensions/${extensionReference}/payment/initiate`,
+            undefined,
+            { idempotencyKey: `ext_pay_${extensionReference}` },
+        ),
+
+    verifyExtensionPayment: (
+        reference: string,
+        extensionReference: string,
+        data: {
+            razorpay_order_id: string;
+            razorpay_payment_id: string;
+            razorpay_signature: string;
+        },
+    ) =>
+        ApiClient.post<
+            ApiResponse<{
+                extension: ReservationExtensionSummary;
+                reservation: Reservation;
+            }>
+        >(
+            `customer/reservations/${reference}/extensions/${extensionReference}/payment/verify`,
+            data,
+            {
+                idempotencyKey: `ext_verify_${extensionReference}_${data.razorpay_payment_id}`,
+            },
+        ),
+
+    getExtensionPaymentStatus: (
+        reference: string,
+        extensionReference: string,
+    ) =>
+        ApiClient.get<ApiResponse<any>>(
+            `customer/reservations/${reference}/extensions/${extensionReference}/payment/status`,
+        ),
+
+    cancelStayExtension: (reference: string, extensionReference: string) =>
+        ApiClient.post<
+            ApiResponse<{
+                extension: ReservationExtensionSummary;
+                reservation: Reservation;
+            }>
+        >(
+            `customer/reservations/${reference}/extensions/${extensionReference}/cancel`,
         ),
 
     // Reviews

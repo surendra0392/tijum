@@ -14,6 +14,7 @@ use App\Models\Property;
 use App\Models\PropertyRoom;
 use App\Models\PropertyRoomType;
 use App\Models\Reservation;
+use App\Models\ReservationExtension;
 use App\Models\ReservationRoomAllocation;
 use App\Policies\ReservationPolicy;
 use Illuminate\Database\Eloquent\Builder;
@@ -69,7 +70,7 @@ class SaveReservationAllocations
 
             $existingAllocations = $lockedReservation->allocations()->with('room')->get();
             $checkIn = $lockedReservation->check_in_date;
-            $checkout = $lockedReservation->checkout_date;
+            $checkout = $lockedReservation->effectiveCheckoutDate();
 
             $selectedRoomIds = array_values(array_filter(
                 array_map(static fn (array $allocation): int => (int) ($allocation['property_room_id'] ?? 0), $allocations),
@@ -146,11 +147,33 @@ class SaveReservationAllocations
                     ->where('reservation_room_allocations.property_room_id', $room->id)
                     ->where('reservation_room_allocations.reservation_id', '!=', $lockedReservation->id)
                     ->whereIn('reservations.status', ReservationStatus::consumableValues())
+                    ->where(function (Builder $q): void {
+                        $q->where('reservations.status', ReservationStatus::Confirmed->value)
+                            ->orWhere(function (Builder $d): void {
+                                $d->whereNull('reservations.payment_deadline_at')
+                                    ->orWhere('reservations.payment_deadline_at', '>=', now());
+                            });
+                    })
                     ->where(function (Builder $q) use ($checkIn, $checkout): void {
                         $q->whereDate('reservations.check_in_date', '<', $checkout)
-                            ->whereDate('reservations.checkout_date', '>', $checkIn);
+                            ->whereRaw('DATE(COALESCE(reservations.effective_checkout_date, reservations.checkout_date)) > ?', [$checkIn->toDateString()]);
                     })
                     ->sum('reservation_room_allocations.allocated_quantity');
+
+                $activeExtensionHolds = ReservationExtension::query()
+                    ->where('property_room_type_id', $lockedRoomType->id)
+                    ->where('reservation_id', '!=', $lockedReservation->id)
+                    ->activeHold()
+                    ->overlapping($checkIn->toDateString(), $checkout->toDateString())
+                    ->get(['allocated_room_snapshot']);
+
+                foreach ($activeExtensionHolds as $hold) {
+                    foreach ((array) $hold->allocated_room_snapshot as $snap) {
+                        if ((int) ($snap['property_room_id'] ?? 0) === $room->id) {
+                            $occupiedByOthers += (int) ($snap['allocated_quantity'] ?? 0);
+                        }
+                    }
+                }
                 $roomCapacity = $lockedReservation->quantity_basis === ReservationQuantityBasis::PrivateRooms
                     ? 1
                     : (int) $lockedRoomType->max_guests_per_room;

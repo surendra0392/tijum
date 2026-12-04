@@ -200,7 +200,7 @@ class OwnerComplaintsController extends Controller
                 'guest_phone' => $case->reservation->user?->phone,
                 'guest_email' => $case->reservation->user?->email,
                 'check_in_date' => $case->reservation->check_in_date->toDateString(),
-                'checkout_date' => $case->reservation->checkout_date->toDateString(),
+                'checkout_date' => $case->reservation->effectiveCheckoutDate()->toDateString(),
                 'quantity' => $case->reservation->quantity,
                 'status_label' => $case->reservation->statusLabel(),
             ],

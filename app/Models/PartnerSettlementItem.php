@@ -17,8 +17,10 @@ class PartnerSettlementItem extends Model
         'partner_settlement_id',
         'reservation_id',
         'reservation_payment_id',
+        'reservation_extension_id',
         'platform_relocation_subsidy_id',
         'item_type',
+        'settlement_scope_key',
         'gross_amount_minor',
         'commission_amount_minor',
         'commission_tax_amount_minor',
@@ -87,5 +89,13 @@ class PartnerSettlementItem extends Model
     public function payment(): BelongsTo
     {
         return $this->belongsTo(ReservationPayment::class, 'reservation_payment_id');
+    }
+
+    /**
+     * @return BelongsTo<ReservationExtension, $this>
+     */
+    public function extension(): BelongsTo
+    {
+        return $this->belongsTo(ReservationExtension::class, 'reservation_extension_id');
     }
 }

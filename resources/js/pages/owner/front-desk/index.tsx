@@ -76,6 +76,9 @@ type FrontDeskReservation = {
     guests_count: number;
     check_in_date: string;
     checkout_date: string;
+    original_checkout_date?: string;
+    is_extended?: boolean;
+    confirmed_extension_days?: number;
     stay_nights: number;
     status: string;
     status_label: string;
@@ -352,6 +355,12 @@ export default function OwnerFrontDeskIndex({
                                 {res.guests_count} Guest
                                 {res.guests_count === 1 ? '' : 's'}
                             </Badge>
+                            {res.is_extended && (
+                                <Badge className="border-emerald-300 bg-emerald-100 text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/70 dark:text-emerald-200">
+                                    Extended (+
+                                    {res.confirmed_extension_days ?? 0}d)
+                                </Badge>
+                            )}
                             {res.fulfillment?.is_no_show ? (
                                 <Badge className="border-amber-400 bg-amber-100 text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/70 dark:text-amber-200">
                                     <AlertTriangle className="mr-1 size-3" />
@@ -466,7 +475,10 @@ export default function OwnerFrontDeskIndex({
                                 to{' '}
                                 <strong className="text-tijum-plum dark:text-foreground">
                                     {res.checkout_date}
-                                </strong>{' '}
+                                </strong>
+                                {res.is_extended && res.original_checkout_date
+                                    ? ` (Orig. ${res.original_checkout_date})`
+                                    : ''}{' '}
                                 ({res.stay_nights} night
                                 {res.stay_nights === 1 ? '' : 's'})
                             </span>

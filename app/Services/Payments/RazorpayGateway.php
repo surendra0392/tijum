@@ -46,12 +46,16 @@ class RazorpayGateway implements PaymentGateway
             'amount' => $payment->amount_minor,
             'currency' => $payment->currency,
             'receipt' => $payment->metadata['gateway_order_receipt'] ?? $reservation->booking_reference,
-            'notes' => [
+            'notes' => array_filter([
                 'reservation_id' => (string) $reservation->id,
                 'booking_reference' => $reservation->booking_reference,
                 'property_id' => (string) $reservation->property_id,
                 'user_id' => (string) $payment->user_id,
-            ],
+                'payment_purpose' => is_string($payment->getRawOriginal('payment_purpose')) && $payment->getRawOriginal('payment_purpose') !== ''
+                    ? $payment->getRawOriginal('payment_purpose')
+                    : 'initial_booking',
+                'reservation_extension_id' => $payment->reservation_extension_id !== null ? (string) $payment->reservation_extension_id : null,
+            ], static fn (mixed $v): bool => $v !== null),
         ];
 
         $response = $this->client(retry: false)

@@ -166,7 +166,7 @@ class OwnerCaseController extends ApiController
             'property_name' => $case->property->name,
             'booking_reference' => $case->reservation->booking_reference,
             'customer_name' => $case->reservation->user->name,
-            'stay_dates' => $case->reservation->check_in_date->format('M d, Y').' – '.$case->reservation->checkout_date->format('M d, Y'),
+            'stay_dates' => $case->reservation->check_in_date->format('M d, Y').' – '.$case->reservation->effectiveCheckoutDate()->format('M d, Y'),
             'description' => $case->description,
             'resolution_summary' => $case->resolution_summary,
             'first_action_due_at' => $case->first_action_due_at->toIso8601String(),

@@ -6,7 +6,9 @@ namespace App\Models;
 
 use App\Enums\CommissionBaseType;
 use App\Enums\CommissionSnapshotStatus;
+use App\Enums\PaymentPurpose;
 use App\Enums\PaymentStatus;
+use App\Enums\ReservationExtensionStatus;
 use App\Enums\ReservationFulfillmentStatus;
 use App\Enums\ReservationQuantityBasis;
 use App\Enums\ReservationRateUnit;
@@ -33,9 +35,12 @@ use Illuminate\Validation\ValidationException;
  * @property string $submission_token
  * @property CarbonImmutable $check_in_date
  * @property CarbonImmutable $checkout_date
+ * @property CarbonImmutable|null $effective_checkout_date
  * @property string $duration_type
  * @property int $duration_quantity
  * @property int $total_stay_days
+ * @property int $confirmed_extension_days
+ * @property int $confirmed_extensions_count
  * @property int $quantity
  * @property int $guest_count
  * @property ReservationQuantityBasis $quantity_basis
@@ -64,6 +69,7 @@ use Illuminate\Validation\ValidationException;
  * @property int $unit_rate_minor
  * @property ReservationRateUnit $rate_unit
  * @property int $total_amount_minor
+ * @property int $extended_total_amount_minor
  * @property ReservationStatus $status
  * @property ReservationFulfillmentStatus|null $fulfillment_status
  * @property CarbonImmutable $submitted_at
@@ -104,7 +110,11 @@ use Illuminate\Validation\ValidationException;
  * @property-read Collection<int, ReservationRoomAllocation> $allocations
  * @property-read Collection<int, ReservationFulfillmentEvent> $fulfillmentEvents
  * @property-read Collection<int, ReservationPayment> $payments
+ * @property-read Collection<int, ReservationPayment> $capturedPayments
  * @property-read Collection<int, ReservationRefund> $refunds
+ * @property-read Collection<int, ReservationExtension> $extensions
+ * @property-read Collection<int, ReservationExtension> $confirmedExtensions
+ * @property-read ReservationExtension|null $activeExtension
  */
 class Reservation extends Model
 {
@@ -156,6 +166,10 @@ class Reservation extends Model
             'rate_unit' => ReservationRateUnit::class,
             'check_in_date' => 'date',
             'checkout_date' => 'date',
+            'effective_checkout_date' => 'date',
+            'confirmed_extension_days' => 'integer',
+            'confirmed_extensions_count' => 'integer',
+            'extended_total_amount_minor' => 'integer',
             'submitted_at' => 'datetime',
             'payment_deadline_at' => 'datetime',
             'confirmed_at' => 'datetime',
@@ -269,12 +283,57 @@ class Reservation extends Model
     public function successfulPayment(): HasOne
     {
         return $this->hasOne(ReservationPayment::class, 'reservation_id')
+            ->where('payment_purpose', PaymentPurpose::InitialBooking->value)
             ->whereIn('status', [
                 PaymentStatus::Captured->value,
                 PaymentStatus::RefundPending->value,
                 PaymentStatus::PartiallyRefunded->value,
                 PaymentStatus::Refunded->value,
             ]);
+    }
+
+    /**
+     * @return HasMany<ReservationPayment, $this>
+     */
+    public function capturedPayments(): HasMany
+    {
+        return $this->hasMany(ReservationPayment::class, 'reservation_id')
+            ->whereIn('status', [
+                PaymentStatus::Captured->value,
+                PaymentStatus::RefundPending->value,
+                PaymentStatus::PartiallyRefunded->value,
+                PaymentStatus::Refunded->value,
+            ])
+            ->orderBy('id');
+    }
+
+    /**
+     * @return HasMany<ReservationExtension, $this>
+     */
+    public function extensions(): HasMany
+    {
+        return $this->hasMany(ReservationExtension::class, 'reservation_id')
+            ->orderBy('sequence_number');
+    }
+
+    /**
+     * @return HasMany<ReservationExtension, $this>
+     */
+    public function confirmedExtensions(): HasMany
+    {
+        return $this->hasMany(ReservationExtension::class, 'reservation_id')
+            ->where('status', ReservationExtensionStatus::Confirmed->value)
+            ->orderBy('sequence_number');
+    }
+
+    /**
+     * @return HasOne<ReservationExtension, $this>
+     */
+    public function activeExtension(): HasOne
+    {
+        return $this->hasOne(ReservationExtension::class, 'reservation_id')
+            ->where('status', ReservationExtensionStatus::AwaitingPayment->value)
+            ->latest('id');
     }
 
     /**
@@ -390,7 +449,7 @@ class Reservation extends Model
     }
 
     /**
-     * Reservations occupying the half-open interval [$checkIn, $checkout).
+     * Reservations occupying the half-open interval [$checkIn, $checkout), honouring confirmed extensions.
      *
      * @param  Builder<self>  $query
      * @return Builder<self>
@@ -398,7 +457,42 @@ class Reservation extends Model
     public function scopeOverlapping(Builder $query, string $checkIn, string $checkout): Builder
     {
         return $query->whereDate('check_in_date', '<', $checkout)
-            ->whereDate('checkout_date', '>', $checkIn);
+            ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) > ?', [$checkIn]);
+    }
+
+    public function effectiveCheckoutDate(): CarbonImmutable
+    {
+        return $this->effective_checkout_date ?? $this->checkout_date;
+    }
+
+    public function effectiveTotalStayDays(): int
+    {
+        return (int) $this->total_stay_days + (int) $this->confirmed_extension_days;
+    }
+
+    public function combinedTotalAmountMinor(): int
+    {
+        return (int) $this->total_amount_minor + (int) $this->extended_total_amount_minor;
+    }
+
+    public function hasConfirmedExtensions(): bool
+    {
+        return (int) $this->confirmed_extensions_count > 0;
+    }
+
+    public function totalCapturedAmountMinor(): int
+    {
+        if ($this->relationLoaded('capturedPayments')) {
+            return (int) $this->capturedPayments->sum('amount_minor');
+        }
+
+        if ($this->relationLoaded('payments')) {
+            return (int) $this->payments
+                ->filter(static fn (ReservationPayment $p): bool => $p->isCaptured())
+                ->sum('amount_minor');
+        }
+
+        return (int) $this->capturedPayments()->sum('amount_minor');
     }
 
     public function isConsuming(): bool

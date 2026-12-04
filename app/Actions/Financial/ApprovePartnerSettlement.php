@@ -8,6 +8,7 @@ use App\Enums\CaseStatus;
 use App\Enums\PaymentStatus;
 use App\Enums\ProviderTransferStatus;
 use App\Enums\RefundStatus;
+use App\Enums\ReservationExtensionStatus;
 use App\Enums\ReservationStatus;
 use App\Enums\SettlementItemType;
 use App\Enums\SettlementStatus;
@@ -93,6 +94,13 @@ class ApprovePartnerSettlement
                         ->whereNotIn('status', [CaseStatus::Resolved->value, CaseStatus::Closed->value])
                         ->lockForUpdate()
                         ->exists()
+                    || $reservation->extensions()
+                        ->whereIn('status', [
+                            ReservationExtensionStatus::AwaitingPayment->value,
+                            ReservationExtensionStatus::RequiresReconciliation->value,
+                        ])
+                        ->lockForUpdate()
+                        ->exists()
                     || $reservation->refunds()
                         ->where(function ($q): void {
                             $q->whereIn('status', [
@@ -122,6 +130,7 @@ class ApprovePartnerSettlement
                     : $reservation->id;
                 if (($payment === null && (! $reservation->is_relocated_replacement || $item->reservation_payment_id !== null))
                     || ($payment !== null && ($payment->reservation_id !== $fundingReservationId
+                    || ($item->reservation_extension_id !== null && $payment->reservation_extension_id !== $item->reservation_extension_id)
                     || ! in_array($payment->status, [PaymentStatus::Captured, PaymentStatus::PartiallyRefunded], true)
                     || strtoupper((string) $payment->currency) !== strtoupper((string) $locked->currency)))) {
                     throw ValidationException::withMessages([

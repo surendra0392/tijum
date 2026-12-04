@@ -9,6 +9,7 @@ use App\Enums\CommissionAgreementStatus;
 use App\Enums\PaymentStatus;
 use App\Enums\RefundStatus;
 use App\Enums\RelocationStatus;
+use App\Enums\ReservationExtensionStatus;
 use App\Enums\ReservationFulfillmentStatus;
 use App\Enums\ReservationStatus;
 use App\Enums\ReviewResponseStatus;
@@ -22,6 +23,7 @@ use App\Models\Property;
 use App\Models\PropertyReview;
 use App\Models\ProviderTransferReversal;
 use App\Models\Reservation;
+use App\Models\ReservationExtension;
 use App\Models\ReservationPayment;
 use App\Models\ReservationRefund;
 use App\Models\ReservationRelocation;
@@ -282,6 +284,7 @@ class PartnerAnalyticsService
                 'fulfillment_status',
                 'check_in_date',
                 'checkout_date',
+                'effective_checkout_date',
                 'early_check_in_requested',
                 'early_check_in_approved_at',
                 'requested_arrival_time',
@@ -306,7 +309,7 @@ class PartnerAnalyticsService
 
         foreach ($openStays as $stay) {
             $checkInStr = $stay->check_in_date->toDateString();
-            $checkOutStr = $stay->checkout_date->toDateString();
+            $checkOutStr = $stay->effectiveCheckoutDate()->toDateString();
             $isReviewRequired = $stay->isFulfillmentReviewRequired();
             $hasNoShowReportOrConfirmed = $stay->no_show_reported_at !== null
                 || $stay->fulfillment_status === ReservationFulfillmentStatus::NoShow;
@@ -445,6 +448,7 @@ class PartnerAnalyticsService
         if ($propertyIds === []) {
             return [
                 'confirmed_bookings' => 0,
+                'confirmed_extensions_count' => 0,
                 'upcoming_bookings' => 0,
                 'completed_stays' => 0,
                 'legacy_unrecorded_stays' => 0,
@@ -500,11 +504,11 @@ class PartnerAnalyticsService
         $concludedStaysAgg = Reservation::query()
             ->whereIn('property_id', $propertyIds)
             ->where('status', ReservationStatus::Confirmed->value)
-            ->whereDate('checkout_date', '>=', $from)
-            ->whereDate('checkout_date', '<=', $to)
+            ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) >= ?', [$from])
+            ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) <= ?', [$to])
             ->selectRaw(
                 'COALESCE(SUM(CASE WHEN fulfillment_status = ? AND checked_out_at IS NOT NULL THEN 1 ELSE 0 END), 0) as completed_stays, '.
-                'COALESCE(SUM(CASE WHEN fulfillment_status IS NULL AND checked_in_at IS NULL AND checked_out_at IS NULL AND no_show_reported_at IS NULL AND checkout_date < ? THEN 1 ELSE 0 END), 0) as legacy_unrecorded_stays, '.
+                'COALESCE(SUM(CASE WHEN fulfillment_status IS NULL AND checked_in_at IS NULL AND checked_out_at IS NULL AND no_show_reported_at IS NULL AND COALESCE(effective_checkout_date, checkout_date) < ? THEN 1 ELSE 0 END), 0) as legacy_unrecorded_stays, '.
                 'COALESCE(SUM(CASE WHEN fulfillment_status = ? AND no_show_confirmed_at IS NOT NULL THEN 1 ELSE 0 END), 0) as confirmed_no_shows',
                 [
                     ReservationFulfillmentStatus::CheckedOut->value,
@@ -513,6 +517,12 @@ class PartnerAnalyticsService
                 ]
             )
             ->first();
+
+        $confirmedExtensionsCount = ReservationExtension::query()
+            ->whereIn('property_id', $propertyIds)
+            ->where('status', ReservationExtensionStatus::Confirmed->value)
+            ->whereBetween('confirmed_at', [$startUtc, $endUtc])
+            ->count();
 
         // Confirmed stays subsequently cancelled in period (distinct from unpaid/expired attempts!)
         $cancelledAgg = Reservation::query()
@@ -539,6 +549,7 @@ class PartnerAnalyticsService
 
         return [
             'confirmed_bookings' => (int) ($confirmedAgg->confirmed_bookings ?? 0),
+            'confirmed_extensions_count' => $confirmedExtensionsCount,
             'upcoming_bookings' => $upcomingBookings,
             'completed_stays' => (int) ($concludedStaysAgg->completed_stays ?? 0),
             'legacy_unrecorded_stays' => (int) ($concludedStaysAgg->legacy_unrecorded_stays ?? 0),
@@ -631,6 +642,27 @@ class PartnerAnalyticsService
                 $buckets[$key]['confirmed_bookings']++;
                 $buckets[$key]['gross_booking_value_minor'] += $this->partnerGrossMinor($row);
             }
+
+            $extRows = ReservationExtension::query()
+                ->whereIn('property_id', $propertyIds)
+                ->where('status', ReservationExtensionStatus::Confirmed->value)
+                ->whereBetween('confirmed_at', [$period['start_utc'], $period['end_utc']])
+                ->get(['confirmed_at', 'total_amount_minor']);
+
+            foreach ($extRows as $extRow) {
+                $extTs = ($extRow->confirmed_at ?? now())->setTimezone($tz);
+                $extKey = match ($granularity) {
+                    'daily' => $extTs->format('Y-m-d'),
+                    'weekly' => $extTs->format('o-\WW'),
+                    'monthly' => $extTs->format('Y-m'),
+                };
+
+                if (! isset($buckets[$extKey])) {
+                    continue;
+                }
+
+                $buckets[$extKey]['gross_booking_value_minor'] += (int) $extRow->total_amount_minor;
+            }
         }
 
         return [
@@ -678,10 +710,22 @@ class PartnerAnalyticsService
                 )
                 ->first();
 
-            $grossBookingMinor = (int) ($bookingAgg->gross_minor ?? 0);
-            $commissionMinor = (int) ($bookingAgg->commission_minor ?? 0);
-            $commissionGstMinor = (int) ($bookingAgg->commission_gst_minor ?? 0);
-            $netBeforeRefundsMinor = (int) ($bookingAgg->net_before_refunds_minor ?? 0);
+            $extensionAgg = ReservationExtension::query()
+                ->whereIn('property_id', $propertyIds)
+                ->where('status', ReservationExtensionStatus::Confirmed->value)
+                ->whereBetween('confirmed_at', [$startUtc, $endUtc])
+                ->selectRaw(
+                    'COALESCE(SUM(total_amount_minor), 0) as gross_minor, '.
+                    'COALESCE(SUM(COALESCE(commission_amount_minor, 0)), 0) as commission_minor, '.
+                    'COALESCE(SUM(COALESCE(commission_tax_amount_minor, 0)), 0) as commission_gst_minor, '.
+                    'COALESCE(SUM(COALESCE(net_partner_payable_minor, total_amount_minor)), 0) as net_before_refunds_minor'
+                )
+                ->first();
+
+            $grossBookingMinor = (int) ($bookingAgg->gross_minor ?? 0) + (int) ($extensionAgg->gross_minor ?? 0);
+            $commissionMinor = (int) ($bookingAgg->commission_minor ?? 0) + (int) ($extensionAgg->commission_minor ?? 0);
+            $commissionGstMinor = (int) ($bookingAgg->commission_gst_minor ?? 0) + (int) ($extensionAgg->commission_gst_minor ?? 0);
+            $netBeforeRefundsMinor = (int) ($bookingAgg->net_before_refunds_minor ?? 0) + (int) ($extensionAgg->net_before_refunds_minor ?? 0);
 
             // 2. Independent payment aggregate (includes Captured, RefundPending, PartiallyRefunded, Refunded; excludes Failed/Created/Pending)
             $capturedPaymentsMinor = (int) ReservationPayment::query()
@@ -972,13 +1016,28 @@ class PartnerAnalyticsService
             ->get()
             ->keyBy('property_id');
 
+        $extAggs = ReservationExtension::query()
+            ->whereIn('property_id', $scopedIds)
+            ->where('status', ReservationExtensionStatus::Confirmed->value)
+            ->whereBetween('confirmed_at', [$startUtc, $endUtc])
+            ->groupBy('property_id')
+            ->selectRaw(
+                'property_id, '.
+                'COUNT(*) as confirmed_extensions, '.
+                'COALESCE(SUM(total_amount_minor), 0) as gross_minor, '.
+                'COALESCE(SUM(COALESCE(commission_amount_minor, 0) + COALESCE(commission_tax_amount_minor, 0)), 0) as deductions_minor, '.
+                'COALESCE(SUM(COALESCE(net_partner_payable_minor, total_amount_minor)), 0) as net_minor'
+            )
+            ->get()
+            ->keyBy('property_id');
+
         $completedAggs = Reservation::query()
             ->whereIn('property_id', $scopedIds)
             ->where('status', ReservationStatus::Confirmed->value)
             ->where('fulfillment_status', ReservationFulfillmentStatus::CheckedOut->value)
             ->whereNotNull('checked_out_at')
-            ->whereDate('checkout_date', '>=', $period['from'])
-            ->whereDate('checkout_date', '<=', $period['to'])
+            ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) >= ?', [$period['from']])
+            ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) <= ?', [$period['to']])
             ->groupBy('property_id')
             ->selectRaw('property_id, COUNT(*) as completed_stays')
             ->pluck('completed_stays', 'property_id');
@@ -1007,6 +1066,7 @@ class PartnerAnalyticsService
                 continue;
             }
             $agg = $bookingAggs->get($property->id);
+            $extAgg = $extAggs->get($property->id);
             $rating = $ratingAggs->get($property->id);
             $reviewCount = (int) ($rating->review_count ?? 0);
 
@@ -1017,11 +1077,12 @@ class PartnerAnalyticsService
                 'status' => $property->status->value,
                 'is_verified' => (bool) $property->is_verified,
                 'confirmed_bookings' => (int) ($agg->confirmed_bookings ?? 0),
+                'confirmed_extensions_count' => (int) ($extAgg->confirmed_extensions ?? 0),
                 'completed_stays' => (int) ($completedAggs->get($property->id) ?? 0),
                 'in_house_guests' => (int) ($inHouseAggs->get($property->id) ?? 0),
-                'gross_booking_value_minor' => (int) ($agg->gross_minor ?? 0),
-                'commission_deductions_minor' => (int) ($agg->deductions_minor ?? 0),
-                'estimated_net_earnings_minor' => (int) ($agg->net_minor ?? 0),
+                'gross_booking_value_minor' => (int) ($agg->gross_minor ?? 0) + (int) ($extAgg->gross_minor ?? 0),
+                'commission_deductions_minor' => (int) ($agg->deductions_minor ?? 0) + (int) ($extAgg->deductions_minor ?? 0),
+                'estimated_net_earnings_minor' => (int) ($agg->net_minor ?? 0) + (int) ($extAgg->net_minor ?? 0),
                 'published_review_count' => $reviewCount,
                 'average_rating' => $reviewCount > 0 ? round((float) $rating->avg_rating, 2) : null,
             ];

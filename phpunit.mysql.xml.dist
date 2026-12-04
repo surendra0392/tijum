@@ -13,6 +13,7 @@
             <file>tests/Feature/Reservations/MySqlReservationLockingTest.php</file>
             <file>tests/Feature/Reservations/MySqlInstantBookingConcurrencyTest.php</file>
             <file>tests/Feature/Reservations/MySqlReservationFulfillmentConcurrencyTest.php</file>
+            <file>tests/Feature/Reservations/MySqlStayExtensionConcurrencyTest.php</file>
             <file>tests/Feature/Protection/MySqlRelocationConcurrencyTest.php</file>
             <file>tests/Feature/Kyc/MySqlCustomerKycConcurrencyTest.php</file>
         </testsuite>

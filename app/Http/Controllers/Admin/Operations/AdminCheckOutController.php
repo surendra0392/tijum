@@ -69,7 +69,7 @@ class AdminCheckOutController extends Controller
 
         $baseQuery = Reservation::query()
             ->where('status', ReservationStatus::Confirmed)
-            ->whereDate('checkout_date', $date);
+            ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) = ?', [$date]);
         $scopedFilter($baseQuery);
 
         $overstayBase = $this->overstayQuery($nowIst, $today);
@@ -126,7 +126,9 @@ class AdminCheckOutController extends Controller
                         'room_number' => $a->room?->room_number ?? 'Assigned',
                     ])->all(),
                     'check_in_date' => $res->check_in_date->toDateString(),
-                    'checkout_date' => $res->checkout_date->toDateString(),
+                    'checkout_date' => $res->effectiveCheckoutDate()->toDateString(),
+                    'original_checkout_date' => $res->checkout_date->toDateString(),
+                    'is_extended' => $res->hasConfirmedExtensions(),
                     'duration_label' => $res->durationLabel(),
                     'is_overstay' => $snapshot['is_overdue_checkout'],
                     'hours_overdue_checkout' => $snapshot['hours_overdue_checkout'],
@@ -233,9 +235,9 @@ class AdminCheckOutController extends Controller
             ->whereNull('checked_out_at')
             ->whereNull('no_show_reported_at')
             ->where(static function (Builder $q) use ($today, $pastCheckoutCutoffToday): void {
-                $q->whereDate('checkout_date', '<', $today);
+                $q->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) < ?', [$today]);
                 if ($pastCheckoutCutoffToday) {
-                    $q->orWhereDate('checkout_date', $today);
+                    $q->orWhereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) = ?', [$today]);
                 }
             });
     }

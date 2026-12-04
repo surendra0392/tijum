@@ -87,8 +87,12 @@ class UpdatePartnerSettlementTransferStatus
                 ? CommissionSnapshotStatus::Settled
                 : CommissionSnapshotStatus::SettlementPending;
 
-            $settlement->items()->with('reservation')->get()->each(function (PartnerSettlementItem $item) use ($commissionStatus): void {
-                $item->reservation?->forceFill(['commission_status' => $commissionStatus])->save();
+            $settlement->items()->with(['reservation', 'extension'])->get()->each(function (PartnerSettlementItem $item) use ($commissionStatus): void {
+                if ($item->reservation_extension_id !== null) {
+                    $item->extension?->forceFill(['commission_status' => $commissionStatus])->save();
+                } else {
+                    $item->reservation?->forceFill(['commission_status' => $commissionStatus])->save();
+                }
             });
         }
     }

@@ -138,7 +138,9 @@ class AdminCheckInController extends Controller
                         'room_number' => $a->room?->room_number ?? 'Assigned',
                     ])->all(),
                     'check_in_date' => $res->check_in_date->toDateString(),
-                    'checkout_date' => $res->checkout_date->toDateString(),
+                    'checkout_date' => $res->effectiveCheckoutDate()->toDateString(),
+                    'original_checkout_date' => $res->checkout_date->toDateString(),
+                    'is_extended' => $res->hasConfirmedExtensions(),
                     'duration_label' => $res->durationLabel(),
                     'early_check_in_requested' => (bool) $res->early_check_in_requested,
                     'early_check_in_approved' => $snapshot['early_check_in_approved'],
@@ -258,9 +260,9 @@ class AdminCheckInController extends Controller
             })
             ->where(static function (Builder $q) use ($today, $pastStandardCheckOutToday): void {
                 if ($pastStandardCheckOutToday) {
-                    $q->whereDate('checkout_date', '>', $today);
+                    $q->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) > ?', [$today]);
                 } else {
-                    $q->whereDate('checkout_date', '>=', $today);
+                    $q->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) >= ?', [$today]);
                 }
             });
     }

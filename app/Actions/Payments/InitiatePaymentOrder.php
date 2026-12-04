@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Actions\Payments;
 
 use App\Contracts\PaymentGateway;
+use App\Enums\PaymentPurpose;
 use App\Enums\PaymentStatus;
 use App\Enums\ReservationStatus;
 use App\Models\Reservation;
@@ -173,6 +174,7 @@ class InitiatePaymentOrder
 
             // A failed payment does not close its Razorpay order. Repay through that order when the provider still permits checkout.
             $attempts = $locked->payments()
+                ->where('payment_purpose', PaymentPurpose::InitialBooking->value)
                 ->whereIn('status', [PaymentStatus::Created, PaymentStatus::Pending, PaymentStatus::Authorized, PaymentStatus::Failed])
                 ->where(fn ($query) => $query->whereNull('failure_code')->orWhere('failure_code', '!=', 'ORDER_AUTH_REJECTED'))
                 ->lockForUpdate()
@@ -200,6 +202,7 @@ class InitiatePaymentOrder
             $receipt = 'tijum_'.str_replace('-', '', (string) Str::uuid());
             $payment = $locked->payments()->create([
                 'user_id' => $user->id,
+                'payment_purpose' => PaymentPurpose::InitialBooking->value,
                 'gateway' => 'razorpay',
                 'gateway_order_id' => 'temp_'.$receipt,
                 'idempotency_key' => $idempotencyKey ?? (string) Str::uuid(),
@@ -238,12 +241,14 @@ class InitiatePaymentOrder
             ]);
         }
 
-        if ($reservation->payments()->whereIn('status', [
-            PaymentStatus::Captured,
-            PaymentStatus::RefundPending,
-            PaymentStatus::PartiallyRefunded,
-            PaymentStatus::Refunded,
-        ])->exists()) {
+        if ($reservation->payments()
+            ->where('payment_purpose', PaymentPurpose::InitialBooking->value)
+            ->whereIn('status', [
+                PaymentStatus::Captured,
+                PaymentStatus::RefundPending,
+                PaymentStatus::PartiallyRefunded,
+                PaymentStatus::Refunded,
+            ])->exists()) {
             throw ValidationException::withMessages([
                 'reservation' => 'A successful payment has already been recorded for this reservation.',
             ]);

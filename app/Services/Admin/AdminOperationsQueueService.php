@@ -159,7 +159,7 @@ class AdminOperationsQueueService
                 'property_name' => $res->property?->name ?? 'Property',
                 'city' => $res->property?->city?->name ?? 'City',
                 'guest_name' => $res->contact_name ?: $res->user?->name ?? 'Guest',
-                'stay_dates' => "{$res->check_in_date->format('d M')} - {$res->checkout_date->format('d M')}",
+                'stay_dates' => "{$res->check_in_date->format('d M')} - {$res->effectiveCheckoutDate()->format('d M')}",
                 'status' => $res->status->value,
                 'status_label' => $res->status->label(),
                 'is_urgent' => $isDeadlineClose || $res->status === ReservationStatus::Cancelled,

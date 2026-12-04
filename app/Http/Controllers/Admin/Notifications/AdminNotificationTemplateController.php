@@ -162,6 +162,13 @@ class AdminNotificationTemplateController extends Controller
             'correction_summary' => 'Check-out record confirmed after operations verification.',
             'overdue_type' => 'Overdue Arrival Confirmation',
             'overdue_since' => '15 Nov 2026, 09:00 IST',
+            'extension_reference' => 'EXT-20261115-001',
+            'extension_duration_label' => 'Weekly Stay (7 days)',
+            'guest_name' => 'Aarav Sharma',
+            'previous_checkout_date' => '21 Nov 2026',
+            'new_checkout_date' => '28 Nov 2026',
+            'additional_days' => '7',
+            'confirmed_at' => '15 Nov 2026, 14:10 IST',
             'review_url' => 'https://tijum.com/reservations/TIJ-HYD-7829/reviews/create',
             'action_url' => 'https://tijum.com/reservations/TIJ-HYD-7829',
         ];

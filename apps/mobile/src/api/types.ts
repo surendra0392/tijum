@@ -241,6 +241,8 @@ export interface OwnerReview {
 
 export interface ReservationPaymentSummary {
     id: number;
+    payment_purpose?: 'initial_booking' | 'stay_extension' | string;
+    extension_reference?: string | null;
     gateway: string;
     gateway_order_id?: string | null;
     gateway_payment_id?: string | null;
@@ -255,6 +257,100 @@ export interface ReservationPaymentSummary {
     failed_at?: string | null;
     failure_reason?: string | null;
     created_at?: string | null;
+}
+
+export type ReservationExtensionStatus =
+    | 'awaiting_payment'
+    | 'confirmed'
+    | 'expired'
+    | 'failed'
+    | 'cancelled'
+    | 'requires_reconciliation';
+
+export interface ReservationExtensionSummary {
+    id: number;
+    extension_reference: string;
+    sequence_number: number;
+    status: ReservationExtensionStatus;
+    status_label: string;
+    status_semantic: string;
+    duration_type: 'daily' | 'weekly' | 'monthly';
+    duration_label: string;
+    duration_quantity: number;
+    additional_days: number;
+    previous_checkout_date: string;
+    new_checkout_date: string;
+    unit_rate_paise: number;
+    total_amount_paise: number;
+    currency_code: string;
+    payment_deadline_at?: string | null;
+    confirmed_at?: string | null;
+    expired_at?: string | null;
+    cancelled_at?: string | null;
+    failed_at?: string | null;
+    failure_reason?: string | null;
+    requires_refund_review?: boolean;
+    reconciliation_reason?: string | null;
+    is_awaiting_payment: boolean;
+    is_confirmed: boolean;
+    requires_reconciliation: boolean;
+    can_pay: boolean;
+    can_cancel: boolean;
+    payment_summary?: {
+        id: number;
+        gateway_payment_id?: string | null;
+        status: string;
+        status_label: string;
+        amount_minor: number;
+        payment_method?: string | null;
+        captured_at?: string | null;
+    } | null;
+}
+
+export interface StayExtensionEligibility {
+    eligible: boolean;
+    reason_code: string | null;
+    reason: string | null;
+    has_reconciliation_issue: boolean;
+    active_extension_reference: string | null;
+}
+
+export interface StayExtensionPackageOption {
+    duration_type: 'daily' | 'weekly' | 'monthly';
+    duration_label: string;
+    additional_days: number;
+    previous_checkout_date: string;
+    new_checkout_date: string | null;
+    new_checkout_at: string | null;
+    unit_rate_paise: number | null;
+    total_amount_paise: number | null;
+    currency_code: string;
+    available: boolean;
+    unavailable_reason_code: string | null;
+    unavailable_reason: string | null;
+    quote_hash: string | null;
+    food_inclusions: {
+        food_provided: boolean;
+        breakfast_included: boolean;
+        lunch_included: boolean;
+        dinner_included: boolean;
+        differs_from_original: boolean;
+    };
+}
+
+export interface StayExtensionOptionsResponse {
+    eligible: boolean;
+    reason_code: string | null;
+    reason: string | null;
+    has_reconciliation_issue: boolean;
+    active_extension: ReservationExtensionSummary | null;
+    reservation_reference: string;
+    current_effective_checkout_date: string;
+    current_effective_checkout_at: string;
+    standard_check_out_time: string;
+    timezone: string;
+    quote_expires_at: string;
+    packages: StayExtensionPackageOption[];
 }
 
 export interface ReviewEligibility {
@@ -346,6 +442,14 @@ export interface Reservation {
     checkout_notes?: string | null;
     check_in_date: string;
     check_out_date: string;
+    original_checkout_date?: string;
+    effective_checkout_date?: string;
+    is_extended?: boolean;
+    confirmed_extension_days?: number;
+    confirmed_extensions_count?: number;
+    extended_total_amount_paise?: number;
+    combined_total_amount_paise?: number;
+    effective_total_stay_days?: number;
     duration_type: 'daily' | 'weekly' | 'monthly';
     duration_quantity: number;
     total_stay_days?: number;
@@ -458,6 +562,26 @@ export interface Reservation {
     };
     customer_kyc?: ReservationCustomerKycSummary | null;
     refunds?: RefundItem[];
+    can_extend?: boolean;
+    extension_eligibility?: StayExtensionEligibility | null;
+    extensions?: ReservationExtensionSummary[];
+    payments?: Array<{
+        id: number;
+        payment_purpose: string;
+        extension_reference?: string | null;
+        gateway_order_id?: string | null;
+        gateway_payment_id?: string | null;
+        status: string;
+        status_label: string;
+        amount_paise: number;
+        refunded_amount_paise?: number;
+        payment_method?: string | null;
+        captured_at?: string | null;
+        created_at: string;
+    }>;
+    confirmed_extensions_commission_paise?: number;
+    confirmed_extensions_commission_tax_paise?: number;
+    confirmed_extensions_owner_payable_paise?: number;
 }
 
 export type CustomerKycStatus =

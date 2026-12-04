@@ -60,22 +60,21 @@ class CreateRelocationOffer
                 throw ValidationException::withMessages(['destination_room_type_id' => 'Select an eligible alternative that accommodates this guest group.']);
             }
 
+            $lockedSource->loadMissing('confirmedExtensions');
+            $effectiveCheckout = $lockedSource->effectiveCheckoutDate();
+            $combinedSourceTotalMinor = $lockedSource->combinedTotalAmountMinor();
+
             $capacity = $this->availability->stayCapacity(
                 $roomType,
                 $lockedSource->check_in_date->toDateString(),
-                $lockedSource->checkout_date->toDateString(),
+                $effectiveCheckout->toDateString(),
                 $lockedSource->quantity,
             );
             if (! $capacity['available']) {
                 throw ValidationException::withMessages(['destination_room_type_id' => 'Selected room type does not have sufficient capacity for the stay dates.']);
             }
 
-            $alternativePriceMinor = $this->matching->calculateStayPrice(
-                $roomType,
-                $lockedSource->duration_type,
-                $lockedSource->duration_quantity,
-                $lockedSource->quantity,
-            );
+            $alternativePriceMinor = $this->matching->calculateCombinedStayPrice($roomType, $lockedSource);
             if ($alternativePriceMinor === null) {
                 throw ValidationException::withMessages(['destination_room_type_id' => 'Selected room type has no active rate for this stay.']);
             }
@@ -98,10 +97,10 @@ class CreateRelocationOffer
                 'status' => $destinationOwnerAccepted ? RelocationStatus::Offered : RelocationStatus::Draft,
                 'offered_quantity' => $lockedSource->quantity,
                 'offered_check_in_date' => $lockedSource->check_in_date,
-                'offered_checkout_date' => $lockedSource->checkout_date,
-                'original_amount_minor' => $lockedSource->total_amount_minor,
+                'offered_checkout_date' => $effectiveCheckout,
+                'original_amount_minor' => $combinedSourceTotalMinor,
                 'alternative_amount_minor' => $alternativePriceMinor,
-                'price_difference_minor' => $lockedSource->total_amount_minor - $alternativePriceMinor,
+                'price_difference_minor' => $combinedSourceTotalMinor - $alternativePriceMinor,
                 'destination_owner_accepted_at' => $destinationOwnerAccepted ? $now : null,
                 'offer_expires_at' => $now->addHours($validityHours),
                 'created_by_admin_id' => $admin->id,

@@ -127,7 +127,7 @@ class AdminReviewController extends Controller
                 'booking_reference' => $review->reservation->booking_reference,
                 'reservation_id' => $review->reservation->id,
                 'check_in_date' => $review->reservation->check_in_date->format('d M Y'),
-                'checkout_date' => $review->reservation->checkout_date->format('d M Y'),
+                'checkout_date' => $review->reservation->effectiveCheckoutDate()->format('d M Y'),
                 'property' => [
                     'id' => $review->property->id,
                     'name' => $review->property->name,

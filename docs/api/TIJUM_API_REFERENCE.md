@@ -235,6 +235,14 @@ All API V1 endpoints return standard response envelopes:
 }
 ```
 
+### 3.4 Instant Stay Extensions (CG-08)
+- `GET /customer/reservations/{reference}/extensions/options` — Returns eligibility, active pending hold (if any), and live Daily (+1d), Weekly (+7d), and Monthly (+30d) package quotes with same-room continuity verification.
+- `POST /customer/reservations/{reference}/extensions` — Creates an `awaiting_payment` stay extension hold (`duration_type`: `daily` | `weekly` | `monthly`, `submission_token`, optional `expected_total_amount_minor`, `quote_hash`).
+- `POST /customer/reservations/{reference}/extensions/{extensionReference}/payment/initiate` — Creates or retrieves idempotent Razorpay order for the extension hold.
+- `POST /customer/reservations/{reference}/extensions/{extensionReference}/payment/verify` — Verifies Razorpay signature and instantly confirms the continuous extension (no partner approval required), advancing `effective_checkout_date` while preserving immutable original `checkout_date`.
+- `GET /customer/reservations/{reference}/extensions/{extensionReference}/payment/status` — Returns extension payment & confirmation state for mobile/web polling.
+- `POST /customer/reservations/{reference}/extensions/{extensionReference}/cancel` — Cancels an unpaid `awaiting_payment` extension hold without altering the original confirmed reservation.
+
 ---
 
 ## 4. REWARDS & LOYALTY POINTS APIS

@@ -28,7 +28,7 @@ class QualifyPendingRewardsCommand extends Command
             ->where('requires_refund_review', false)
             ->whereNotNull('checked_in_at')
             ->whereNotNull('checked_out_at')
-            ->whereDate('checkout_date', '<=', $today)
+            ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) <= ?', [$today])
             ->where(function ($sub) {
                 $sub->where(function ($q) {
                     $q->where('points_awarded_potential', '>', 0)

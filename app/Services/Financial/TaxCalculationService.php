@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace App\Services\Financial;
 
+use App\Enums\PaymentPurpose;
 use App\Enums\RefundStatus;
+use App\Enums\ReservationExtensionStatus;
 use App\Enums\ReservationStatus;
 use App\Models\Owner;
 use App\Models\OwnerFinancialProfile;
 use App\Models\Reservation;
+use App\Models\ReservationExtension;
 use App\Models\ReservationRefund;
 use App\Models\TaxConfiguration;
 use Carbon\CarbonImmutable;
@@ -32,6 +35,7 @@ class TaxCalculationService
         int $grossAmountMinor,
         CarbonImmutable $date,
         ?int $excludeReservationId = null,
+        ?int $excludeExtensionId = null,
     ): array {
         $reviewRequired = $this->isTaxReviewRequired($owner, $profile);
         $reviewReason = null;
@@ -74,7 +78,7 @@ class TaxCalculationService
             && $hasVerifiedPan;
 
         $threshold = (int) config('tijum.settlements.tds_individual_huf_threshold_minor', 50000000); // INR 5,00,000 threshold
-        $cumulativeFySales = $this->getCumulativeFinancialYearSales($owner, $date, $excludeReservationId);
+        $cumulativeFySales = $this->getCumulativeFinancialYearSales($owner, $date, $excludeReservationId, $excludeExtensionId);
         $projectedFySales = $cumulativeFySales + $grossAmountMinor;
 
         // Individual/HUF statutory exemption applies only if PAN is verified and cumulative FY turnover <= threshold
@@ -164,8 +168,12 @@ class TaxCalculationService
         return [$fyStart, $fyEnd];
     }
 
-    public function getCumulativeFinancialYearSales(Owner $owner, CarbonImmutable $date, ?int $excludeReservationId = null): int
-    {
+    public function getCumulativeFinancialYearSales(
+        Owner $owner,
+        CarbonImmutable $date,
+        ?int $excludeReservationId = null,
+        ?int $excludeExtensionId = null,
+    ): int {
         [$fyStart, $fyEnd] = $this->getFinancialYearBounds($date);
         $fyStartUtc = $fyStart->utc()->toDateTimeString();
         $fyEndUtc = $fyEnd->utc()->toDateTimeString();
@@ -190,17 +198,35 @@ class TaxCalculationService
                     });
             });
 
-        $grossSales = (int) $reservationQuery->sum('total_amount_minor');
-
+        $grossResSales = (int) $reservationQuery->sum('total_amount_minor');
         $reservationIds = (clone $reservationQuery)->pluck('id');
-        $processedRefunds = 0;
+
+        $extensionQuery = ReservationExtension::query()
+            ->whereIn('property_id', $propertyIds)
+            ->where('status', ReservationExtensionStatus::Confirmed->value)
+            ->when($excludeExtensionId !== null, fn ($q) => $q->where('id', '!=', $excludeExtensionId))
+            ->whereBetween('confirmed_at', [$fyStartUtc, $fyEndUtc]);
+
+        $grossExtSales = (int) $extensionQuery->sum('total_amount_minor');
+        $extensionIds = (clone $extensionQuery)->pluck('id');
+
+        $processedResRefunds = 0;
         if ($reservationIds->isNotEmpty()) {
-            $processedRefunds = (int) ReservationRefund::query()
+            $processedResRefunds = (int) ReservationRefund::query()
                 ->whereIn('reservation_id', $reservationIds)
                 ->where('status', RefundStatus::Processed)
+                ->whereHas('payment', static fn ($q) => $q->where('payment_purpose', PaymentPurpose::InitialBooking->value))
                 ->sum('amount_minor');
         }
 
-        return max(0, $grossSales - $processedRefunds);
+        $processedExtRefunds = 0;
+        if ($extensionIds->isNotEmpty()) {
+            $processedExtRefunds = (int) ReservationRefund::query()
+                ->where('status', RefundStatus::Processed)
+                ->whereHas('payment', static fn ($q) => $q->whereIn('reservation_extension_id', $extensionIds))
+                ->sum('amount_minor');
+        }
+
+        return max(0, ($grossResSales + $grossExtSales) - ($processedResRefunds + $processedExtRefunds));
     }
 }

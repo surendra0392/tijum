@@ -252,7 +252,7 @@ class PartnerReliabilityService
 
         $recentCases = CustomerProtectionCase::query()
             ->where('property_id', $property->id)
-            ->with(['reservation:id,booking_reference,check_in_date,checkout_date', 'faultVerifiedByAdmin:id,name'])
+            ->with(['reservation:id,booking_reference,check_in_date,checkout_date,effective_checkout_date', 'faultVerifiedByAdmin:id,name'])
             ->latest('created_at')
             ->take(10)
             ->get()
@@ -282,11 +282,11 @@ class PartnerReliabilityService
             ->whereNull('cancelled_by_user_id')
             ->latest('cancelled_at')
             ->take(10)
-            ->get(['id', 'booking_reference', 'check_in_date', 'checkout_date', 'confirmed_at', 'cancelled_at', 'cancellation_reason'])
+            ->get(['id', 'booking_reference', 'check_in_date', 'checkout_date', 'effective_checkout_date', 'confirmed_at', 'cancelled_at', 'cancellation_reason'])
             ->map(static fn (Reservation $r): array => [
                 'id' => $r->id,
                 'booking_reference' => $r->booking_reference,
-                'stay_dates' => $r->check_in_date->format('d M Y').' – '.$r->checkout_date->format('d M Y'),
+                'stay_dates' => $r->check_in_date->format('d M Y').' – '.$r->effectiveCheckoutDate()->format('d M Y'),
                 'was_confirmed' => $r->confirmed_at !== null,
                 'cancelled_at' => $r->cancelled_at?->setTimezone('Asia/Kolkata')->format('d M Y, H:i'),
                 'reason' => $r->cancellation_reason,
@@ -453,8 +453,8 @@ class PartnerReliabilityService
             ->where(static function (Builder $q) use ($from, $to, $startUtc, $endUtc): void {
                 $q->where(static function (Builder $sq) use ($from, $to): void {
                     $sq->where('status', ReservationStatus::Confirmed->value)
-                        ->whereDate('checkout_date', '>=', $from)
-                        ->whereDate('checkout_date', '<=', $to);
+                        ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) >= ?', [$from])
+                        ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) <= ?', [$to]);
                 })->orWhere(static function (Builder $sq) use ($startUtc, $endUtc): void {
                     $sq->where('status', ReservationStatus::Cancelled->value)
                         ->whereNotNull('confirmed_at')
@@ -468,6 +468,7 @@ class PartnerReliabilityService
                 'fulfillment_status',
                 'check_in_date',
                 'checkout_date',
+                'effective_checkout_date',
                 'confirmed_at',
                 'cancelled_at',
                 'cancelled_by_user_id',
@@ -541,7 +542,7 @@ class PartnerReliabilityService
             $hasTerminalOutcome = $res->checked_in_at !== null
                 || $res->checked_out_at !== null
                 || ($res->fulfillment_status === ReservationFulfillmentStatus::NoShow && $res->no_show_confirmed_at !== null);
-            $hasConcluded = $res->checkout_date->toDateString() < $today;
+            $hasConcluded = $res->effectiveCheckoutDate()->toDateString() < $today;
 
             if (! $hasTerminalOutcome && ! $hasConcluded) {
                 continue;

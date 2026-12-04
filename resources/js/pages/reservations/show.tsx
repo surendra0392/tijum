@@ -32,6 +32,7 @@ import {
 import { useEffect, useState } from 'react';
 import { Breadcrumbs } from '@/components/breadcrumbs';
 import InputError from '@/components/input-error';
+import { StayExtensionPanel } from '@/components/reservations/stay-extension-panel';
 import { ResponsiveContainer } from '@/components/shared/responsive-container';
 import { StatusBadge } from '@/components/shared/status-badge';
 import { Button } from '@/components/ui/button';
@@ -155,11 +156,22 @@ function formatQuantityLabel(
 }
 
 function formatDurationDetail(reservation: ReservationDetail): string {
-    if (reservation.duration_type === 'daily') {
-        return `${reservation.total_stay_days} day${reservation.total_stay_days === 1 ? '' : 's'} stay`;
+    const totalDays =
+        reservation.effective_total_stay_days ?? reservation.total_stay_days;
+
+    if (reservation.is_extended && reservation.confirmed_extension_days) {
+        const originalNote = reservation.original_checkout_date
+            ? ` · Orig. ${formatReservationDate(reservation.original_checkout_date)}`
+            : '';
+
+        return `${totalDays} stay days (+${reservation.confirmed_extension_days} ext.)${originalNote}`;
     }
 
-    return `${reservation.duration_label} · ${reservation.total_stay_days} stay day${reservation.total_stay_days === 1 ? '' : 's'}`;
+    if (reservation.duration_type === 'daily') {
+        return `${totalDays} day${totalDays === 1 ? '' : 's'} stay`;
+    }
+
+    return `${reservation.duration_label} · ${totalDays} stay day${totalDays === 1 ? '' : 's'}`;
 }
 
 function formatRoomOccupancyDetail(reservation: ReservationDetail): string {
@@ -1177,6 +1189,9 @@ export default function ReservationShow({
                             )}
                         </Card>
 
+                        {/* Instant Stay Extension & Continuous Accommodation Panel (CG-08) */}
+                        <StayExtensionPanel reservation={reservation} />
+
                         {/* Review Call-to-Action or Submitted Review Card */}
                         {reservation.review ? (
                             <Card className="border-tijum-coral/35 bg-white shadow-tijum-card dark:border-tijum-coral/35 dark:bg-card">
@@ -1704,6 +1719,26 @@ export default function ReservationShow({
                                         )}
                                     </div>
                                 )}
+                                {(reservation.confirmed_extensions_count ?? 0) >
+                                    0 && (
+                                    <div className="space-y-1.5 border-t border-tijum-surface/75 pt-3 text-xs dark:border-border">
+                                        <PriceRow
+                                            label="Initial booking"
+                                            value={formatAmount(
+                                                reservation.total_amount_minor,
+                                                reservation.currency_code,
+                                            )}
+                                        />
+                                        <PriceRow
+                                            label={`Confirmed extensions (${reservation.confirmed_extensions_count})`}
+                                            value={formatAmount(
+                                                reservation.extended_total_amount_minor ??
+                                                    0,
+                                                reservation.currency_code,
+                                            )}
+                                        />
+                                    </div>
+                                )}
                                 <div className="border-t border-tijum-surface/80 pt-3.5 dark:border-border">
                                     <PriceRow
                                         label={
@@ -1714,7 +1749,8 @@ export default function ReservationShow({
                                                   : 'Reservation total'
                                         }
                                         value={formatAmount(
-                                            reservation.total_amount_minor,
+                                            reservation.combined_total_amount_minor ??
+                                                reservation.total_amount_minor,
                                             reservation.currency_code,
                                         )}
                                         strong

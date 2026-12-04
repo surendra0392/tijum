@@ -208,7 +208,7 @@ class OwnerFinancialController extends ApiController
             'booking_reference' => $item->reservation?->booking_reference,
             'property_name' => $item->reservation?->property?->name,
             'stay_dates' => $item->reservation
-                ? $item->reservation->check_in_date->format('M d, Y').' – '.$item->reservation->checkout_date->format('M d, Y')
+                ? $item->reservation->check_in_date->format('M d, Y').' – '.$item->reservation->effectiveCheckoutDate()->format('M d, Y')
                 : null,
             'item_type' => $item->item_type->value,
             'item_type_label' => $item->item_type->label(),

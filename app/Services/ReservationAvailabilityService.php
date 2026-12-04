@@ -13,10 +13,12 @@ use App\Models\PropertyAvailabilityBlock;
 use App\Models\PropertyRoom;
 use App\Models\PropertyRoomType;
 use App\Models\Reservation;
+use App\Models\ReservationExtension;
 use App\Models\ReservationRoomAllocation;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -24,7 +26,7 @@ use Illuminate\Validation\ValidationException;
  * against consuming (pending/confirmed) reservations over half-open stays.
  */
 /**
- * @phpstan-type SearchInventory array{Collection<int, PropertyAvailabilityBlock>, Collection<int, PropertyAvailabilityBlock>, Collection<int, PropertyRoom>, Collection<int, Reservation>}
+ * @phpstan-type SearchInventory array{Collection<int, PropertyAvailabilityBlock>, Collection<int, PropertyAvailabilityBlock>, Collection<int, PropertyRoom>, Collection<int, Reservation>, Collection<int, ReservationExtension>}
  */
 class ReservationAvailabilityService
 {
@@ -78,6 +80,7 @@ class ReservationAvailabilityService
         int $requestedQuantity,
         ?int $excludingReservationId = null,
         ?array $searchInventory = null,
+        ?int $excludingExtensionId = null,
     ): array {
         $checkIn = CarbonImmutable::parse($checkInDate, $this->timing->timezone())->startOfDay();
         $checkout = CarbonImmutable::parse($checkoutDate, $this->timing->timezone())->startOfDay();
@@ -93,8 +96,8 @@ class ReservationAvailabilityService
             ];
         }
 
-        if ($searchInventory !== null && $excludingReservationId === null) {
-            [$propertyBlocks, $roomTypeBlocks, $rooms, $reservations] = $searchInventory;
+        if ($searchInventory !== null && $excludingReservationId === null && $excludingExtensionId === null) {
+            [$propertyBlocks, $roomTypeBlocks, $rooms, $reservations, $extensionHolds] = $searchInventory;
         } else {
             $roomType->loadMissing('property');
             $propertyBlocks = $roomType->property->availabilityBlocks()
@@ -123,7 +126,13 @@ class ReservationAvailabilityService
                 $checkIn->toDateString(),
                 $checkout->toDateString(),
             )->when($excludingReservationId !== null, fn (Builder $query) => $query->whereKeyNot($excludingReservationId))
-                ->get(['check_in_date', 'checkout_date', 'quantity']);
+                ->get(['check_in_date', 'checkout_date', 'effective_checkout_date', 'quantity']);
+            $extensionHolds = $this->activeExtensionHoldsOverlapping(
+                $roomType,
+                $checkIn->toDateString(),
+                $checkout->toDateString(),
+            )->when($excludingExtensionId !== null, fn (Builder $query) => $query->whereKeyNot($excludingExtensionId))
+                ->get(['previous_checkout_date', 'new_checkout_date', 'quantity']);
         }
 
         $dates = [];
@@ -143,16 +152,27 @@ class ReservationAvailabilityService
                     fn ($block): bool => $this->blockCoversDate($block->start_date, $block->end_date, $date),
                 ))->count();
             $capacity = $availableRoomCount * $this->placesPerRoom($roomType);
-            $occupied = (int) $reservations
+            $occupiedByReservations = (int) $reservations
                 ->filter(fn (Reservation $reservation): bool => CarbonImmutable::parse(
                     $reservation->check_in_date->toDateString(),
                     $this->timing->timezone(),
                 )->startOfDay()->lte($date)
                     && CarbonImmutable::parse(
-                        $reservation->checkout_date->toDateString(),
+                        $reservation->effectiveCheckoutDate()->toDateString(),
                         $this->timing->timezone(),
                     )->startOfDay()->gt($date))
                 ->sum('quantity');
+            $occupiedByExtensionHolds = (int) $extensionHolds
+                ->filter(fn (ReservationExtension $extension): bool => CarbonImmutable::parse(
+                    $extension->previous_checkout_date->toDateString(),
+                    $this->timing->timezone(),
+                )->startOfDay()->lte($date)
+                    && CarbonImmutable::parse(
+                        $extension->new_checkout_date->toDateString(),
+                        $this->timing->timezone(),
+                    )->startOfDay()->gt($date))
+                ->sum('quantity');
+            $occupied = $occupiedByReservations + $occupiedByExtensionHolds;
             $remaining = max(0, $capacity - $occupied);
 
             $dates[$dateString] = [
@@ -209,7 +229,13 @@ class ReservationAvailabilityService
         $roomsByType = $rooms->groupBy('property_room_type_id');
         $reservations = Reservation::query()->whereIn('property_room_type_id', $typeIds)
             ->consuming()->overlapping($checkIn, $checkout)
-            ->get(['property_room_type_id', 'check_in_date', 'checkout_date', 'quantity'])
+            ->get(['property_room_type_id', 'check_in_date', 'checkout_date', 'effective_checkout_date', 'quantity'])
+            ->groupBy('property_room_type_id');
+        $extensionHolds = ReservationExtension::query()
+            ->whereIn('property_room_type_id', $typeIds)
+            ->activeHold()
+            ->overlapping($checkIn, $checkout)
+            ->get(['property_room_type_id', 'previous_checkout_date', 'new_checkout_date', 'quantity'])
             ->groupBy('property_room_type_id');
 
         return $roomTypes->mapWithKeys(fn (PropertyRoomType $type): array => [
@@ -218,8 +244,195 @@ class ReservationAvailabilityService
                 $typeBlocks->get($type->id, collect()),
                 $roomsByType->get($type->id, collect()),
                 $reservations->get($type->id, collect()),
+                $extensionHolds->get($type->id, collect()),
             ],
         ])->all();
+    }
+
+    /**
+     * Active awaiting-payment extension holds overlapping [$checkInDate, $checkoutDate).
+     *
+     * @return Builder<ReservationExtension>
+     */
+    public function activeExtensionHoldsOverlapping(
+        PropertyRoomType $roomType,
+        string $checkInDate,
+        string $checkoutDate,
+    ): Builder {
+        return ReservationExtension::query()
+            ->where('property_room_type_id', $roomType->id)
+            ->activeHold()
+            ->overlapping($checkInDate, $checkoutDate);
+    }
+
+    /**
+     * Authoritative CG-08 same-room continuity & capacity check over [$extensionStartDate, $extensionEndDate).
+     *
+     * @return array{
+     *     available: bool,
+     *     reason_code: string|null,
+     *     reason: string|null,
+     *     room_type_availability: array<string, mixed>|null,
+     *     rooms_checked: int,
+     * }
+     */
+    public function extensionSameRoomAvailability(
+        Reservation $reservation,
+        string $extensionStartDate,
+        string $extensionEndDate,
+        ?int $excludingExtensionId = null,
+    ): array {
+        $reservation->loadMissing(['property', 'roomType', 'allocations.room']);
+        $roomType = $reservation->roomType;
+        $property = $reservation->property;
+
+        if (! $roomType instanceof PropertyRoomType || ! $property instanceof Property) {
+            return [
+                'available' => false,
+                'reason_code' => 'missing_room_type',
+                'reason' => 'Room category details could not be verified.',
+                'room_type_availability' => null,
+                'rooms_checked' => 0,
+            ];
+        }
+
+        if ($reservation->allocations->isEmpty() || $reservation->allocatedQuantity() < (int) $reservation->quantity) {
+            return [
+                'available' => false,
+                'reason_code' => 'missing_room_allocation',
+                'reason' => 'Physical room allocation is incomplete and must be assigned before extending.',
+                'room_type_availability' => null,
+                'rooms_checked' => 0,
+            ];
+        }
+
+        $roomTypeAvailability = $this->stayCapacity(
+            $roomType,
+            $extensionStartDate,
+            $extensionEndDate,
+            (int) $reservation->quantity,
+            excludingReservationId: $reservation->id,
+            excludingExtensionId: $excludingExtensionId,
+        );
+
+        if (! $roomTypeAvailability['available']) {
+            return [
+                'available' => false,
+                'reason_code' => 'room_type_capacity_unavailable',
+                'reason' => 'Your current accommodation is not available for the selected extension period. Your existing booking remains unchanged.',
+                'room_type_availability' => $roomTypeAvailability,
+                'rooms_checked' => $reservation->allocations->count(),
+            ];
+        }
+
+        $start = CarbonImmutable::parse($extensionStartDate, $this->timing->timezone())->startOfDay();
+        $end = CarbonImmutable::parse($extensionEndDate, $this->timing->timezone())->startOfDay();
+        $roomCapacity = $this->placesPerRoom($roomType);
+        $activeExtHolds = ReservationExtension::query()
+            ->where('property_room_type_id', $roomType->id)
+            ->activeHold()
+            ->overlapping($extensionStartDate, $extensionEndDate)
+            ->when($excludingExtensionId !== null, fn (Builder $q) => $q->whereKeyNot($excludingExtensionId))
+            ->get(['id', 'previous_checkout_date', 'new_checkout_date', 'allocated_room_snapshot']);
+
+        foreach ($reservation->allocations as $allocation) {
+            $room = $allocation->room;
+            if ($room->operational_status !== PropertyRoomStatus::Active) {
+                return [
+                    'available' => false,
+                    'reason_code' => 'allocated_room_inactive',
+                    'reason' => 'Your allocated room is no longer active for extension. Your existing booking remains unchanged.',
+                    'room_type_availability' => $roomTypeAvailability,
+                    'rooms_checked' => $reservation->allocations->count(),
+                ];
+            }
+
+            $roomBlocked = $room->availabilityBlocks()
+                ->where('scope', PropertyAvailabilityBlockScope::Room->value)
+                ->where('status', PropertyAvailabilityBlockStatus::Active->value)
+                ->whereDate('start_date', '<', $extensionEndDate)
+                ->whereDate('end_date', '>=', $extensionStartDate)
+                ->exists();
+
+            if ($roomBlocked) {
+                return [
+                    'available' => false,
+                    'reason_code' => 'allocated_room_blocked',
+                    'reason' => 'Your current accommodation is blocked for maintenance or unavailability during the selected dates. Your existing booking remains unchanged.',
+                    'room_type_availability' => $roomTypeAvailability,
+                    'rooms_checked' => $reservation->allocations->count(),
+                ];
+            }
+
+            $otherAllocations = DB::table('reservation_room_allocations')
+                ->join('reservations', 'reservations.id', '=', 'reservation_room_allocations.reservation_id')
+                ->where('reservation_room_allocations.property_room_id', $room->id)
+                ->where('reservation_room_allocations.reservation_id', '!=', $reservation->id)
+                ->whereIn('reservations.status', ReservationStatus::consumableValues())
+                ->where(function ($q): void {
+                    $q->where('reservations.status', ReservationStatus::Confirmed->value)
+                        ->orWhere(function ($d): void {
+                            $d->whereNull('reservations.payment_deadline_at')
+                                ->orWhere('reservations.payment_deadline_at', '>=', now());
+                        });
+                })
+                ->whereDate('reservations.check_in_date', '<', $extensionEndDate)
+                ->whereRaw('DATE(COALESCE(reservations.effective_checkout_date, reservations.checkout_date)) > ?', [$extensionStartDate])
+                ->get([
+                    'reservation_room_allocations.allocated_quantity',
+                    'reservations.check_in_date',
+                    'reservations.checkout_date',
+                    'reservations.effective_checkout_date',
+                ]);
+
+            $cursor = $start->copy();
+            $neededQty = (int) $allocation->allocated_quantity;
+
+            while ($cursor->lessThan($end)) {
+                $occupied = 0;
+
+                foreach ($otherAllocations as $other) {
+                    $otherIn = CarbonImmutable::parse((string) $other->check_in_date, $this->timing->timezone())->startOfDay();
+                    $otherOut = CarbonImmutable::parse((string) ($other->effective_checkout_date ?? $other->checkout_date), $this->timing->timezone())->startOfDay();
+                    if ($otherIn->lte($cursor) && $otherOut->gt($cursor)) {
+                        $occupied += (int) $other->allocated_quantity;
+                    }
+                }
+
+                foreach ($activeExtHolds as $hold) {
+                    $holdIn = $hold->previous_checkout_date->startOfDay();
+                    $holdOut = $hold->new_checkout_date->startOfDay();
+                    if (! ($holdIn->lte($cursor) && $holdOut->gt($cursor))) {
+                        continue;
+                    }
+                    foreach ((array) $hold->allocated_room_snapshot as $snap) {
+                        if ((int) ($snap['property_room_id'] ?? 0) === $room->id) {
+                            $occupied += (int) ($snap['allocated_quantity'] ?? 0);
+                        }
+                    }
+                }
+
+                if ($occupied + $neededQty > $roomCapacity) {
+                    return [
+                        'available' => false,
+                        'reason_code' => 'same_room_occupied',
+                        'reason' => 'Your current accommodation is not available for the selected extension period. Your existing booking remains unchanged.',
+                        'room_type_availability' => $roomTypeAvailability,
+                        'rooms_checked' => $reservation->allocations->count(),
+                    ];
+                }
+
+                $cursor = $cursor->addDay();
+            }
+        }
+
+        return [
+            'available' => true,
+            'reason_code' => null,
+            'reason' => null,
+            'room_type_availability' => $roomTypeAvailability,
+            'rooms_checked' => $reservation->allocations->count(),
+        ];
     }
 
     /**
@@ -260,20 +473,40 @@ class ReservationAvailabilityService
             $query->where('property_room_type_id', $roomType->id);
         }
 
-        return $query->exists();
+        if ($query->exists()) {
+            return true;
+        }
+
+        $extQuery = ReservationExtension::query()
+            ->where('property_id', $property->id)
+            ->activeHold()
+            ->overlapping($startDate, $checkoutExclusive);
+
+        if ($roomType instanceof PropertyRoomType) {
+            $extQuery->where('property_room_type_id', $roomType->id);
+        }
+
+        return $extQuery->exists();
     }
 
     public function assertRoomCanBeRemovedFromInventory(PropertyRoom $room): void
     {
         $today = CarbonImmutable::now($this->timing->timezone())->startOfDay();
-        $lastCheckout = Reservation::query()
+        $lastResCheckout = Reservation::query()
             ->where('property_room_type_id', $room->property_room_type_id)
             ->consuming()
-            ->max('checkout_date');
+            ->selectRaw('MAX(COALESCE(effective_checkout_date, checkout_date)) as max_checkout')
+            ->value('max_checkout');
+        $lastExtCheckout = ReservationExtension::query()
+            ->where('property_room_type_id', $room->property_room_type_id)
+            ->activeHold()
+            ->max('new_checkout_date');
 
-        if ($lastCheckout === null) {
+        $candidates = array_filter([$lastResCheckout, $lastExtCheckout]);
+        if ($candidates === []) {
             return;
         }
+        $lastCheckout = max($candidates);
 
         $lastOccupiedDate = CarbonImmutable::parse($lastCheckout, $this->timing->timezone())->subDay();
 
@@ -318,11 +551,25 @@ class ReservationAvailabilityService
                     });
             })
             ->whereDate('reservations.check_in_date', '<', $checkoutExclusive)
-            ->whereDate('reservations.checkout_date', '>', $startDate)
+            ->whereRaw('DATE(COALESCE(reservations.effective_checkout_date, reservations.checkout_date)) > ?', [$startDate])
             ->exists();
 
         if ($hasOverlappingAllocation) {
             return false;
+        }
+
+        $activeExtensionHolds = ReservationExtension::query()
+            ->where('property_room_type_id', $roomType->id)
+            ->activeHold()
+            ->overlapping($startDate, $checkoutExclusive)
+            ->get(['allocated_room_snapshot']);
+
+        foreach ($activeExtensionHolds as $hold) {
+            foreach ((array) $hold->allocated_room_snapshot as $snap) {
+                if ((int) ($snap['property_room_id'] ?? 0) === $room->id) {
+                    return false;
+                }
+            }
         }
 
         $checkIn = CarbonImmutable::parse($startDate, $this->timing->timezone())->startOfDay();
@@ -354,12 +601,21 @@ class ReservationAvailabilityService
 
     private function occupiedForDate(PropertyRoomType $roomType, string $date): int
     {
-        return (int) Reservation::query()
+        $resQty = (int) Reservation::query()
             ->where('property_room_type_id', $roomType->id)
             ->consuming()
             ->whereDate('check_in_date', '<=', $date)
-            ->whereDate('checkout_date', '>', $date)
+            ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) > ?', [$date])
             ->sum('quantity');
+
+        $extQty = (int) ReservationExtension::query()
+            ->where('property_room_type_id', $roomType->id)
+            ->activeHold()
+            ->whereDate('previous_checkout_date', '<=', $date)
+            ->whereDate('new_checkout_date', '>', $date)
+            ->sum('quantity');
+
+        return $resQty + $extQty;
     }
 
     private function propertyBlockedOnDate(Property $property, string $date): bool

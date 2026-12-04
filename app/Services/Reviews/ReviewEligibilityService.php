@@ -60,7 +60,7 @@ class ReviewEligibilityService
             ->where('status', RefundStatus::Processed)
             ->sum('amount_minor');
 
-        if ($processedRefundMinor >= max($totalCapturedMinor, (int) $reservation->total_amount_minor) || ! $hasActiveCapturedPayment) {
+        if ($processedRefundMinor >= max($totalCapturedMinor, $reservation->combinedTotalAmountMinor()) || ! $hasActiveCapturedPayment) {
             return ReviewEligibilityResult::ineligible('Fully refunded or refunded reservations are not eligible for stay reviews.');
         }
 
@@ -82,18 +82,19 @@ class ReviewEligibilityService
             return ReviewEligibilityResult::ineligible('Original booking cancelled due to accepted alternative relocation is not eligible for accommodation review.');
         }
 
-        // 6. Checkout time evaluation using canonical StayTimingPolicy (08:00 AM Asia/Kolkata)
+        // 6. Effective checkout time evaluation using canonical StayTimingPolicy (08:00 AM Asia/Kolkata)
         $tz = $this->stayTiming->timezone();
         $now = CarbonImmutable::now($tz);
         $checkoutTime = $this->stayTiming->getStandardCheckOutTime();
+        $effectiveCheckout = $reservation->effectiveCheckoutDate();
         $checkoutDateTime = CarbonImmutable::parse(
-            $reservation->checkout_date->toDateString().' '.$checkoutTime,
+            $effectiveCheckout->toDateString().' '.$checkoutTime,
             $tz
         );
 
         if ($now->lt($checkoutDateTime)) {
             return ReviewEligibilityResult::ineligible(
-                "Review is available after scheduled checkout at {$checkoutTime} on {$reservation->checkout_date->format('d M Y')}.",
+                "Review is available after scheduled checkout at {$checkoutTime} on {$effectiveCheckout->format('d M Y')}.",
                 $checkoutDateTime
             );
         }

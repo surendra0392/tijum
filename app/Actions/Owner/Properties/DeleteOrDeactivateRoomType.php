@@ -94,7 +94,7 @@ class DeleteOrDeactivateRoomType
             $today = CarbonImmutable::now($this->timing->timezone())->toDateString();
             $hasOccupancy = Reservation::query()->where('property_room_type_id', $lockedRoomType->id)
                 ->consuming()
-                ->whereDate('checkout_date', '>', $today)
+                ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) > ?', [$today])
                 ->exists();
 
             if ($hasOccupancy) {

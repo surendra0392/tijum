@@ -170,6 +170,21 @@ class EmailNotificationChannel
         if (! empty($payload['booking_reference'])) {
             $details['Booking Reference'] = (string) $payload['booking_reference'];
         }
+        if (! empty($payload['extension_reference'])) {
+            $details['Extension Reference'] = (string) $payload['extension_reference'];
+        }
+        if (! empty($payload['extension_duration_label'])) {
+            $details['Extension Package'] = (string) $payload['extension_duration_label'];
+        }
+        if (! empty($payload['previous_checkout_date'])) {
+            $details['Previous Checkout Date'] = (string) $payload['previous_checkout_date'];
+        }
+        if (! empty($payload['new_checkout_date'])) {
+            $details['New Checkout Date'] = (string) $payload['new_checkout_date'];
+        }
+        if (! empty($payload['additional_days'])) {
+            $details['Added Stay Days'] = (string) $payload['additional_days'].' day(s)';
+        }
         if (! empty($payload['property_name'])) {
             $details['Property'] = (string) $payload['property_name'];
         }

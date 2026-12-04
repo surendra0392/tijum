@@ -4,19 +4,24 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Enums\PaymentPurpose;
 use App\Enums\PropertyAvailabilityBlockScope;
 use App\Enums\PropertyAvailabilityBlockStatus;
 use App\Enums\PropertyRoomStatus;
 use App\Enums\RelocationStatus;
+use App\Enums\ReservationExtensionStatus;
 use App\Enums\ReservationStatus;
 use App\Models\PropertyRoom;
 use App\Models\PropertyRoomType;
 use App\Models\Reservation;
+use App\Models\ReservationExtension;
 use App\Models\ReservationFulfillmentEvent;
+use App\Models\ReservationPayment;
 use App\Models\ReservationRoomAllocation;
 use App\Services\Kyc\CustomerKycEligibilityService;
 use App\Services\Protection\CancellationPolicyService;
 use App\Services\Reservations\ReservationFulfillmentService;
+use App\Services\Reservations\StayExtensionEligibilityService;
 use App\Services\Reviews\ReviewEligibilityService;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -44,7 +49,7 @@ class ReservationData
             'successfulPayment',
             'review',
             'user.identityVerification',
-            'payments',
+            'payments.extension',
             'refunds',
             'originalReservation.payments',
             'allocations',
@@ -85,7 +90,15 @@ class ReservationData
             'quantity_basis_label' => $reservation->quantityBasisLabel(),
             'guest_count' => $reservation->guest_count,
             'check_in_date' => $reservation->check_in_date->toDateString(),
-            'checkout_date' => $reservation->checkout_date->toDateString(),
+            'checkout_date' => $reservation->effectiveCheckoutDate()->toDateString(),
+            'original_checkout_date' => $reservation->checkout_date->toDateString(),
+            'effective_checkout_date' => $reservation->effectiveCheckoutDate()->toDateString(),
+            'is_extended' => $reservation->hasConfirmedExtensions(),
+            'confirmed_extension_days' => (int) $reservation->confirmed_extension_days,
+            'confirmed_extensions_count' => (int) $reservation->confirmed_extensions_count,
+            'extended_total_amount_minor' => (int) $reservation->extended_total_amount_minor,
+            'combined_total_amount_minor' => $reservation->combinedTotalAmountMinor(),
+            'effective_total_stay_days' => $reservation->effectiveTotalStayDays(),
             'duration_label' => $reservation->durationLabel(),
             'total_amount_minor' => $reservation->total_amount_minor,
             'currency_code' => $reservation->currency_code,
@@ -136,8 +149,10 @@ class ReservationData
             'user.identityVerification',
             'cancelledByUser',
             'cancelledByOwner',
+            'payments.extension',
             'payments.refunds',
             'successfulPayment.refunds',
+            'extensions.payments',
             'refunds.initiatedByAdmin',
             'cases.messages',
             'relocations.destinationProperty.city',
@@ -207,6 +222,8 @@ class ReservationData
                 ])->values()->all(),
             'requires_refund_review' => (bool) $reservation->requires_refund_review,
             'payment_summary' => $this->paymentSummary($reservation),
+            'payments' => $this->paymentsList($reservation),
+            'extensions' => $this->extensionsList($reservation),
             'refunds' => $this->refundsSummary($reservation),
             'updated_at' => $reservation->updated_at?->toISOString(),
         ]);
@@ -300,7 +317,20 @@ class ReservationData
             'window_deadline' => $eligibility?->windowDeadline?->format('d M Y'),
         ];
 
-        $data = array_merge($data, $this->capabilities($reservation, $viewer));
+        $extensionEligibility = null;
+        if ($viewer === 'customer') {
+            $eval = app(StayExtensionEligibilityService::class)->evaluate($reservation, $reservation->user);
+            $extensionEligibility = [
+                'eligible' => $eval['eligible'],
+                'reason_code' => $eval['reason_code'],
+                'reason' => $eval['reason'],
+                'has_reconciliation_issue' => $eval['has_reconciliation_issue'],
+                'active_extension_reference' => $eval['active_extension']?->extension_reference,
+            ];
+        }
+        $data['extension_eligibility'] = $extensionEligibility;
+
+        $data = array_merge($data, $this->capabilities($reservation, $viewer, $extensionEligibility));
 
         return $data;
     }
@@ -355,7 +385,24 @@ class ReservationData
 
         $allocatedByRoom = $reservation->allocations->keyBy('property_room_id');
         $checkIn = $reservation->check_in_date->toDateString();
-        $checkout = $reservation->checkout_date->toDateString();
+        $checkout = $reservation->effectiveCheckoutDate()->toDateString();
+
+        $activeExtensionHolds = ReservationExtension::query()
+            ->where('property_room_type_id', $roomType->id)
+            ->where('reservation_id', '!=', $reservation->id)
+            ->activeHold()
+            ->overlapping($checkIn, $checkout)
+            ->get(['allocated_room_snapshot']);
+
+        $holdQtyByRoom = [];
+        foreach ($activeExtensionHolds as $hold) {
+            foreach ((array) $hold->allocated_room_snapshot as $snap) {
+                $rid = (int) ($snap['property_room_id'] ?? 0);
+                if ($rid > 0) {
+                    $holdQtyByRoom[$rid] = ($holdQtyByRoom[$rid] ?? 0) + (int) ($snap['allocated_quantity'] ?? 0);
+                }
+            }
+        }
 
         return $roomType->rooms()
             ->where('operational_status', PropertyRoomStatus::Active->value)
@@ -367,15 +414,22 @@ class ReservationData
             })
             ->orderBy('room_number')
             ->get()
-            ->map(function (PropertyRoom $room) use ($allocatedByRoom, $reservation, $checkIn, $checkout): array {
+            ->map(function (PropertyRoom $room) use ($allocatedByRoom, $reservation, $checkIn, $checkout, $holdQtyByRoom): array {
                 $occupiedByOthers = (int) ReservationRoomAllocation::query()
                     ->join('reservations', 'reservations.id', '=', 'reservation_room_allocations.reservation_id')
                     ->where('reservation_room_allocations.property_room_id', $room->id)
                     ->where('reservation_room_allocations.reservation_id', '!=', $reservation->id)
                     ->whereIn('reservations.status', ReservationStatus::consumableValues())
+                    ->where(function (Builder $q): void {
+                        $q->where('reservations.status', ReservationStatus::Confirmed->value)
+                            ->orWhere(function (Builder $d): void {
+                                $d->whereNull('reservations.payment_deadline_at')
+                                    ->orWhere('reservations.payment_deadline_at', '>=', now());
+                            });
+                    })
                     ->whereDate('reservations.check_in_date', '<', $checkout)
-                    ->whereDate('reservations.checkout_date', '>', $checkIn)
-                    ->sum('reservation_room_allocations.allocated_quantity');
+                    ->whereRaw('DATE(COALESCE(reservations.effective_checkout_date, reservations.checkout_date)) > ?', [$checkIn])
+                    ->sum('reservation_room_allocations.allocated_quantity') + ($holdQtyByRoom[$room->id] ?? 0);
                 $roomCapacity = $reservation->quantity_basis->value === 'private_rooms'
                     ? 1
                     : (int) $reservation->snapshot_max_capacity;
@@ -396,9 +450,10 @@ class ReservationData
     }
 
     /**
+     * @param  array<string, mixed>|null  $extensionEligibility
      * @return array<string, bool>
      */
-    private function capabilities(Reservation $reservation, string $viewer): array
+    private function capabilities(Reservation $reservation, string $viewer, ?array $extensionEligibility = null): array
     {
         $base = [
             'can_view' => true,
@@ -407,6 +462,7 @@ class ReservationData
             'can_pay' => false,
             'can_view_receipt' => false,
             'can_refund' => false,
+            'can_extend' => false,
         ];
 
         if ($viewer === 'customer') {
@@ -418,6 +474,10 @@ class ReservationData
                 && ($reservation->payment_deadline_at === null || $reservation->payment_deadline_at->isFuture());
             $base['can_view_receipt'] = $reservation->status === ReservationStatus::Confirmed
                 && ($reservation->successfulPayment !== null || $reservation->total_amount_minor === 0);
+            $base['can_extend'] = ($extensionEligibility['eligible'] ?? false)
+                || ($extensionEligibility['active_extension_reference'] ?? null) !== null
+                || ($extensionEligibility['has_reconciliation_issue'] ?? false)
+                || $reservation->hasConfirmedExtensions();
 
             return $base;
         }
@@ -435,8 +495,9 @@ class ReservationData
         }
 
         if ($viewer === 'admin') {
-            $base['can_refund'] = $reservation->successfulPayment !== null
-                && $reservation->successfulPayment->refundableBalanceMinor() > 0;
+            $base['can_refund'] = $reservation->payments->contains(
+                static fn (ReservationPayment $payment): bool => $payment->isCaptured() && $payment->refundableBalanceMinor() > 0,
+            );
 
             return $base;
         }
@@ -449,14 +510,37 @@ class ReservationData
      */
     private function paymentSummary(Reservation $reservation): ?array
     {
-        $payment = $reservation->successfulPayment ?? $reservation->payments->first();
+        $payment = $reservation->successfulPayment
+            ?? $reservation->payments->first(static fn (ReservationPayment $p): bool => ($p->payment_purpose ?? PaymentPurpose::InitialBooking) === PaymentPurpose::InitialBooking)
+            ?? $reservation->payments->first();
 
         if ($payment === null) {
             return null;
         }
 
+        return $this->serializePayment($payment);
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function paymentsList(Reservation $reservation): array
+    {
+        return array_values($reservation->payments
+            ->map(fn (ReservationPayment $payment): array => $this->serializePayment($payment))
+            ->all());
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function serializePayment(ReservationPayment $payment): array
+    {
         return [
             'id' => $payment->id,
+            'payment_purpose' => ($payment->payment_purpose ?? PaymentPurpose::InitialBooking)->value,
+            'reservation_extension_id' => $payment->reservation_extension_id,
+            'extension_reference' => $payment->relationLoaded('extension') ? $payment->extension?->extension_reference : null,
             'gateway' => $payment->gateway,
             'gateway_order_id' => $payment->gateway_order_id,
             'gateway_payment_id' => $payment->gateway_payment_id,
@@ -472,6 +556,59 @@ class ReservationData
             'failure_reason' => $payment->failure_reason,
             'created_at' => $payment->created_at?->toISOString(),
         ];
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function extensionsList(Reservation $reservation): array
+    {
+        return array_values($reservation->extensions
+            ->sortBy('sequence_number')
+            ->map(function (ReservationExtension $extension): array {
+                $latestPayment = $extension->payments->first(static fn (ReservationPayment $p): bool => $p->isCaptured())
+                    ?? $extension->payments->sortByDesc('id')->first();
+
+                return [
+                    'id' => $extension->id,
+                    'extension_reference' => $extension->extension_reference,
+                    'sequence_number' => (int) $extension->sequence_number,
+                    'status' => $extension->status->value,
+                    'status_label' => $extension->status->label(),
+                    'status_semantic' => $extension->status->semantic(),
+                    'duration_type' => $extension->duration_type,
+                    'duration_label' => match ($extension->duration_type) {
+                        'daily' => 'Daily Stay (+1 day)',
+                        'weekly' => 'Weekly Stay (+7 days)',
+                        'monthly' => 'Monthly Stay (+30 days)',
+                        default => $extension->durationLabel(),
+                    },
+                    'duration_quantity' => (int) $extension->duration_quantity,
+                    'additional_days' => (int) $extension->additional_days,
+                    'previous_checkout_date' => $extension->previous_checkout_date->toDateString(),
+                    'new_checkout_date' => $extension->new_checkout_date->toDateString(),
+                    'unit_rate_minor' => (int) $extension->unit_rate_minor,
+                    'total_amount_minor' => (int) $extension->total_amount_minor,
+                    'currency_code' => $extension->currency_code,
+                    'payment_deadline_at' => $extension->payment_deadline_at?->toISOString(),
+                    'confirmed_at' => $extension->confirmed_at?->toISOString(),
+                    'expired_at' => $extension->expired_at?->toISOString(),
+                    'cancelled_at' => $extension->cancelled_at?->toISOString(),
+                    'failed_at' => $extension->failed_at?->toISOString(),
+                    'failure_reason' => $extension->failure_reason,
+                    'requires_refund_review' => (bool) $extension->requires_refund_review,
+                    'reconciliation_reason' => is_array($extension->metadata) && isset($extension->metadata['reconciliation_reason'])
+                        ? (string) $extension->metadata['reconciliation_reason']
+                        : $extension->failure_reason,
+                    'is_awaiting_payment' => $extension->isAwaitingPayment(),
+                    'is_confirmed' => $extension->isConfirmed(),
+                    'requires_reconciliation' => $extension->status === ReservationExtensionStatus::RequiresReconciliation,
+                    'can_pay' => $extension->canAcceptPayment(),
+                    'can_cancel' => $extension->isAwaitingPayment(),
+                    'payment_summary' => $latestPayment !== null ? $this->serializePayment($latestPayment) : null,
+                ];
+            })
+            ->all());
     }
 
     /**

@@ -6,6 +6,7 @@ namespace App\Actions\Payments;
 
 use App\Actions\Reservations\ReservationLifecycle;
 use App\Contracts\PaymentGateway;
+use App\Enums\PaymentPurpose;
 use App\Enums\PaymentStatus;
 use App\Enums\ReservationStatus;
 use App\Models\Property;
@@ -68,7 +69,10 @@ class ReconcileExpiredReservations
             return 'skipped';
         }
 
-        $payments = $reservation->payments()->orderBy('id')->get();
+        $payments = $reservation->payments()
+            ->where('payment_purpose', PaymentPurpose::InitialBooking->value)
+            ->orderBy('id')
+            ->get();
         if ($payments->contains(fn (ReservationPayment $payment): bool => $payment->isCaptured())) {
             return $this->confirmCapturedInTransaction($reservation);
         }
@@ -93,7 +97,11 @@ class ReconcileExpiredReservations
                 return 'skipped';
             }
 
-            $currentPayments = $locked->payments()->orderBy('id')->lockForUpdate()->get();
+            $currentPayments = $locked->payments()
+                ->where('payment_purpose', PaymentPurpose::InitialBooking->value)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
             if ($currentPayments->contains(fn (ReservationPayment $payment): bool => $payment->isCaptured())) {
                 $captured = $currentPayments->first(fn (ReservationPayment $payment): bool => $payment->status === PaymentStatus::Captured
                     && $payment->gateway_payment_id !== null);
@@ -122,7 +130,11 @@ class ReconcileExpiredReservations
                 return 'skipped';
             }
 
-            $captured = $locked->payments()->orderBy('id')->lockForUpdate()->get()
+            $captured = $locked->payments()
+                ->where('payment_purpose', PaymentPurpose::InitialBooking->value)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get()
                 ->first(fn (ReservationPayment $payment): bool => $payment->status === PaymentStatus::Captured
                     && $payment->gateway_payment_id !== null);
 
