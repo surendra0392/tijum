@@ -31,7 +31,7 @@ import {
 } from '@/components/ui/sheet';
 import { LAUNCH_CITIES, PUBLIC_IMAGES } from '@/data/public-content';
 import { isGenericPublicPlaceholder } from '@/lib/public-images';
-import { formatStayTime } from '@/lib/stay-timing';
+import { formatStayTime, todayIstIso } from '@/lib/stay-timing';
 import { home } from '@/routes';
 import { search } from '@/routes/public';
 import { show as propertyShow } from '@/routes/public/properties';
@@ -63,10 +63,10 @@ interface PropertyCardData {
     category?: { name: string } | null;
     locality?: string;
     gender_eligibility?: string | null;
-    starting_price_paise?: number;
-    daily_price_paise?: number;
-    weekly_price_paise?: number;
-    monthly_price_paise?: number;
+    starting_price_paise?: number | null;
+    daily_price_paise?: number | null;
+    weekly_price_paise?: number | null;
+    monthly_price_paise?: number | null;
     rating_average?: number;
     reviews_count?: number;
     cover_image_url?: string;
@@ -108,7 +108,7 @@ export default function CityLandingPage({
     const ENABLE_MAP_VIEW = false;
     const cityContent = LAUNCH_CITIES.find((item) => item.slug === city.slug);
     const cityImage = cityContent?.image ?? PUBLIC_IMAGES.heroStay;
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayIstIso();
     const defaultSearchParams = {
         city: city.id,
         check_in: today,
@@ -166,25 +166,21 @@ export default function CityLandingPage({
                 return false;
             }
 
-            // Max price filter (based on current durationBasis)
+            // Max price filter (based on current durationBasis, genuine rates only)
             if (maxPrice && !isNaN(Number(maxPrice))) {
                 const targetPaise = Number(maxPrice) * 100;
                 const currentPaise =
                     durationBasis === 'weekly'
-                        ? (p.weekly_price_paise ??
-                          (p.starting_price_paise
-                              ? p.starting_price_paise * 7
-                              : 0))
+                        ? p.weekly_price_paise
                         : durationBasis === 'monthly'
-                          ? (p.monthly_price_paise ??
-                            (p.starting_price_paise
-                                ? p.starting_price_paise * 30
-                                : 0))
-                          : (p.daily_price_paise ??
-                            p.starting_price_paise ??
-                            0);
+                          ? p.monthly_price_paise
+                          : (p.daily_price_paise ?? p.starting_price_paise);
 
-                if (currentPaise > targetPaise) {
+                if (
+                    typeof currentPaise !== 'number' ||
+                    currentPaise <= 0 ||
+                    currentPaise > targetPaise
+                ) {
                     return false;
                 }
             }
@@ -349,23 +345,40 @@ export default function CityLandingPage({
     );
 
     const cardPropertyProps = (property: PropertyCardData) => {
-        let priceAmount =
-            property.daily_price_paise ?? property.starting_price_paise;
+        let priceAmount: number | undefined;
         let rateLabel = 'Per Guest · daily';
 
         if (durationBasis === 'weekly') {
             priceAmount =
-                property.weekly_price_paise ??
-                (property.starting_price_paise
-                    ? property.starting_price_paise * 7
-                    : undefined);
+                typeof property.weekly_price_paise === 'number' &&
+                property.weekly_price_paise > 0
+                    ? property.weekly_price_paise
+                    : undefined;
             rateLabel = 'Per Guest · weekly';
         } else if (durationBasis === 'monthly') {
             priceAmount =
-                property.monthly_price_paise ??
-                (property.starting_price_paise
-                    ? property.starting_price_paise * 30
-                    : undefined);
+                typeof property.monthly_price_paise === 'number' &&
+                property.monthly_price_paise > 0
+                    ? property.monthly_price_paise
+                    : undefined;
+            rateLabel = 'Per Guest · monthly';
+        } else if (
+            typeof property.daily_price_paise === 'number' &&
+            property.daily_price_paise > 0
+        ) {
+            priceAmount = property.daily_price_paise;
+            rateLabel = 'Per Guest · daily';
+        } else if (
+            typeof property.weekly_price_paise === 'number' &&
+            property.weekly_price_paise > 0
+        ) {
+            priceAmount = property.weekly_price_paise;
+            rateLabel = 'Per Guest · weekly';
+        } else if (
+            typeof property.monthly_price_paise === 'number' &&
+            property.monthly_price_paise > 0
+        ) {
+            priceAmount = property.monthly_price_paise;
             rateLabel = 'Per Guest · monthly';
         }
 
@@ -589,7 +602,7 @@ export default function CityLandingPage({
                         id="city-guide-heading"
                         size="sm"
                         title={`A practical orientation to ${city.name}`}
-                        description="Use this city overview to understand broad locality context, then confirm the exact property address and live availability before requesting a reservation."
+                        description="Use this city overview to understand broad locality context, then confirm the exact property address and live availability before completing your booking."
                     />
 
                     <div className="grid gap-6 lg:grid-cols-12 lg:gap-8">

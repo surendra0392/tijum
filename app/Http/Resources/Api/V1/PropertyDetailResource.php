@@ -62,7 +62,10 @@ class PropertyDetailResource extends JsonResource
             $amenities = $this->currentAmenityAssignments
                 ->filter(fn (PropertyAmenity $a): bool => $a->isApprovedCurrent()
                     && $a->is_customer_visible
-                    && $a->availability->isCustomerPresentable())
+                    && $a->availability->isCustomerPresentable()
+                    && $a->amenity !== null
+                    && $a->amenity->is_active
+                    && $a->amenity->is_customer_visible)
                 ->map(fn (PropertyAmenity $a): array => [
                     'id' => $a->amenity?->id,
                     'name' => $a->amenity?->name,
@@ -117,9 +120,11 @@ class PropertyDetailResource extends JsonResource
             ? $activeApp->status->label()
             : ($this->is_verified ? 'Verified' : 'Draft');
 
+        $isOwnerRoute = $request->routeIs('api.v1.owner.*');
+
         return [
             'id' => $this->id,
-            'property_reference' => $this->property_reference,
+            'property_reference' => $this->when($isOwnerRoute, $this->property_reference),
             'name' => $this->name,
             'slug' => $this->slug,
             'description' => $this->description,
@@ -127,11 +132,11 @@ class PropertyDetailResource extends JsonResource
             'status_label' => $operationalStatusLabel,
             'verification_status' => $verificationStatus,
             'verification_status_label' => $verificationStatusLabel,
-            'contact_person_name' => $this->contact_person_name,
-            'contact_phone' => $this->contact_phone,
-            'contact_email' => $this->contact_email,
+            'contact_person_name' => $this->when($isOwnerRoute, $this->contact_person_name),
+            'contact_phone' => $this->when($isOwnerRoute, $this->contact_phone),
+            'contact_email' => $this->when($isOwnerRoute, $this->contact_email),
             'address_line_1' => $this->address_line_1,
-            'address_line_2' => $this->address_line_2,
+            'address_line_2' => $this->when($isOwnerRoute, $this->address_line_2),
             'category' => $this->category ? [
                 'id' => $this->category->id,
                 'name' => $this->category->name,

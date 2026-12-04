@@ -147,7 +147,7 @@ describe('Phase M9 Mobile Functional Completion & Architecture Reconciliation', 
             );
             const content = fs.readFileSync(customerPath, 'utf8');
 
-            assert.match(content, /getWishlist:\s*\(\)\s*=>/);
+            assert.match(content, /getWishlist:\s*\([^)]*\)\s*=>/);
             assert.match(content, /toggleWishlist:\s*\(/);
         });
 

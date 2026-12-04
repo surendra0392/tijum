@@ -149,7 +149,9 @@ function renderGenderBadge(genderEligibility?: string | null) {
     return (
         <span className="tijum-gender-badge-both inline-flex items-center gap-1 rounded-full border border-tijum-peach/80 bg-tijum-cream px-2.5 py-0.5 text-[11px] font-semibold text-tijum-plum">
             <BothGenderIcon className="size-3.5 shrink-0 text-tijum-plum" />
-            <span>{lower.includes('all') ? 'All Genders' : 'Co-Living'}</span>
+            <span>
+                {lower.includes('all') ? 'All Genders' : 'Men & Women (Separate)'}
+            </span>
         </span>
     );
 }

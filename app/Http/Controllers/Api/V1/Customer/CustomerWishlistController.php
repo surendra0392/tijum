@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\V1\Customer;
 
+use App\Enums\PropertyOperationalStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\Api\V1\PropertyCardResource;
 use App\Models\CustomerWishlist;
@@ -22,7 +23,16 @@ class CustomerWishlistController extends Controller
         $perPage = max(1, min((int) $request->input('per_page', 15), 50));
 
         $properties = $user->wishlistedProperties()
-            ->with(['city', 'category', 'roomTypes', 'media', 'ratingSummary'])
+            ->where('status', PropertyOperationalStatus::Active->value)
+            ->where('is_verified', true)
+            ->where('booking_eligible', true)
+            ->with([
+                'city',
+                'category',
+                'roomTypes' => fn ($q) => $q->where('is_active', true),
+                'media',
+                'ratingSummary',
+            ])
             ->latest('customer_wishlists.created_at')
             ->paginate($perPage);
 
@@ -46,6 +56,13 @@ class CustomerWishlistController extends Controller
 
     public function store(Request $request, Property $property): JsonResponse
     {
+        if (! $this->isWishlistEligible($property)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Property is not available to save.',
+            ], 422);
+        }
+
         /** @var User $user */
         $user = $request->user();
 
@@ -76,7 +93,14 @@ class CustomerWishlistController extends Controller
             $existing->delete();
             $wishlisted = false;
         } else {
-            CustomerWishlist::query()->create([
+            if (! $this->isWishlistEligible($property)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Property is not available to save.',
+                ], 422);
+            }
+
+            CustomerWishlist::query()->firstOrCreate([
                 'user_id' => $user->id,
                 'property_id' => $property->id,
             ]);
@@ -106,5 +130,12 @@ class CustomerWishlistController extends Controller
             'property_id' => $property->id,
             'message' => 'Property removed from wishlist.',
         ]);
+    }
+
+    private function isWishlistEligible(Property $property): bool
+    {
+        return $property->status === PropertyOperationalStatus::Active
+            && (bool) $property->is_verified
+            && (bool) $property->booking_eligible;
     }
 }

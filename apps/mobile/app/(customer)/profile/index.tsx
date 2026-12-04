@@ -85,7 +85,9 @@ export default function CustomerProfileScreen() {
                 setProfile(profileRes.data);
             }
             if (Array.isArray(wishlistRes?.data)) {
-                setWishlistCount(wishlistRes.data.length);
+                setWishlistCount(
+                    wishlistRes.meta?.total ?? wishlistRes.data.length,
+                );
             }
             if (typeof unreadRes?.data?.unread_count === 'number') {
                 setUnreadCount(unreadRes.data.unread_count);

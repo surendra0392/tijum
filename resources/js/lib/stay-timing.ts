@@ -10,3 +10,16 @@ export function formatStayTime(time?: string): string {
 
     return `${displayHour}:${minutes} ${suffix}`;
 }
+
+export function todayIstIso(): string {
+    try {
+        return new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Kolkata',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+        }).format(new Date());
+    } catch {
+        return new Date().toISOString().split('T')[0];
+    }
+}

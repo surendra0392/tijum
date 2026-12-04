@@ -565,12 +565,16 @@ export interface RefundItem {
 export interface LocationPrediction {
     id: string;
     name: string;
-    display: string;
+    type?: 'city' | 'locality' | 'landmark' | string;
+    secondary_text?: string;
+    label?: string;
+    display?: string;
     city: string;
+    city_slug?: string;
     city_name: string;
     locality: string;
-    lat: number;
-    lng: number;
+    lat: number | null;
+    lng: number | null;
     source: string;
 }
 

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+    ActivityIndicator,
     Alert,
     FlatList,
     Image,
@@ -21,6 +22,7 @@ import { PropertyCard as PropertyCardType } from '../../../src/api/types';
 import { ExceptionalState } from '../../../src/components/ExceptionalState';
 import { SkeletonCard } from '../../../src/components/Skeleton';
 import { useAuth } from '../../../src/auth/AuthContext';
+import { resolveStartingPrice } from '../../../src/utils/discovery';
 import { Colors } from '../../../src/theme/colors';
 import { BorderRadius, Shadows, Spacing } from '../../../src/theme/spacing';
 
@@ -31,6 +33,9 @@ export default function WishlistScreen() {
     const { token, authState, isLoading: authLoading, sessionEpoch } = useAuth();
     const [properties, setProperties] = useState<PropertyCardType[]>([]);
     const [loading, setLoading] = useState(false);
+    const [loadingMore, setLoadingMore] = useState(false);
+    const [currentPage, setCurrentPage] = useState(1);
+    const [lastPage, setLastPage] = useState(1);
     const [refreshing, setRefreshing] = useState(false);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
     const isGuest =
@@ -48,38 +53,62 @@ export default function WishlistScreen() {
     }, [sessionEpoch]);
 
     const loadWishlist = useCallback(
-        async (options?: { silent?: boolean }) => {
+        async (options?: { silent?: boolean; page?: number }) => {
             if (isGuest) return;
+            const page = options?.page ?? 1;
             const reqId = ++loadSeqRef.current;
             try {
-                if (!options?.silent) {
+                if (page > 1) {
+                    setLoadingMore(true);
+                } else if (!options?.silent) {
                     setLoading(true);
                 }
                 setErrorMessage(null);
-                const res = await CustomerApi.getWishlist();
+                const res = await CustomerApi.getWishlist({ page, per_page: 50 });
                 if (reqId !== loadSeqRef.current) {
                     return;
                 }
                 const list = res.data ?? [];
-                setProperties(list);
-                hasLoadedRef.current = list.length > 0;
+                setProperties((prev) => {
+                    if (page <= 1) {
+                        return list;
+                    }
+                    const seen = new Set(prev.map((item) => item.id));
+                    return [
+                        ...prev,
+                        ...list.filter((item) => !seen.has(item.id)),
+                    ];
+                });
+                setCurrentPage(res.meta?.current_page ?? page);
+                setLastPage(res.meta?.last_page ?? page);
+                hasLoadedRef.current = list.length > 0 || page > 1;
             } catch (loadError: unknown) {
                 if (reqId !== loadSeqRef.current) {
                     return;
                 }
-                setErrorMessage(
-                    loadError instanceof Error
-                        ? loadError.message
-                        : 'Unable to load your wishlist. Please try again.',
-                );
+                if (page <= 1) {
+                    setErrorMessage(
+                        loadError instanceof Error
+                            ? loadError.message
+                            : 'Unable to load your wishlist. Please try again.',
+                    );
+                }
             } finally {
                 if (reqId === loadSeqRef.current) {
                     setLoading(false);
+                    setLoadingMore(false);
                 }
             }
         },
         [isGuest],
     );
+
+    const loadMoreWishlist = () => {
+        if (loading || loadingMore || refreshing || currentPage >= lastPage) {
+            return;
+        }
+        void loadWishlist({ silent: true, page: currentPage + 1 });
+    };
 
     useEffect(() => {
         if (!isGuest && isFocused) {
@@ -111,10 +140,7 @@ export default function WishlistScreen() {
     };
 
     const renderGridItem = ({ item }: { item: PropertyCardType }) => {
-        const rawPrice =
-            item.starting_price_monthly_paise !== null
-                ? item.starting_price_monthly_paise / 100
-                : null;
+        const startingPrice = resolveStartingPrice(item);
         const hasReviews = item.rating_average > 0 && item.reviews_count > 0;
         const photo = item.cover_image_url;
 
@@ -160,10 +186,12 @@ export default function WishlistScreen() {
                             </View>
                         ) : null}
 
-                        {rawPrice !== null ? (
+                        {startingPrice ? (
                             <Text style={styles.cardPrice}>
-                                ₹{rawPrice.toLocaleString('en-IN')}{' '}
-                                <Text style={styles.perMonthText}>/ month</Text>
+                                {startingPrice.formatted}{' '}
+                                <Text style={styles.perMonthText}>
+                                    / {startingPrice.unit}
+                                </Text>
                             </Text>
                         ) : (
                             <Text style={styles.priceUnavailable}>
@@ -286,6 +314,18 @@ export default function WishlistScreen() {
                     ]}
                     columnWrapperStyle={
                         properties.length > 0 ? styles.columnWrapper : undefined
+                    }
+                    onEndReached={loadMoreWishlist}
+                    onEndReachedThreshold={0.35}
+                    ListFooterComponent={
+                        loadingMore ? (
+                            <View style={{ paddingVertical: Spacing.md }}>
+                                <ActivityIndicator
+                                    size="small"
+                                    color={Colors.deepPlum}
+                                />
+                            </View>
+                        ) : null
                     }
                     refreshControl={
                         <RefreshControl

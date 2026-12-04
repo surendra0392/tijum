@@ -671,6 +671,7 @@ export default function CreateReservationScreen() {
                                     </Text>
                                     <Badge
                                         label={
+                                            room.sharing_label ||
                                             room.sharing_type ||
                                             room.accommodation_mode
                                         }
@@ -1153,7 +1154,7 @@ export default function CreateReservationScreen() {
                         testID="booking-submit-button"
                         title={
                             authState === 'customer_authenticated'
-                                ? 'Request Reservation'
+                                ? 'Reserve & Pay'
                                 : 'Sign In to Book'
                         }
                         loading={submitting}

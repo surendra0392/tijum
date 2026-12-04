@@ -9,6 +9,10 @@ import {
 } from 'lucide-react-native';
 import { PropertyCard as PropertyCardType } from '../api/types';
 import { resolveApiOrigin } from '../api/client';
+import {
+    formatPropertyDistance,
+    resolveStartingPrice,
+} from '../utils/discovery';
 import { Colors } from '../theme/colors';
 import { BorderRadius, Shadows, Spacing } from '../theme/spacing';
 import { Typography } from '../theme/typography';
@@ -35,12 +39,8 @@ export function PropertyCard({
         ? isWishlisted
         : localWishlisted;
 
-    const formattedPrice =
-        property.starting_price_monthly_paise !== null
-            ? `₹${Math.round(
-                  property.starting_price_monthly_paise / 100,
-              ).toLocaleString('en-IN')}`
-            : null;
+    const startingPrice = resolveStartingPrice(property);
+    const distanceText = formatPropertyDistance(property);
 
     const baseUrl = resolveApiOrigin();
 
@@ -114,9 +114,7 @@ export function PropertyCard({
                                 {property.locality ||
                                     property.city?.name ||
                                     'Location not provided'}
-                                {property.distance_km
-                                    ? ` • ${property.distance_km} km`
-                                    : ''}
+                                {distanceText ? ` • ${distanceText}` : ''}
                             </Text>
                         </View>
                     </View>
@@ -144,10 +142,13 @@ export function PropertyCard({
 
                     <View style={styles.footer}>
                         <View>
-                            {formattedPrice ? (
+                            {startingPrice ? (
                                 <Text style={styles.price}>
-                                    {formattedPrice}
-                                    <Text style={styles.priceUnit}> / month</Text>
+                                    {startingPrice.formatted}
+                                    <Text style={styles.priceUnit}>
+                                        {' '}
+                                        / {startingPrice.unit}
+                                    </Text>
                                 </Text>
                             ) : (
                                 <Text style={styles.priceUnavailable}>
@@ -156,9 +157,13 @@ export function PropertyCard({
                             )}
                         </View>
 
-                        <View style={styles.bookNowButton}>
-                            <Text style={styles.bookNowButtonText}>Book Now</Text>
-                        </View>
+                        {property.booking_eligible !== false ? (
+                            <View style={styles.bookNowButton}>
+                                <Text style={styles.bookNowButtonText}>
+                                    Book Now
+                                </Text>
+                            </View>
+                        ) : null}
                     </View>
                 </View>
             </TouchableOpacity>

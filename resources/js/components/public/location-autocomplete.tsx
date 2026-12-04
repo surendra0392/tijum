@@ -44,6 +44,7 @@ type ReverseGeocodeResponse = {
         city?: string;
         city_slug?: string;
         formatted_address?: string;
+        location_available?: boolean;
         lat?: number;
         lng?: number;
     };
@@ -179,7 +180,7 @@ export function LocationAutocomplete({
     }, [localMatches, remoteSuggestions, value]);
 
     const fetchSuggestions = useCallback(async (query: string) => {
-        const cleanQuery = query.trim();
+        const cleanQuery = query.trim().slice(0, 120);
 
         if (cleanQuery.length < 2) {
             requestRef.current?.abort();
@@ -273,7 +274,21 @@ export function LocationAutocomplete({
                 return;
             }
 
-            const city = data.city_slug || 'hyderabad';
+            if (data.location_available === false || !data.city_slug) {
+                try {
+                    sessionStorage.removeItem(AUTO_LOCATION_STORAGE_KEY);
+                } catch {
+                    // Ignore storage removal errors
+                }
+                if (!automatic) {
+                    toast.error(
+                        "Your current location is outside TIJUM's active launch cities. Please choose a city manually.",
+                    );
+                }
+                return;
+            }
+
+            const city = data.city_slug;
             const locality = data.locality || '';
             const address =
                 data.formatted_address ||
@@ -407,6 +422,8 @@ export function LocationAutocomplete({
                 };
                 if (
                     cached?.data &&
+                    cached.data.location_available !== false &&
+                    Boolean(cached.data.city_slug) &&
                     typeof cached.latitude === 'number' &&
                     typeof cached.longitude === 'number'
                 ) {

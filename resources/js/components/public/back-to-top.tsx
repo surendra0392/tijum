@@ -56,7 +56,7 @@ export function BackToTop() {
             onClick={scrollToTop}
             aria-label="Back to top"
             className={cn(
-                'group fixed right-6 bottom-6 z-40 flex cursor-pointer items-center gap-2 rounded-full border border-tijum-peach/40 bg-tijum-plum/95 px-3 py-2.5 font-heading text-xs font-bold text-tijum-cream shadow-tijum-soft backdrop-blur-md transition-all duration-300 ease-out focus-visible:ring-2 focus-visible:ring-tijum-coral focus-visible:outline-none sm:right-8 sm:bottom-8 sm:px-4 sm:py-3',
+                'group fixed right-4 bottom-24 z-40 flex cursor-pointer items-center gap-2 rounded-full border border-tijum-peach/40 bg-tijum-plum/95 px-3 py-2.5 font-heading text-xs font-bold text-tijum-cream shadow-tijum-soft backdrop-blur-md transition-all duration-300 ease-out focus-visible:ring-2 focus-visible:ring-tijum-coral focus-visible:outline-none sm:right-8 sm:bottom-8 sm:px-4 sm:py-3',
                 'hover:-translate-y-1 hover:border-tijum-coral hover:bg-tijum-coral hover:text-tijum-plum hover:shadow-tijum-card',
                 visible
                     ? 'pointer-events-auto translate-y-0 scale-100 opacity-100'

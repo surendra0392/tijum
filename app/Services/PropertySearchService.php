@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Enums\PropertyAvailabilityBlockStatus;
+use App\Enums\PropertyOperationalStatus;
 use App\Enums\PropertyRoomStatus;
 use App\Models\Amenity;
 use App\Models\City;
@@ -330,9 +331,13 @@ class PropertySearchService
         }
 
         if ($locality !== '' && $cityModel !== null) {
+            $escapedLocality = addcslashes($locality, '\\%_');
             $matchedProp = Property::query()
                 ->where('city_id', $cityModel->id)
-                ->where('locality', 'like', '%'.$locality.'%')
+                ->where('status', PropertyOperationalStatus::Active->value)
+                ->where('is_verified', true)
+                ->where('booking_eligible', true)
+                ->where('locality', 'like', '%'.$escapedLocality.'%')
                 ->whereNotNull('latitude')
                 ->whereNotNull('longitude')
                 ->first(['latitude', 'longitude']);

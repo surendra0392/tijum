@@ -13,6 +13,7 @@ use App\Enums\PropertyAvailabilityBlockStatus;
 use App\Enums\PropertyGenderPolicy;
 use App\Enums\PropertyOperationalStatus;
 use App\Enums\PropertyRoomStatus;
+use App\Enums\PropertyRoomTypeMode;
 use App\Enums\ReviewResponseStatus;
 use App\Enums\ReviewStatus;
 use App\Http\Controllers\Api\V1\ApiController;
@@ -104,9 +105,10 @@ class PublicPropertyController extends ApiController
         // Only hard-filter by locality text if neither city nor reference coordinates exist
         // so nearby properties in the same city/radius are preserved and scored by distance.
         if ($searchedLocality !== null && $searchedLocality !== '' && ! $request->filled('city') && $refCoords === null) {
-            $query->where(function ($q) use ($searchedLocality): void {
-                $q->where('locality', 'like', "%{$searchedLocality}%")
-                    ->orWhere('name', 'like', "%{$searchedLocality}%");
+            $escapedLocality = addcslashes($searchedLocality, '\\%_');
+            $query->where(function ($q) use ($escapedLocality): void {
+                $q->where('locality', 'like', "%{$escapedLocality}%")
+                    ->orWhere('name', 'like', "%{$escapedLocality}%");
             });
         }
 
@@ -121,7 +123,7 @@ class PublicPropertyController extends ApiController
 
         $stayFilterCheckIn = null;
         $stayFilterCheckOut = null;
-        $requestedQuantity = max(1, (int) ($request->query('quantity') ?? $request->query('guests') ?? $request->query('guest_count') ?? 1));
+        $requestedQuantity = min(max(1, (int) ($request->query('quantity') ?? $request->query('guests') ?? $request->query('guest_count') ?? 1)), 20);
 
         if ($hasCheckInParam || $hasCheckOutParam || $isCheckInProvided || $isCheckOutProvided) {
             if (! $isCheckInProvided || ! $isCheckOutProvided) {
@@ -216,11 +218,23 @@ class PublicPropertyController extends ApiController
 
         $amenityIds = array_values(array_filter(array_map('intval', $this->parseCsvOrArray($request->query('amenities'))), static fn (int $v): bool => $v > 0));
         foreach ($amenityIds as $amenityId) {
-            $query->whereHas('currentAmenityAssignments', static function ($q) use ($amenityId): void {
-                $q->where('amenity_id', $amenityId)
-                    ->where('status', AmenityVerificationStatus::Approved->value)
-                    ->where('is_customer_visible', true)
-                    ->where('availability', '!=', AmenityAvailability::NotAvailable->value);
+            $query->where(function ($aq) use ($amenityId): void {
+                $aq->whereHas('currentAmenityAssignments', static function ($q) use ($amenityId): void {
+                    $q->where('amenity_id', $amenityId)
+                        ->where('status', AmenityVerificationStatus::Approved->value)
+                        ->where('is_customer_visible', true)
+                        ->where('availability', '!=', AmenityAvailability::NotAvailable->value)
+                        ->whereHas('amenity', static fn ($inner) => $inner->where('is_active', true)->where('is_customer_visible', true));
+                })->orWhereHas('roomTypes', static function ($rt) use ($amenityId): void {
+                    $rt->where('is_active', true)
+                        ->whereHas('currentAmenityAssignments', static function ($q) use ($amenityId): void {
+                            $q->where('amenity_id', $amenityId)
+                                ->where('status', AmenityVerificationStatus::Approved->value)
+                                ->where('is_customer_visible', true)
+                                ->where('availability', '!=', AmenityAvailability::NotAvailable->value)
+                                ->whereHas('amenity', static fn ($inner) => $inner->where('is_active', true)->where('is_customer_visible', true));
+                        });
+                });
             });
         }
 
@@ -245,14 +259,31 @@ class PublicPropertyController extends ApiController
             default => null,
         };
         $sharingCapacities = array_values(array_filter(array_map('intval', $this->parseCsvOrArray($request->query('sharing_capacity'))), static fn (int $value): bool => $value > 0));
+        $wantsPrivate = in_array(1, $sharingCapacities, true);
+        $sharedCapacities = array_values(array_filter($sharingCapacities, static fn (int $value): bool => $value > 1));
 
-        $applyRoomFilters = static function ($rooms) use ($request, $airConditioned, $genderPolicy, $sharingCapacities): void {
+        $applyRoomFilters = static function ($rooms) use ($request, $airConditioned, $genderPolicy, $sharingCapacities, $wantsPrivate, $sharedCapacities): void {
             $rooms->where('is_active', true)
                 ->whereRelation('rooms', 'operational_status', PropertyRoomStatus::Active)
                 ->when($airConditioned !== null, fn ($query) => $query->where('is_air_conditioned', $airConditioned))
                 ->when($request->boolean('early_check_in'), fn ($query) => $query->where('early_check_in_enabled', true))
                 ->when($genderPolicy !== null, fn ($query) => $query->where('gender_policy', $genderPolicy))
-                ->when($sharingCapacities !== [], fn ($query) => $query->whereIn('sharing_capacity', $sharingCapacities))
+                ->when($sharingCapacities !== [], function ($query) use ($wantsPrivate, $sharedCapacities): void {
+                    $query->where(function ($sq) use ($wantsPrivate, $sharedCapacities): void {
+                        if ($wantsPrivate) {
+                            $sq->orWhere(function ($pq): void {
+                                $pq->where('accommodation_mode', PropertyRoomTypeMode::Private->value)
+                                    ->orWhere('sharing_capacity', 1);
+                            });
+                        }
+                        if ($sharedCapacities !== []) {
+                            $sq->orWhere(function ($shq) use ($sharedCapacities): void {
+                                $shq->where('accommodation_mode', PropertyRoomTypeMode::Shared->value)
+                                    ->whereIn('sharing_capacity', $sharedCapacities);
+                            });
+                        }
+                    });
+                })
                 ->when($request->filled('min_price'), fn ($query) => $query->where('monthly_rate_minor', '>=', $request->integer('min_price')))
                 ->when($request->filled('max_price'), fn ($query) => $query->where('monthly_rate_minor', '<=', $request->integer('max_price')));
         };

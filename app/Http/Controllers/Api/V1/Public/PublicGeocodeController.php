@@ -43,10 +43,18 @@ class PublicGeocodeController extends ApiController
             return $this->success($this->unavailableResponse($lat, $lng));
         }
 
-        // Cache 4 decimal places (~11 meters) for 24 hours to reduce external API requests
+        // Cache 4 decimal places (~11 meters) for 24 hours only when geocoding succeeds.
         $cacheKey = sprintf('geocode:reverse:v2:%.4f:%.4f', $lat, $lng);
 
-        $result = Cache::remember($cacheKey, 86400, fn (): array => $this->performReverseGeocode($lat, $lng));
+        $cached = Cache::get($cacheKey);
+        if (is_array($cached) && ($cached['location_available'] ?? false) === true) {
+            return $this->success($cached);
+        }
+
+        $result = $this->performReverseGeocode($lat, $lng);
+        if (($result['location_available'] ?? false) === true) {
+            Cache::put($cacheKey, $result, 86400);
+        }
 
         return $this->success($result);
     }
@@ -89,8 +97,7 @@ class PublicGeocodeController extends ApiController
     {
         $apiKey = (string) config('services.google.maps_api_key');
         if ($apiKey === '') {
-            $setting = PlatformSetting::query()->where('key', 'integrations.google_maps_api_key')->value('value');
-            $apiKey = is_array($setting) ? (string) ($setting['v'] ?? '') : (string) $setting;
+            $apiKey = (string) (PlatformSetting::get('integrations.google_maps_api_key') ?? '');
         }
 
         if ($apiKey === '') {

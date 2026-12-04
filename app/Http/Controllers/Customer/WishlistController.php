@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Customer;
 
+use App\Enums\PropertyOperationalStatus;
 use App\Http\Controllers\Controller;
 use App\Models\CustomerWishlist;
 use App\Models\Property;
@@ -27,6 +28,9 @@ class WishlistController extends Controller
         $user = $request->user();
 
         $properties = $user->wishlistedProperties()
+            ->where('status', PropertyOperationalStatus::Active->value)
+            ->where('is_verified', true)
+            ->where('booking_eligible', true)
             ->with([
                 'city',
                 'category',
@@ -53,6 +57,17 @@ class WishlistController extends Controller
 
     public function store(Request $request, Property $property): JsonResponse|RedirectResponse
     {
+        if (! $this->isWishlistEligible($property)) {
+            if ($request->wantsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Property is not available to save.',
+                ], 422);
+            }
+
+            return back()->with('error', 'Property is not available to save.');
+        }
+
         /** @var User $user */
         $user = $request->user();
 
@@ -110,7 +125,18 @@ class WishlistController extends Controller
             $wishlisted = false;
             $message = 'Property removed from wishlist.';
         } else {
-            CustomerWishlist::query()->create([
+            if (! $this->isWishlistEligible($property)) {
+                if ($request->wantsJson()) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Property is not available to save.',
+                    ], 422);
+                }
+
+                return back()->with('error', 'Property is not available to save.');
+            }
+
+            CustomerWishlist::query()->firstOrCreate([
                 'user_id' => $user->id,
                 'property_id' => $property->id,
             ]);
@@ -128,5 +154,12 @@ class WishlistController extends Controller
         }
 
         return back()->with('status', $message);
+    }
+
+    private function isWishlistEligible(Property $property): bool
+    {
+        return $property->status === PropertyOperationalStatus::Active
+            && (bool) $property->is_verified
+            && (bool) $property->booking_eligible;
     }
 }

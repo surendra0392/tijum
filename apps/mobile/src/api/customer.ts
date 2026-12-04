@@ -247,8 +247,8 @@ export const CustomerApi = {
         ),
 
     // Wishlist
-    getWishlist: () =>
-        ApiClient.get<ApiResponse<PropertyCard[]>>('customer/wishlist'),
+    getWishlist: (params?: { page?: number; per_page?: number }) =>
+        ApiClient.get<ApiResponse<PropertyCard[]>>('customer/wishlist', params),
     addToWishlist: (propertyId: number) =>
         ApiClient.post<ApiResponse<any>>(`customer/wishlist/${propertyId}`),
     removeFromWishlist: (propertyId: number) =>

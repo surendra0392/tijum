@@ -107,6 +107,12 @@ const AC_OPTIONS = [
     { v: 'non_ac', l: 'Non-AC' },
 ] as const;
 
+const MEAL_OPTIONS = [
+    { v: 'breakfast', l: 'Breakfast' },
+    { v: 'lunch', l: 'Lunch' },
+    { v: 'dinner', l: 'Dinner' },
+] as const;
+
 export default function SearchPage(props: SearchPageProps) {
     const {
         filters,
@@ -119,6 +125,7 @@ export default function SearchPage(props: SearchPageProps) {
         cities,
         locations,
         categories,
+        amenities: availableAmenities,
         timing,
         durations,
         seo,
@@ -166,6 +173,12 @@ export default function SearchPage(props: SearchPageProps) {
         filters.sharing_capacity ?? [],
     );
     const [ac, setAc] = useState<string[]>(filters.ac ?? []);
+    const [foodMeals, setFoodMeals] = useState<string[]>(
+        filters.food_meals ?? [],
+    );
+    const [selectedAmenities, setSelectedAmenities] = useState<number[]>(
+        filters.amenities ?? [],
+    );
     const [minPrice, setMinPrice] = useState(
         minorToRupeesInput(filters.min_price),
     );
@@ -327,6 +340,10 @@ export default function SearchPage(props: SearchPageProps) {
             gender_preference: genderPref || 'all',
             sharing_capacity: sharing.length ? sharing : undefined,
             ac: ac.length ? ac : undefined,
+            food_meals: foodMeals.length ? foodMeals : undefined,
+            amenities: selectedAmenities.length
+                ? selectedAmenities
+                : undefined,
             min_price:
                 minPrice !== '' ? rupeesInputToMinor(minPrice) : undefined,
             max_price:
@@ -407,6 +424,10 @@ export default function SearchPage(props: SearchPageProps) {
                     genderPref !== 'all' ? genderPref : undefined,
                 sharing_capacity: sharing.length ? sharing : undefined,
                 ac: ac.length ? ac : undefined,
+                food_meals: foodMeals.length ? foodMeals : undefined,
+                amenities: selectedAmenities.length
+                    ? selectedAmenities
+                    : undefined,
                 min_price:
                     minPrice !== '' ? rupeesInputToMinor(minPrice) : undefined,
                 max_price:
@@ -447,7 +468,7 @@ export default function SearchPage(props: SearchPageProps) {
     };
 
     const handleDurationChange = (newType: string) => {
-        if (newType === activeDuration) return;
+        if (!city || newType === activeDuration) return;
         setActiveDuration(newType);
         navigateWithPartialReload({
             duration_type: newType,
@@ -457,10 +478,14 @@ export default function SearchPage(props: SearchPageProps) {
 
     const clearFilters = () => {
         setSkipAutoLocate(true);
+        setLocality('');
+        setSearchLocationLabel('');
         setSelectedCategories([]);
         setGenderPref('all');
         setSharing([]);
         setAc([]);
+        setFoodMeals([]);
+        setSelectedAmenities([]);
         setMinPrice('');
         setMaxPrice('');
         setMinRating('');
@@ -472,7 +497,6 @@ export default function SearchPage(props: SearchPageProps) {
             city
                 ? {
                       city,
-                      locality: locality || undefined,
                       check_in: checkIn || undefined,
                       duration_type: durationType,
                       duration_count: Number(durationCount || 1),
@@ -494,6 +518,8 @@ export default function SearchPage(props: SearchPageProps) {
         (genderPref !== 'all' ? 1 : 0) +
         sharing.length +
         ac.length +
+        foodMeals.length +
+        selectedAmenities.length +
         (minPrice !== '' || maxPrice !== '' ? 1 : 0) +
         (minRating !== '' ? 1 : 0) +
         (earlyCheckIn ? 1 : 0);
@@ -570,6 +596,41 @@ export default function SearchPage(props: SearchPageProps) {
                 });
             },
         });
+    }
+
+    for (const mealVal of filters.food_meals ?? []) {
+        const label =
+            MEAL_OPTIONS.find((m) => m.v === mealVal)?.l ?? mealVal;
+        activeChips.push({
+            key: `meal-${mealVal}`,
+            label,
+            onRemove: () => {
+                const next = foodMeals.filter((x) => x !== mealVal);
+                setFoodMeals(next);
+                navigateWithPartialReload({
+                    food_meals: next.length ? next : undefined,
+                });
+            },
+        });
+    }
+
+    for (const amenityId of filters.amenities ?? []) {
+        const found = availableAmenities.find((a) => a.id === amenityId);
+        if (found) {
+            activeChips.push({
+                key: `amenity-${amenityId}`,
+                label: found.name,
+                onRemove: () => {
+                    const next = selectedAmenities.filter(
+                        (x) => x !== amenityId,
+                    );
+                    setSelectedAmenities(next);
+                    navigateWithPartialReload({
+                        amenities: next.length ? next : undefined,
+                    });
+                },
+            });
+        }
     }
 
     if (filters.min_price != null || filters.max_price != null) {
@@ -762,6 +823,35 @@ export default function SearchPage(props: SearchPageProps) {
                     </div>
                 </div>
 
+                {/* Meal Inclusions */}
+                <div className="space-y-2.5 py-4">
+                    <p className="font-heading text-xs font-semibold tracking-wide text-tijum-plum-muted uppercase">
+                        Meal inclusions
+                    </p>
+                    <div className="grid grid-cols-3 gap-1.5">
+                        {MEAL_OPTIONS.map((m) => {
+                            const active = foodMeals.includes(m.v);
+                            return (
+                                <button
+                                    key={m.v}
+                                    type="button"
+                                    aria-pressed={active}
+                                    onClick={() =>
+                                        setFoodMeals((s) => toggleIn(s, m.v))
+                                    }
+                                    className={`cursor-pointer rounded-xl border px-2 py-2 text-center font-heading text-xs font-semibold transition-all ${
+                                        active
+                                            ? 'border-tijum-plum bg-tijum-plum text-tijum-cream shadow-2xs'
+                                            : 'border-tijum-surface bg-tijum-cream/40 text-tijum-plum hover:border-tijum-peach hover:bg-tijum-cream'
+                                    }`}
+                                >
+                                    {m.l}
+                                </button>
+                            );
+                        })}
+                    </div>
+                </div>
+
                 {/* Price Range */}
                 <div className="space-y-2.5 py-4">
                     <p className="font-heading text-xs font-semibold tracking-wide text-tijum-plum-muted uppercase">
@@ -770,7 +860,11 @@ export default function SearchPage(props: SearchPageProps) {
                     <div className="grid grid-cols-2 gap-2.5">
                         <div className="space-y-1">
                             <Label
-                                htmlFor="min_price"
+                                htmlFor={
+                                    inSheet
+                                        ? 'min_price_mobile'
+                                        : 'min_price_desktop'
+                                }
                                 className="text-[11px] font-medium text-tijum-lavender"
                             >
                                 Min
@@ -783,7 +877,11 @@ export default function SearchPage(props: SearchPageProps) {
                                     ₹
                                 </span>
                                 <Input
-                                    id="min_price"
+                                    id={
+                                        inSheet
+                                            ? 'min_price_mobile'
+                                            : 'min_price_desktop'
+                                    }
                                     type="number"
                                     min={0}
                                     step="1"
@@ -798,7 +896,11 @@ export default function SearchPage(props: SearchPageProps) {
                         </div>
                         <div className="space-y-1">
                             <Label
-                                htmlFor="max_price"
+                                htmlFor={
+                                    inSheet
+                                        ? 'max_price_mobile'
+                                        : 'max_price_desktop'
+                                }
                                 className="text-[11px] font-medium text-tijum-lavender"
                             >
                                 Max
@@ -811,7 +913,11 @@ export default function SearchPage(props: SearchPageProps) {
                                     ₹
                                 </span>
                                 <Input
-                                    id="max_price"
+                                    id={
+                                        inSheet
+                                            ? 'max_price_mobile'
+                                            : 'max_price_desktop'
+                                    }
                                     type="number"
                                     min={0}
                                     step="1"
@@ -877,6 +983,41 @@ export default function SearchPage(props: SearchPageProps) {
                         })}
                     </div>
                 </div>
+
+                {/* Amenities */}
+                {availableAmenities.length > 0 && (
+                    <div className="space-y-2.5 py-4">
+                        <p className="font-heading text-xs font-semibold tracking-wide text-tijum-plum-muted uppercase">
+                            Amenities
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                            {availableAmenities.slice(0, 12).map((amenity) => {
+                                const active = selectedAmenities.includes(
+                                    amenity.id,
+                                );
+                                return (
+                                    <button
+                                        key={amenity.id}
+                                        type="button"
+                                        aria-pressed={active}
+                                        onClick={() =>
+                                            setSelectedAmenities((s) =>
+                                                toggleIn(s, amenity.id),
+                                            )
+                                        }
+                                        className={`cursor-pointer rounded-xl border px-2.5 py-1.5 font-heading text-xs font-semibold transition-all ${
+                                            active
+                                                ? 'border-tijum-plum bg-tijum-plum text-tijum-cream shadow-2xs'
+                                                : 'border-tijum-surface bg-tijum-cream/40 text-tijum-plum hover:border-tijum-peach hover:bg-tijum-cream'
+                                        }`}
+                                    >
+                                        {amenity.name}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </div>
+                )}
 
                 {/* Early Check-in */}
                 <div className="py-4">
@@ -1218,6 +1359,11 @@ export default function SearchPage(props: SearchPageProps) {
                                         <div
                                             role="group"
                                             aria-label="Rate basis"
+                                            title={
+                                                !city
+                                                    ? 'Select a city to switch stay duration'
+                                                    : undefined
+                                            }
                                             className="flex items-center rounded-xl border border-tijum-surface/80 bg-tijum-cream/55 p-0.5"
                                         >
                                             {[
@@ -1237,6 +1383,7 @@ export default function SearchPage(props: SearchPageProps) {
                                                 <button
                                                     key={d.value}
                                                     type="button"
+                                                    disabled={!city}
                                                     onClick={(e) => {
                                                         e.preventDefault();
                                                         e.stopPropagation();
@@ -1244,11 +1391,13 @@ export default function SearchPage(props: SearchPageProps) {
                                                             d.value,
                                                         );
                                                     }}
-                                                    className={`cursor-pointer rounded-lg px-2.5 py-1.5 font-heading text-xs font-semibold transition-colors ${
-                                                        activeDuration ===
-                                                        d.value
-                                                            ? 'bg-tijum-plum text-tijum-cream shadow-2xs'
-                                                            : 'text-tijum-lavender hover:text-tijum-plum'
+                                                    className={`rounded-lg px-2.5 py-1.5 font-heading text-xs font-semibold transition-colors ${
+                                                        !city
+                                                            ? 'cursor-not-allowed text-tijum-lavender/50'
+                                                            : activeDuration ===
+                                                                d.value
+                                                              ? 'cursor-pointer bg-tijum-plum text-tijum-cream shadow-2xs'
+                                                              : 'cursor-pointer text-tijum-lavender hover:text-tijum-plum'
                                                     }`}
                                                 >
                                                     {d.label}

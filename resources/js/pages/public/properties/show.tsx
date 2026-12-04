@@ -32,7 +32,7 @@ import { StarRating } from '@/components/reviews/star-rating';
 import { ResponsiveContainer } from '@/components/shared/responsive-container';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { formatStayTime } from '@/lib/stay-timing';
+import { formatStayTime, todayIstIso } from '@/lib/stay-timing';
 import {
     isWishlisted,
     subscribeToWishlist,
@@ -97,10 +97,7 @@ export default function PropertyDetailPage({
         });
     }, [isAuthenticated, property.id, serverWishlisted]);
 
-    const todayIso = useMemo(
-        () => new Date().toISOString().slice(0, 10),
-        [],
-    );
+    const todayIso = useMemo(() => todayIstIso(), []);
     const effectiveCheckIn = checkIn || property.search_context.check_in;
     const safeDurationCount = Math.max(1, Number(durationCount || 1));
     const safeGuests = Math.max(1, Number(guests || 1));

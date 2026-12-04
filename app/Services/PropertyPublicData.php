@@ -279,8 +279,10 @@ class PropertyPublicData
                     && $m->public_optimized_path !== null
                     && $m->public_thumbnail_path !== null;
             })
-            ->sortByDesc('is_cover')
-            ->sortBy('sort_order')
+            ->sortBy([
+                ['is_cover', 'desc'],
+                ['sort_order', 'asc'],
+            ])
             ->values()
             ->map(static function (PropertyMedia $m) use ($roomTypesById): array {
                 $roomTypeName = $m->relationLoaded('roomType')

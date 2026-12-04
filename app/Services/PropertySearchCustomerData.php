@@ -19,10 +19,14 @@ use App\Models\PropertyRoom;
 use App\Models\PropertyRoomType;
 use App\Models\PropertyRoomTypeAmenity;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Collection;
 
 /** @phpstan-import-type SearchInventory from ReservationAvailabilityService */
 class PropertySearchCustomerData
 {
+    /** @var array<string, Collection<int, Amenity>> */
+    private array $amenityScopeCache = [];
+
     public function __construct(
         private readonly PropertySearchEligibility $eligibility,
         private readonly StayTimingPolicy $timing,
@@ -161,8 +165,17 @@ class PropertySearchCustomerData
         $ac = is_array($filters['ac'] ?? null) ? $filters['ac'] : [];
         $early = (bool) ($filters['early_check_in'] ?? false);
         $amenityIds = array_values(array_unique(array_map('intval', is_array($filters['amenities'] ?? null) ? $filters['amenities'] : [])));
+        sort($amenityIds);
 
-        $amenities = $amenityIds !== [] ? Amenity::query()->whereIn('id', $amenityIds)->get(['id', 'applicability_scope'])->keyBy('id') : collect();
+        if ($amenityIds !== []) {
+            $cacheKey = implode(',', $amenityIds);
+            $amenities = $this->amenityScopeCache[$cacheKey] ??= Amenity::query()
+                ->whereIn('id', $amenityIds)
+                ->get(['id', 'applicability_scope'])
+                ->keyBy('id');
+        } else {
+            $amenities = collect();
+        }
         $propertyAmenityIds = $amenities->filter(static fn (Amenity $a): bool => $a->applicability_scope->appliesToProperty())->keys()->map(static fn ($v): int => (int) $v)->all();
         $roomTypeAmenityIds = $amenities->filter(static fn (Amenity $a): bool => $a->applicability_scope->appliesToRoomType())->keys()->map(static fn ($v): int => (int) $v)->all();
 
@@ -371,8 +384,10 @@ class PropertySearchCustomerData
                     && $m->property_room_type_id === null
                     && $m->property_room_id === null;
             })
-            ->sortByDesc('is_cover')
-            ->sortBy('sort_order')
+            ->sortBy([
+                ['is_cover', 'desc'],
+                ['sort_order', 'asc'],
+            ])
             ->values()
             ->map(static fn (PropertyMedia $m): array => [
                 'url' => $m->publicOptimizedUrl(),

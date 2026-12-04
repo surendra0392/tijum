@@ -39,6 +39,7 @@ import {
 import { PublicApi } from '../../../src/api/public';
 import { CustomerApi } from '../../../src/api/customer';
 import { useAuth } from '../../../src/auth/AuthContext';
+import { validateStayDates } from '../../../src/utils/discovery';
 import { PropertyCard as PropertyCardType } from '../../../src/api/types';
 import {
     CanonicalCategorySlug,
@@ -156,6 +157,7 @@ export default function ExploreScreen() {
     const [draftCheckOutDate, setDraftCheckOutDate] = useState('');
 
     const [advancedModalVisible, setAdvancedModalVisible] = useState(false);
+    const [dateError, setDateError] = useState<string | null>(null);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
     const [errorStatus, setErrorStatus] = useState<number | null>(null);
     const [wishlistedIds, setWishlistedIds] = useState<Set<number>>(new Set());
@@ -253,6 +255,7 @@ export default function ExploreScreen() {
         setDraftMaxPrice(maxPrice);
         setDraftCheckInDate(checkInDate);
         setDraftCheckOutDate(checkOutDate);
+        setDateError(null);
         setAdvancedModalVisible(true);
     };
 
@@ -266,6 +269,7 @@ export default function ExploreScreen() {
         setDraftMaxPrice('');
         setDraftCheckInDate('');
         setDraftCheckOutDate('');
+        setDateError(null);
     };
 
     const resetAdvancedFilters = () => {
@@ -279,6 +283,53 @@ export default function ExploreScreen() {
         setCheckInDate('');
         setCheckOutDate('');
         resetDraftFilters();
+    };
+
+    const resetAllFilters = (closeModal: boolean = false) => {
+        const hasDependencyFilter =
+            selectedCity !== 'All' ||
+            selectedCategory !== 'all' ||
+            filterAc ||
+            selectedGender !== 'all' ||
+            filterBreakfast ||
+            filterLunch ||
+            filterDinner ||
+            selectedSharing !== null ||
+            minPrice !== '' ||
+            maxPrice !== '' ||
+            checkInDate !== '' ||
+            checkOutDate !== '';
+
+        const hadSearchOnly = !hasDependencyFilter && searchQuery.trim() !== '';
+
+        setSelectedCategory('all');
+        setSelectedCity('All');
+        setSearchQuery('');
+        searchQueryRef.current = '';
+        setFilterAc(false);
+        setSelectedGender('all');
+        resetAdvancedFilters();
+        if (closeModal) {
+            setAdvancedModalVisible(false);
+        }
+
+        if (hadSearchOnly || (!hasDependencyFilter && errorStatus !== null)) {
+            void fetchProperties(1, false, {
+                city: 'All',
+                category: 'all',
+                searchQuery: '',
+                filterAc: false,
+                gender: 'all',
+                breakfast: false,
+                lunch: false,
+                dinner: false,
+                sharing: null,
+                minPrice: '',
+                maxPrice: '',
+                checkInDate: '',
+                checkOutDate: '',
+            });
+        }
     };
 
     const searchQueryRef = useRef(searchQuery);
@@ -839,27 +890,7 @@ export default function ExploreScreen() {
                         }
                         onPrimaryAction={() => {
                             if (errorStatus === 422) {
-                                setSelectedCategory('all');
-                                setSelectedCity('All');
-                                setSearchQuery('');
-                                setFilterAc(false);
-                                setSelectedGender('all');
-                                resetAdvancedFilters();
-                                void fetchProperties(1, false, {
-                                    city: 'All',
-                                    category: 'all',
-                                    searchQuery: '',
-                                    filterAc: false,
-                                    gender: 'all',
-                                    breakfast: false,
-                                    lunch: false,
-                                    dinner: false,
-                                    sharing: null,
-                                    minPrice: '',
-                                    maxPrice: '',
-                                    checkInDate: '',
-                                    checkOutDate: '',
-                                });
+                                resetAllFilters(false);
                             } else {
                                 void loadProperties();
                             }
@@ -1042,29 +1073,7 @@ export default function ExploreScreen() {
                             }
                             description="Try adjusting your filters, selecting a different city, or clearing active search keywords."
                             primaryActionLabel="Reset Filters"
-                            onPrimaryAction={() => {
-                                setSelectedCategory('all');
-                                setSelectedCity('All');
-                                setSearchQuery('');
-                                setFilterAc(false);
-                                setSelectedGender('all');
-                                resetAdvancedFilters();
-                                void fetchProperties(1, false, {
-                                    city: 'All',
-                                    category: 'all',
-                                    searchQuery: '',
-                                    filterAc: false,
-                                    gender: 'all',
-                                    breakfast: false,
-                                    lunch: false,
-                                    dinner: false,
-                                    sharing: null,
-                                    minPrice: '',
-                                    maxPrice: '',
-                                    checkInDate: '',
-                                    checkOutDate: '',
-                                });
-                            }}
+                            onPrimaryAction={() => resetAllFilters(false)}
                         />
                     }
                     ListFooterComponent={
@@ -1179,7 +1188,10 @@ export default function ExploreScreen() {
                                         label="Check-in Date"
                                         placeholder="YYYY-MM-DD"
                                         value={draftCheckInDate}
-                                        onChangeText={setDraftCheckInDate}
+                                        onChangeText={(text) => {
+                                            setDateError(null);
+                                            setDraftCheckInDate(text);
+                                        }}
                                     />
                                 </View>
                                 <View style={{ width: Spacing.sm }} />
@@ -1188,10 +1200,18 @@ export default function ExploreScreen() {
                                         label="Check-out Date"
                                         placeholder="YYYY-MM-DD"
                                         value={draftCheckOutDate}
-                                        onChangeText={setDraftCheckOutDate}
+                                        onChangeText={(text) => {
+                                            setDateError(null);
+                                            setDraftCheckOutDate(text);
+                                        }}
                                     />
                                 </View>
                             </View>
+                            {dateError ? (
+                                <Text style={styles.dateErrorText}>
+                                    {dateError}
+                                </Text>
+                            ) : null}
 
                             {/* Meal Inclusions */}
                             <Text style={styles.filterGroupTitle}>
@@ -1370,12 +1390,22 @@ export default function ExploreScreen() {
                                 <Button
                                     title="Reset All"
                                     variant="outline"
-                                    onPress={resetDraftFilters}
+                                    onPress={() => resetAllFilters(true)}
                                     style={{ flex: 1 }}
                                 />
                                 <Button
                                     title="Apply Filters"
                                     onPress={() => {
+                                        const validationError =
+                                            validateStayDates(
+                                                draftCheckInDate,
+                                                draftCheckOutDate,
+                                            );
+                                        if (validationError) {
+                                            setDateError(validationError);
+                                            return;
+                                        }
+                                        setDateError(null);
                                         setSelectedCity(draftCity);
                                         setFilterBreakfast(draftBreakfast);
                                         setFilterLunch(draftLunch);
@@ -1383,8 +1413,10 @@ export default function ExploreScreen() {
                                         setSelectedSharing(draftSharing);
                                         setMinPrice(draftMinPrice);
                                         setMaxPrice(draftMaxPrice);
-                                        setCheckInDate(draftCheckInDate);
-                                        setCheckOutDate(draftCheckOutDate);
+                                        setCheckInDate(draftCheckInDate.trim());
+                                        setCheckOutDate(
+                                            draftCheckOutDate.trim(),
+                                        );
                                         setAdvancedModalVisible(false);
                                     }}
                                     style={{ flex: 1 }}
@@ -1765,6 +1797,11 @@ const styles = StyleSheet.create({
     dateInputsRow: {
         flexDirection: 'row',
         alignItems: 'center',
+        marginTop: 4,
+    },
+    dateErrorText: {
+        ...Typography.bodySmall,
+        color: Colors.rose,
         marginTop: 4,
     },
     modalButtonsRow: {

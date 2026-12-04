@@ -1,3 +1,5 @@
+import { toast } from 'sonner';
+
 const STORAGE_KEY = 'tijum_wishlist_ids';
 const EVENT_NAME = 'tijum-wishlist-update';
 
@@ -118,9 +120,34 @@ export function toggleWishlist(
             method: 'POST',
             credentials: 'same-origin',
             headers: readCsrfHeaders(),
-        }).catch(() => {
-            // Silent fallback when offline
-        });
+        })
+            .then(async (response) => {
+                const payload = await response.json().catch(() => null);
+                if (
+                    !response.ok ||
+                    response.redirected ||
+                    payload?.success === false
+                ) {
+                    try {
+                        localStorage.setItem(
+                            STORAGE_KEY,
+                            JSON.stringify(current),
+                        );
+                    } catch {
+                        // LocalStorage fallback
+                    }
+                    dispatchWishlistUpdate(propertyId, exists);
+                    toast.error(
+                        typeof payload?.message === 'string' &&
+                            payload.message !== ''
+                            ? payload.message
+                            : 'Unable to update saved stay right now.',
+                    );
+                }
+            })
+            .catch(() => {
+                // Silent fallback when offline
+            });
     }
 
     return !exists;

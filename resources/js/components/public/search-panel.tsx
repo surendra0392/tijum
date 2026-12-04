@@ -23,6 +23,7 @@ import {
     SelectTrigger,
     SelectValue,
 } from '@/components/ui/select';
+import { todayIstIso } from '@/lib/stay-timing';
 import { cn } from '@/lib/utils';
 import { search } from '@/routes/public';
 import type { SearchLocationOption } from '@/types/public-search';
@@ -85,19 +86,6 @@ type SearchPanelProps = {
     onDurationChange?: (duration: string) => void;
     className?: string;
 };
-
-function todayIstIso(): string {
-    try {
-        return new Intl.DateTimeFormat('en-CA', {
-            timeZone: 'Asia/Kolkata',
-            year: 'numeric',
-            month: '2-digit',
-            day: '2-digit',
-        }).format(new Date());
-    } catch {
-        return new Date().toISOString().split('T')[0];
-    }
-}
 
 const MAX_GUESTS = 20;
 const MAX_DURATION_COUNT = 30;
@@ -355,12 +343,18 @@ export function SearchPanel({
                 const matchingCity = cities.find((city) =>
                     lower.includes(city.name.toLowerCase()),
                 );
-                resolvedCity = matchingCity?.name.toLowerCase() ?? 'hyderabad';
+                if (!matchingCity) {
+                    setErrors([
+                        'Select a supported TIJUM launch city or area from the suggestions.',
+                    ]);
+                    return;
+                }
+                resolvedCity = matchingCity.name.toLowerCase();
             }
         }
 
         executeSearch({
-            city: resolvedCity || 'hyderabad',
+            city: resolvedCity,
             locality: resolvedLocality,
             locationLabel: locationInput,
             lat: resolvedLat,

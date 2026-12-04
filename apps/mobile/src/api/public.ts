@@ -43,6 +43,8 @@ export const PublicApi = {
         min_price?: number;
         max_price?: number;
         min_rating?: number;
+        check_in_date?: string;
+        check_out_date?: string;
         sort?:
             | 'relevant'
             | 'distance_asc'

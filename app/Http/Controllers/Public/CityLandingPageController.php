@@ -97,9 +97,10 @@ class CityLandingPageController extends Controller
                 $minWeekly = $p->roomTypes->where('weekly_rate_minor', '>', 0)->min('weekly_rate_minor');
                 $minMonthly = $p->roomTypes->where('monthly_rate_minor', '>', 0)->min('monthly_rate_minor');
 
-                $dailyPaise = $minDaily ? (int) $minDaily : ($minMonthly ? (int) round($minMonthly / 30) : ($minWeekly ? (int) round($minWeekly / 7) : null));
+                $dailyPaise = $minDaily ? (int) $minDaily : null;
                 $weeklyPaise = $minWeekly ? (int) $minWeekly : null;
                 $monthlyPaise = $minMonthly ? (int) $minMonthly : null;
+                $startingPaise = $dailyPaise ?? $weeklyPaise ?? $monthlyPaise;
 
                 $reviewCount = (int) ($p->ratingSummary?->published_review_count ?? 0);
                 $avgRating = $reviewCount > 0 && $p->ratingSummary?->average_rating !== null
@@ -116,7 +117,7 @@ class CityLandingPageController extends Controller
                     'address_line' => $p->address_line_1,
                     'locality' => $p->locality ?: $p->city?->name,
                     'gender_eligibility' => $genderEligibility,
-                    'starting_price_paise' => $dailyPaise,
+                    'starting_price_paise' => $startingPaise,
                     'daily_price_paise' => $dailyPaise,
                     'weekly_price_paise' => $weeklyPaise,
                     'monthly_price_paise' => $monthlyPaise,

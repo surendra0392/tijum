@@ -173,9 +173,10 @@ class PropertySearchRequest extends FormRequest
             if (is_numeric($cityInput)) {
                 $cityId = (int) $cityInput;
             } elseif (is_string($cityInput) && trim($cityInput) !== '') {
+                $trimmedCity = trim($cityInput);
                 $cityId = City::query()
-                    ->where('slug', strtolower(trim($cityInput)))
-                    ->orWhere('name', 'like', trim($cityInput))
+                    ->where('slug', strtolower($trimmedCity))
+                    ->orWhere('name', 'like', addcslashes($trimmedCity, '\\%_'))
                     ->value('id');
             }
 

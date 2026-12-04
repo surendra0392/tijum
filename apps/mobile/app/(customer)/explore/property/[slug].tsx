@@ -398,7 +398,12 @@ export default function PropertyDetailScreen() {
                                 if (property.google_maps_url) {
                                     void Linking.openURL(
                                         property.google_maps_url,
-                                    );
+                                    ).catch(() => {
+                                        Alert.alert(
+                                            'Unable to Open Maps',
+                                            'Please open this location manually in your maps app.',
+                                        );
+                                    });
                                 }
                             }}
                         >
@@ -856,7 +861,23 @@ export default function PropertyDetailScreen() {
                                             >
                                                 Partner Response
                                                 {rev.owner_reply_at
-                                                    ? ` • ${rev.owner_reply_at}`
+                                                    ? ` • ${(() => {
+                                                          const parsed = new Date(
+                                                              rev.owner_reply_at,
+                                                          );
+                                                          return Number.isNaN(
+                                                              parsed.getTime(),
+                                                          )
+                                                              ? rev.owner_reply_at
+                                                              : parsed.toLocaleDateString(
+                                                                    'en-IN',
+                                                                    {
+                                                                        day: '2-digit',
+                                                                        month: 'short',
+                                                                        year: 'numeric',
+                                                                    },
+                                                                );
+                                                      })()}`
                                                     : ''}
                                             </Text>
                                             <Text style={styles.ownerReplyBody}>

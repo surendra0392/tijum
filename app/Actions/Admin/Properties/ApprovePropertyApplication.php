@@ -110,8 +110,8 @@ class ApprovePropertyApplication
                     'postal_code' => (string) ($proposed['postal_code'] ?? $lockedProperty->postal_code),
                     'state' => (string) ($proposed['state'] ?? $lockedProperty->state),
                     'country_code' => (string) ($proposed['country_code'] ?? $lockedProperty->country_code),
-                    'latitude' => $proposed['latitude'] ?? $lockedProperty->latitude,
-                    'longitude' => $proposed['longitude'] ?? $lockedProperty->longitude,
+                    'latitude' => array_key_exists('latitude', $proposed) ? $proposed['latitude'] : $lockedProperty->latitude,
+                    'longitude' => array_key_exists('longitude', $proposed) ? $proposed['longitude'] : $lockedProperty->longitude,
                 ])->save();
 
                 // Promote staged field updates on previously approved room types.
