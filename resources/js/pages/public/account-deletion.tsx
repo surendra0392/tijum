@@ -1,4 +1,4 @@
-import { Link, useForm, usePage } from '@inertiajs/react';
+import { useForm } from '@inertiajs/react';
 import { ShieldCheck, User, Mail, AlertTriangle, Info } from 'lucide-react';
 import type { FormEvent } from 'react';
 import { useState } from 'react';
@@ -10,7 +10,6 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { accountDeletion } from '@/routes/public';
 import type { SeoMetadata } from '@/types';
@@ -45,7 +44,7 @@ export default function AccountDeletion({ contact, seo }: AccountDeletionProps) 
 
     const handleSubmit = (e: FormEvent) => {
         e.preventDefault();
-        form.post(accountDeletion.url(), {
+        form.post(accountDeletion.store.url(), {
             preserveScroll: true,
             onSuccess: () => {
                 setSubmitted(true);
@@ -177,7 +176,7 @@ export default function AccountDeletion({ contact, seo }: AccountDeletionProps) 
                                                 </p>
                                                 <Select
                                                     value={form.data.account_type}
-                                                    onValueChange={(value) => form.transform((data) => ({ ...data, account_type: value as 'customer' | 'partner' }))}
+                                                    onValueChange={(value) => form.setData('account_type', value as 'customer' | 'partner')}
                                                 >
                                                     <SelectTrigger>
                                                         <SelectValue placeholder="Select account type" />
@@ -196,7 +195,7 @@ export default function AccountDeletion({ contact, seo }: AccountDeletionProps) 
                                                 )}
                                             </div>
                                             <div className="col-span-full sm:col-span-2 space-y-2">
-                                                <label className="font-heading text-sm font-medium text-tijum-plum">
+                                                <label htmlFor="email" className="font-heading text-sm font-medium text-tijum-plum">
                                                     Registered email address
                                                     <span className="ml-1 text-status-error-fg" aria-hidden="true">
                                                         *
@@ -206,7 +205,7 @@ export default function AccountDeletion({ contact, seo }: AccountDeletionProps) 
                                                     id="email"
                                                     type="email"
                                                     value={form.data.email}
-                                                    onChange={(e) => form.transform((data) => ({ ...data, email: e.target.value }))}
+                                                    onChange={(e) => form.setData('email', e.target.value)}
                                                     placeholder="you@example.com"
                                                 />
                                                 {form.errors.email && (
@@ -223,7 +222,7 @@ export default function AccountDeletion({ contact, seo }: AccountDeletionProps) 
                                                 id="confirm"
                                                 type="checkbox"
                                                 checked={form.data.confirm}
-                                                onChange={(e) => form.transform((data) => ({ ...data, confirm: e.target.checked }))}
+                                                onChange={(e) => form.setData('confirm', e.target.checked)}
                                                 className="mt-0.5 shrink-0"
                                             />
                                             <label htmlFor="confirm" className="text-sm text-tijum-lavender/80 leading-relaxed">

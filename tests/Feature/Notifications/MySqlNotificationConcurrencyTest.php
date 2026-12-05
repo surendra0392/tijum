@@ -49,6 +49,47 @@ class MySqlNotificationConcurrencyTest extends TestCase
         return $connName;
     }
 
+    public function test_mysql_device_uniqueness_migrations_reconcile_existing_duplicates(): void
+    {
+        $activeKeys = require database_path('migrations/2026_12_05_060208_protect_mobile_device_registration_uniqueness.php');
+        $accountKey = require database_path('migrations/2026_12_05_130000_add_unique_constraints_to_mobile_devices.php');
+        $accountKey->down();
+        $activeKeys->down();
+
+        $customer = $this->createCustomer('+919'.random_int(100000000, 999999999));
+        $owner = $this->createPartner('+919'.random_int(100000000, 999999999));
+        $installation = (string) Str::uuid();
+        $tokenHash = hash('sha256', (string) Str::uuid());
+        $binding = [
+            'notifiable_type' => $customer->getMorphClass(),
+            'notifiable_id' => $customer->id,
+            'device_installation_id' => $installation,
+            'platform' => 'ios',
+            'is_active' => true,
+            'push_token_hash' => $tokenHash,
+        ];
+        $devices = DB::table('mobile_devices');
+        $olderDuplicate = $devices->insertGetId($binding + ['last_used_at' => now()->subDays(2)]);
+        $current = $devices->insertGetId($binding + ['last_used_at' => now()]);
+        $oldOwner = $devices->insertGetId(array_replace($binding, [
+            'notifiable_type' => $owner->getMorphClass(),
+            'notifiable_id' => $owner->id,
+            'last_used_at' => now()->subDay(),
+        ]));
+        $oldInstallation = $devices->insertGetId(array_replace($binding, [
+            'device_installation_id' => (string) Str::uuid(),
+            'last_used_at' => now()->subDay(),
+        ]));
+
+        $activeKeys->up();
+        $accountKey->up();
+
+        $this->assertDatabaseMissing('mobile_devices', ['id' => $olderDuplicate]);
+        $this->assertDatabaseHas('mobile_devices', ['id' => $current, 'is_active' => true]);
+        $this->assertDatabaseHas('mobile_devices', ['id' => $oldOwner, 'is_active' => false]);
+        $this->assertDatabaseHas('mobile_devices', ['id' => $oldInstallation, 'is_active' => false]);
+    }
+
     public function test_mysql_single_winner_claim_token_and_stale_worker_fence(): void
     {
         $user = $this->createCustomer('+919'.random_int(100000000, 999999999));
@@ -152,6 +193,12 @@ class MySqlNotificationConcurrencyTest extends TestCase
         $this->assertSame($customer->getMorphClass(), $activeBindings->first()->notifiable_type);
         $this->assertSame($customer->id, $activeBindings->first()->notifiable_id);
 
+        $this->app['auth']->forgetGuards();
+        $this->withHeader('Authorization', 'Bearer '.$ownerToken)
+            ->deleteJson('/api/v1/owner/devices/unregister', ['device_installation_id' => $installationId])
+            ->assertOk();
+        $this->assertDatabaseHas('mobile_devices', ['id' => $activeBindings->first()->id, 'is_active' => true]);
+
         $beforeCount = NotificationDelivery::query()
             ->where('status', NotificationDeliveryStatus::Sending->value)
             ->count();
@@ -178,7 +225,10 @@ class MySqlNotificationConcurrencyTest extends TestCase
         $this->assertSame(0, $secondRecovery['requeued']);
         $this->assertSame(NotificationDeliveryStatus::Retrying, $delivery->fresh()->status);
 
-        Queue::assertPushed(SendNotificationDeliveryJob::class, $beforeCount + 1);
+        $this->assertCount(1, Queue::pushed(
+            SendNotificationDeliveryJob::class,
+            fn (SendNotificationDeliveryJob $job): bool => $job->delivery->id === $delivery->id,
+        ));
     }
 
     public function test_mysql_dispatcher_idempotency_and_delivered_unread_count_accuracy(): void

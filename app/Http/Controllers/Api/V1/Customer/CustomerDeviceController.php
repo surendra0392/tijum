@@ -39,7 +39,6 @@ class CustomerDeviceController extends ApiController
                 ->lockForUpdate()
                 ->first();
 
-            // Deactivate any active registration for the same physical installation or push token on other accounts.
             MobileDevice::query()
                 ->where('is_active', true)
                 ->where(function (Builder $query) use ($validated, $pushTokenHash): void {
@@ -48,10 +47,7 @@ class CustomerDeviceController extends ApiController
                         $query->orWhere('push_token_hash', $pushTokenHash);
                     }
                 })
-                ->where(function (Builder $query) use ($user): void {
-                    $query->where('notifiable_type', '!=', $user->getMorphClass())
-                        ->orWhere('notifiable_id', '!=', $user->id);
-                })
+                ->when($existing !== null, fn (Builder $query) => $query->whereKeyNot($existing->id))
                 ->update([
                     'is_active' => false,
                     'revoked_at' => now(),

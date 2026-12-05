@@ -212,16 +212,22 @@ class InitiateExtensionPaymentOrder
 
             $payment = $attempts->first();
 
-            // An idempotency key previously used for an ORDER_AUTH_REJECTED
-            // attempt can be reused: no provider order was created.
             if ($keyed !== null && $keyed->id !== $payment?->id) {
-                if ($keyed->failure_code === 'ORDER_AUTH_REJECTED') {
-                    $keyed->update([
-                        'failure_code' => 'SUPERSEDED_BY_RETRY',
-                        'failure_description' => 'Superseded by a new payment attempt with the same idempotency key.',
-                    ]);
-                } else {
+                if ($keyed->failure_code !== 'ORDER_AUTH_REJECTED'
+                    || $keyed->status !== PaymentStatus::Failed
+                    || $keyed->user_id !== $user->id
+                    || $keyed->reservation_id !== $lockedReservation->id
+                    || $keyed->reservation_extension_id !== $lockedExtension->id
+                    || $keyed->payment_purpose !== PaymentPurpose::StayExtension
+                    || ! str_starts_with($keyed->gateway_order_id, 'temp_')) {
                     throw ValidationException::withMessages(['payment' => 'This payment request identifier has already been used.']);
+                }
+
+                if ($payment === null) {
+                    $this->assertOrderMatchesExtension($keyed, $lockedExtension, $user);
+                    $keyed->update(['status' => PaymentStatus::Created, 'failure_code' => null, 'failure_description' => null]);
+
+                    return [$lockedReservation, $lockedExtension, $keyed, true];
                 }
             }
 

@@ -147,7 +147,7 @@ class ReconcileExpiredExtensions
                 ->update(['status' => PaymentStatus::Cancelled->value]);
 
             $savedId = $locked->id;
-            DB::afterCommit(fn () => $this->dispatchExpiredNotification($savedId));
+            $this->dispatchExpiredNotification($savedId);
 
             return ReservationExtensionStatus::Expired->value;
         }, 3);

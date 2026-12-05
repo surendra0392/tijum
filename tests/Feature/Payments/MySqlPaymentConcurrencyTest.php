@@ -117,8 +117,13 @@ class MySqlPaymentConcurrencyTest extends TestCase
 
         // Fake Razorpay order creation
         $gatewayOrder = [];
+        $creationRequests = 0;
         Http::fake([
-            'https://api.razorpay.com/v1/orders' => function (Request $request) use ($orderId, &$gatewayOrder) {
+            'https://api.razorpay.com/v1/orders' => function (Request $request) use ($orderId, &$gatewayOrder, &$creationRequests) {
+                if (++$creationRequests === 1) {
+                    return Http::response(['error' => ['description' => 'Authentication rejected']], 401);
+                }
+
                 $gatewayOrder = [
                     'id' => $orderId,
                     'amount' => $request['amount'],
@@ -135,15 +140,24 @@ class MySqlPaymentConcurrencyTest extends TestCase
             },
         ]);
 
-        // After lock release, initiation succeeds
-        $orderData = app(InitiatePaymentOrder::class)->execute($reservation, $user);
-        $this->assertSame($orderId, $orderData['order_id']);
+        $key = 'checkout-'.$uniq;
+        try {
+            app(InitiatePaymentOrder::class)->execute($reservation, $user, $key);
+            $this->fail('The gateway authentication rejection should be returned.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame(401, $exception->getCode());
+        }
 
-        // Immediate retry reuses the existing unexpired order without creating duplicates
-        $retryData = app(InitiatePaymentOrder::class)->execute($reservation, $user);
+        $rejected = $reservation->payments()->sole();
+        $this->assertSame('ORDER_AUTH_REJECTED', $rejected->failure_code);
+        $orderData = app(InitiatePaymentOrder::class)->execute($reservation, $user, $key);
+        $this->assertSame($orderId, $orderData['order_id']);
+        $this->assertSame($rejected->id, $orderData['payment_id']);
+
+        $retryData = app(InitiatePaymentOrder::class)->execute($reservation, $user, 'renewed-checkout-'.$uniq);
         $this->assertSame($orderData['order_id'], $retryData['order_id']);
         $this->assertSame(1, ReservationPayment::query()->where('reservation_id', $reservation->id)->count());
-        $this->assertCount(1, Http::recorded(fn (Request $request): bool => $request->method() === 'POST'));
+        $this->assertCount(2, Http::recorded(fn (Request $request): bool => $request->method() === 'POST'));
     }
 
     public function test_two_connections_cannot_reserve_the_same_last_room(): void

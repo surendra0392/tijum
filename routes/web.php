@@ -59,6 +59,9 @@ Route::post('/account-deletion', [PublicPageController::class, 'submitAccountDel
     ->name('public.account-deletion.store');
 Route::get('/account-deletion/verify/{reference}', [PublicPageController::class, 'verifyAccountDeletion'])
     ->name('public.account-deletion.verify');
+Route::post('/account-deletion/verify/{reference}', [PublicPageController::class, 'confirmAccountDeletion'])
+    ->middleware('throttle:5,1')
+    ->name('public.account-deletion.confirm');
 Route::get('/grievance-redressal', [PublicPageController::class, 'grievanceRedressal'])->name('public.grievance-redressal');
 Route::get('/sitemap.xml', [PublicPageController::class, 'sitemap'])->name('public.sitemap');
 Route::get('/robots.txt', [PublicPageController::class, 'robots'])->name('public.robots');

@@ -201,7 +201,7 @@ class ReconcilePaymentRefund
                 $this->resolveExtensionReconciliationIfRefunded($locked, $payment);
             }
 
-            DB::afterCommit(fn () => $this->notify($locked));
+            $this->notify($locked);
 
             return $locked->fresh() ?? $locked;
         }, 3);

@@ -1,11 +1,11 @@
+import { Link } from '@inertiajs/react';
 import { Database, Eye, Key, Lock, ShieldCheck, UserCheck } from 'lucide-react';
 import { PublicCtaBand } from '@/components/public/public-cta-band';
 import { PublicPageHero } from '@/components/public/public-page-hero';
 import { PublicSeoHead } from '@/components/public/public-seo-head';
 import { ResponsiveContainer } from '@/components/shared/responsive-container';
 import { Badge } from '@/components/ui/badge';
-import { faqs, grievanceRedressal } from '@/routes/public';
-import { accountDeletion } from '@/routes/public';
+import { accountDeletion, faqs, grievanceRedressal } from '@/routes/public';
 import type { SeoMetadata } from '@/types';
 
 interface PrivacyProps {
@@ -190,6 +190,16 @@ export default function Privacy({ seo }: PrivacyProps) {
                                                 );
                                             })}
                                         </ul>
+                                        {section.id === 'user-rights' && (
+                                            <p className="mt-4 text-sm">
+                                                <Link
+                                                    href={accountDeletion()}
+                                                    className="font-semibold text-tijum-plum underline"
+                                                >
+                                                    Request account deletion
+                                                </Link>
+                                            </p>
+                                        )}
                                     </article>
                                 );
                             })}

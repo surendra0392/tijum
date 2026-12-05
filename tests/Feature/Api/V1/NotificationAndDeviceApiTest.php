@@ -20,6 +20,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
 use Tests\Support\ReservationTestHelpers;
 use Tests\TestCase;
 
@@ -341,6 +342,21 @@ class NotificationAndDeviceApiTest extends TestCase
         $this->assertNotNull($ownerDevice->revoked_at);
     }
 
+    public function test_email_verification_link_requires_explicit_account_closure_confirmation(): void
+    {
+        Mail::fake();
+        $customer = $this->createCustomerUser();
+        [, $token, $reference] = app(AccountDeletionService::class)->requestWebDeletion('customer', $customer->email, 'web');
+
+        $this->get(route('public.account-deletion.verify', ['reference' => $reference, 'token' => $token]))->assertOk();
+        $this->assertDatabaseHas('users', ['id' => $customer->id]);
+        $this->assertDatabaseHas('account_deletion_requests', ['request_reference' => $reference, 'status' => 'pending_verification']);
+
+        $this->post(route('public.account-deletion.confirm', ['reference' => $reference]), ['token' => $token])->assertOk();
+        $this->assertDatabaseMissing('users', ['id' => $customer->id]);
+        $this->assertDatabaseHas('account_deletion_requests', ['request_reference' => $reference, 'status' => 'completed']);
+    }
+
     public function test_customer_clean_account_deletion_hard_deletes_without_history(): void
     {
         $cleanCustomer = $this->createCustomerUser([
@@ -430,7 +446,7 @@ class NotificationAndDeviceApiTest extends TestCase
         $busyCustomer = $this->createCustomerUser([
             'password' => Hash::make('DeletePass123!'),
         ]);
-        app(CreateReservation::class)->execute(
+        $reservation = app(CreateReservation::class)->execute(
             $busyCustomer,
             $this->validReservationPayload($property, $roomType),
         );
@@ -447,6 +463,15 @@ class NotificationAndDeviceApiTest extends TestCase
 
         // Account still active
         $this->assertDatabaseHas('users', ['id' => $busyCustomer->id]);
+
+        $reservation->update(['status' => ReservationStatus::Cancelled, 'cancelled_at' => now()]);
+        $payment = $this->createCapturedPayment($reservation);
+        $this->artisan('tijum:process-account-deletion-requests')->assertSuccessful();
+        $this->assertDatabaseHas('account_deletion_requests', [
+            'account_type' => 'customer', 'account_id' => $busyCustomer->id, 'status' => 'completed',
+        ]);
+        $this->assertDatabaseHas('users', ['id' => $busyCustomer->id, 'name' => 'Deleted Customer #'.$busyCustomer->id]);
+        $this->assertDatabaseHas('reservation_payments', ['id' => $payment->id, 'user_id' => $busyCustomer->id]);
     }
 
     public function test_owner_clean_account_deletion_hard_deletes_without_history(): void

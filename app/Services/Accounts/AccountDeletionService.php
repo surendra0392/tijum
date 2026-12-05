@@ -10,6 +10,7 @@ use App\Enums\PaymentStatus;
 use App\Enums\ProviderTransferStatus;
 use App\Enums\RefundStatus;
 use App\Enums\ReservationExtensionStatus;
+use App\Enums\ReservationFulfillmentStatus;
 use App\Enums\ReservationStatus;
 use App\Enums\SubscriberStatus;
 use App\Enums\SupportTicketStatus;
@@ -609,8 +610,8 @@ class AccountDeletionService
         $activeReservation = $user->reservations()
             ->whereIn('status', [ReservationStatus::AwaitingPayment->value, ReservationStatus::Confirmed->value])
             ->where(function (Builder $q): void {
-                $q->whereNull('checkout_date')
-                    ->orWhere('checkout_date', '>=', now()->toDateString());
+                $q->where('fulfillment_status', ReservationFulfillmentStatus::CheckedIn)
+                    ->orWhereRaw('COALESCE(effective_checkout_date, checkout_date) >= ?', [now()->toDateString()]);
             })
             ->first();
 

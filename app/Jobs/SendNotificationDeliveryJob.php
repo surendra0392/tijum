@@ -249,14 +249,16 @@ class SendNotificationDeliveryJob implements ShouldQueue
 
     public function failed(?Throwable $exception): void
     {
-        // The activeClaimToken is set at runtime and is null when the queue
-        // failure callback reconstructs the job from the original payload.
-        // Reload the delivery by ID and mark it failed regardless of claim state.
+        if ($this->activeClaimToken === null) {
+            return; // A reconstructed queue job has no lease. Scheduled recovery owns stale claims.
+        }
+
         $delivery = NotificationDelivery::query()->whereKey($this->delivery->id)->first();
         if (! $delivery instanceof NotificationDelivery) {
             return;
         }
 
+        $delivery->activeClaimToken = $this->activeClaimToken;
         $delivery->applyOutcome([
             'status' => NotificationDeliveryStatus::Failed,
             'error_code' => 'QUEUE_JOB_FAILED',

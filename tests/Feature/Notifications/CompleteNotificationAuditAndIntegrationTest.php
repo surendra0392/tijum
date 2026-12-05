@@ -440,7 +440,12 @@ class CompleteNotificationAuditAndIntegrationTest extends TestCase
         ]);
 
         $lifecycle = app(ReservationLifecycle::class);
-        $confirmed = $lifecycle->confirmPaid($reservation, $payment);
+        $confirmed = DB::transaction(function () use ($lifecycle, $reservation, $payment, $customer): Reservation {
+            $confirmed = $lifecycle->confirmPaid($reservation, $payment);
+            $this->assertDeliveryExists($customer, 'customer.payment.captured.email', $confirmed->booking_reference);
+
+            return $confirmed;
+        });
         $this->assertSame(ReservationStatus::Confirmed, $confirmed->status);
 
         $this->assertDeliveryExists($customer, 'customer.reservation.confirmed.email', $confirmed->booking_reference);

@@ -388,31 +388,19 @@ class PublicPageController extends Controller
 
     public function verifyAccountDeletion(string $reference, Request $request): Response
     {
-        $token = $request->query('token', '');
+        $token = $request->query('token');
 
-        if ($token === '') {
-            return Inertia::render('public/account-deletion-result', [
-                'success' => false,
-                'message' => 'The deletion link is missing a verification token.',
-                'seo' => $this->buildSeoPayload(
-                    title: 'Account Deletion — Invalid Link',
-                    description: 'The account deletion verification link is invalid or missing.',
-                    canonical: route('public.account-deletion.verify', ['reference' => $reference]),
-                    structuredData: [
-                        '@context' => 'https://schema.org',
-                        '@graph' => [
-                            $this->organizationSchema(),
-                            $this->breadcrumbSchema('Account Deletion', route('public.account-deletion')),
-                        ],
-                    ],
-                ),
-            ]);
-        }
+        return Inertia::render('public/account-deletion-result', is_string($token) && $token !== '' && strlen($token) <= 128
+            ? ['confirmation' => ['reference' => $reference, 'token' => $token]]
+            : ['message' => 'The deletion link is missing a valid verification token.']);
+    }
 
-        $result = $this->accountDeletionService->processWebVerification($reference, $token);
+    public function confirmAccountDeletion(string $reference, Request $request): Response
+    {
+        $validated = $request->validate(['token' => ['required', 'string', 'max:128']]);
+        $result = $this->accountDeletionService->processWebVerification($reference, $validated['token']);
 
         return Inertia::render('public/account-deletion-result', [
-            'success' => $result->status === 'deleted' || $result->status === 'anonymized',
             'message' => $result->message,
             'deletion_status' => $result->status,
             'blocking_reasons' => $result->blockers,

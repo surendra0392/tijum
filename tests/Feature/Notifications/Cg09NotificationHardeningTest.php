@@ -27,6 +27,7 @@ use App\Models\NotificationDelivery;
 use App\Services\Kyc\CustomerKycOrchestrator;
 use App\Services\Notifications\Channels\EmailNotificationChannel;
 use App\Services\Notifications\Channels\ExpoReceiptService;
+use App\Services\Notifications\Channels\InAppDatabaseChannel;
 use App\Services\Notifications\Channels\PushNotificationChannel;
 use App\Services\Notifications\Channels\SmsGatewayManager;
 use App\Services\Notifications\Templates\NotificationTemplateRegistry;
@@ -89,6 +90,10 @@ class Cg09NotificationHardeningTest extends TestCase
         $this->assertSame(NotificationDeliveryStatus::Sending, $delivery->fresh()->status);
         $this->assertNull($delivery->fresh()->error_code);
 
+        (new SendNotificationDeliveryJob($staleCopy))->failed(new \RuntimeException('Old job exhausted.'));
+        $this->assertSame(NotificationDeliveryStatus::Sending, $delivery->fresh()->status);
+        $this->assertSame('current-worker-token', $delivery->fresh()->claim_token);
+
         // Current worker holding matching token succeeds
         $delivery->activeClaimToken = 'current-worker-token';
         $this->assertTrue($delivery->applyOutcome([
@@ -96,6 +101,34 @@ class Cg09NotificationHardeningTest extends TestCase
             'delivered_at' => now(),
         ]));
         $this->assertSame(NotificationDeliveryStatus::Delivered, $delivery->fresh()->status);
+    }
+
+    public function test_in_app_insert_requires_a_successful_fenced_delivery_update(): void
+    {
+        $user = $this->createCustomer();
+        $delivery = NotificationDelivery::query()->create([
+            'event_id' => (string) str()->uuid(),
+            'idempotency_key' => (string) str()->uuid(),
+            'notifiable_type' => $user->getMorphClass(),
+            'notifiable_id' => $user->id,
+            'category' => NotificationCategory::EssentialTransactional,
+            'channel' => NotificationChannel::InApp,
+            'template_code' => 'customer.reservation.submitted.in_app',
+            'status' => NotificationDeliveryStatus::Sending,
+            'claim_token' => 'current-claim',
+        ]);
+        $rendered = ['title' => 'Booking update', 'body' => 'Check your booking.'];
+
+        $channel = app(InAppDatabaseChannel::class);
+        $delivery->activeClaimToken = 'expired-claim';
+        $channel->send($delivery, $rendered);
+        $this->assertDatabaseCount('notifications', 0);
+        $this->assertSame(NotificationDeliveryStatus::Sending, $delivery->refresh()->status);
+
+        $delivery->activeClaimToken = 'current-claim';
+        $channel->send($delivery, $rendered);
+        $this->assertDatabaseCount('notifications', 1);
+        $this->assertSame(NotificationDeliveryStatus::Delivered, $delivery->refresh()->status);
     }
 
     public function test_recover_interrupted_deliveries_resets_stale_sending_retrying_and_exhausted_rows(): void

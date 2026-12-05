@@ -219,7 +219,7 @@ class ConfirmStayExtension
         $extensionId = $lockedExtension->id;
         $paymentId = $lockedPayment->id;
 
-        DB::afterCommit(fn () => $this->dispatchConfirmedNotifications($extensionId, $paymentId));
+        $this->dispatchConfirmedNotifications($extensionId, $paymentId);
 
         return $lockedExtension->fresh() ?? $lockedExtension;
     }

@@ -34,6 +34,15 @@ class InAppDatabaseChannel
         ]);
 
         DB::transaction(static function () use ($delivery, $notificationId, $recipient, $payload): void {
+            if (! $delivery->applyOutcome([
+                'status' => NotificationDeliveryStatus::Delivered,
+                'provider' => 'database',
+                'provider_message_id' => $notificationId,
+                'delivered_at' => now(),
+            ])) {
+                return;
+            }
+
             DB::table('notifications')->insert([
                 'id' => $notificationId,
                 'type' => 'App\\Notifications\\TijumDatabaseNotification',
@@ -45,12 +54,6 @@ class InAppDatabaseChannel
                 'updated_at' => now(),
             ]);
 
-            $delivery->applyOutcome([
-                'status' => NotificationDeliveryStatus::Delivered,
-                'provider' => 'database',
-                'provider_message_id' => $notificationId,
-                'delivered_at' => now(),
-            ]);
         }, 3);
     }
 }

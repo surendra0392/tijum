@@ -108,13 +108,13 @@ class ReservationLifecycle
             $pointsHeldAmount = $pointsCommitted && $pointsHold !== null ? (int) $pointsHold->points_held : 0;
             $pointsDiscountAmount = $pointsCommitted && $pointsHold !== null ? (int) $pointsHold->inr_discount_minor : 0;
 
-            DB::afterCommit(fn () => $this->dispatchConfirmationNotifications(
+            $this->dispatchConfirmationNotifications(
                 $savedId,
                 $paymentId,
                 $pointsCommitted,
                 $pointsHeldAmount,
                 $pointsDiscountAmount,
-            ));
+            );
 
             return $saved;
         }, 3);
@@ -171,13 +171,13 @@ class ReservationLifecycle
             $pointsHeldAmount = $pointsCommitted && $pointsHold !== null ? (int) $pointsHold->points_held : 0;
             $pointsDiscountAmount = $pointsCommitted && $pointsHold !== null ? (int) $pointsHold->inr_discount_minor : 0;
 
-            DB::afterCommit(fn () => $this->dispatchConfirmationNotifications(
+            $this->dispatchConfirmationNotifications(
                 $savedId,
                 null,
                 $pointsCommitted,
                 $pointsHeldAmount,
                 $pointsDiscountAmount,
-            ));
+            );
 
             return $saved;
         }, 3);

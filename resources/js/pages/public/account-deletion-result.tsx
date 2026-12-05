@@ -1,4 +1,4 @@
-import { Link, usePage } from '@inertiajs/react';
+import { Link, useForm } from '@inertiajs/react';
 import { ShieldCheck, AlertTriangle, Mail, Clock } from 'lucide-react';
 import { PublicPageHero } from '@/components/public/public-page-hero';
 import { PublicSeoHead } from '@/components/public/public-seo-head';
@@ -10,7 +10,7 @@ import { accountDeletion, privacy } from '@/routes/public';
 import type { SeoMetadata } from '@/types';
 
 type AccountDeletionResultProps = {
-    success?: boolean;
+    confirmation?: { reference: string; token: string };
     message?: string;
     deletion_status?: string;
     blocking_reasons?: Array<{
@@ -23,14 +23,15 @@ type AccountDeletionResultProps = {
 };
 
 export default function AccountDeletionResult({
-    success = false,
+    confirmation,
     message = '',
     deletion_status = '',
     blocking_reasons = [],
     seo,
 }: AccountDeletionResultProps) {
     const isCompleted = deletion_status === 'deleted' || deletion_status === 'anonymized';
-    const isDeferred = deletion_status === 'deferred';
+    const isDeferred = deletion_status === 'deferred' && blocking_reasons.length > 0;
+    const form = useForm({ token: confirmation?.token ?? '' });
 
     return (
         <>
@@ -38,16 +39,18 @@ export default function AccountDeletionResult({
 
             <PublicPageHero
                 eyebrow="Account Management"
-                title={isCompleted ? 'Account Closed' : isDeferred ? 'Deletion Deferred' : 'Verification Failed'}
+                title={confirmation ? 'Confirm Account Deletion' : isCompleted ? 'Account Closed' : isDeferred ? 'Deletion Deferred' : 'Verification Failed'}
                 description={
-                    isCompleted
+                    confirmation
+                        ? 'Confirm that you want to close your TIJUM account.'
+                        : isCompleted
                         ? 'Your TIJUM account has been closed. Personal identifiers have been removed.'
                         : isDeferred
                             ? 'Your deletion request is on hold while active obligations are resolved.'
                             : 'The account deletion link is invalid or has expired.'
                 }
                 breadcrumbs={[{ label: 'Account Deletion', current: true }]}
-                badges={
+                badges={confirmation ? undefined :
                     <Badge variant={isCompleted ? 'peach' : isDeferred ? 'peach' : 'destructive'} className="gap-1.5">
                         {isCompleted ? (
                             <ShieldCheck className="size-3.5" aria-hidden="true" />
@@ -70,10 +73,23 @@ export default function AccountDeletionResult({
                     <Card>
                         <CardHeader>
                             <CardTitle>
-                                {isCompleted ? 'Your account has been closed.' : isDeferred ? 'Deletion is deferred.' : 'Invalid verification link.'}
+                                {confirmation ? 'Ready to close your account?' : isCompleted ? 'Your account has been closed.' : isDeferred ? 'Deletion is deferred.' : 'Invalid verification link.'}
                             </CardTitle>
                             <CardDescription>{message}</CardDescription>
                         </CardHeader>
+
+                        {confirmation && (
+                            <CardContent>
+                                <form onSubmit={(event) => {
+                                    event.preventDefault();
+                                    form.post(accountDeletion.confirm.url(confirmation.reference));
+                                }}>
+                                    <Button type="submit" variant="destructive" loading={form.processing}>
+                                        Confirm account deletion
+                                    </Button>
+                                </form>
+                            </CardContent>
+                        )}
 
                         {isDeferred && blocking_reasons.length > 0 && (
                             <CardContent className="space-y-4">
@@ -94,8 +110,8 @@ export default function AccountDeletionResult({
                                     ))}
                                 </ul>
                                 <p className="text-sm text-tijum-lavender/80">
-                                    Once you resolve the listed obligations, you can request account deletion again.
-                                    Your account remains active in the meantime.
+                                    Your account remains active while these obligations are open.
+                                    TIJUM processes your request once they clear.
                                 </p>
                             </CardContent>
                         )}

@@ -189,19 +189,28 @@ class Cg08StayExtensionWorkflowTest extends TestCase
         string $paymentId = '',
         int $amountMinor = 0,
         string $currency = 'INR',
+        bool $rejectFirstOrder = false,
     ): void {
         // Use HTTP stub manager safely across multiple calls inside one test by replacing factory callbacks cleanly.
         Http::clearResolvedInstances();
         Http::fake([
-            'https://api.razorpay.com/v1/orders' => fn (HttpClientRequest $request) => Http::response([
-                'id' => 'order_dyn_'.Str::lower(Str::random(10)),
-                'entity' => 'order',
-                'receipt' => $request['receipt'],
-                'amount' => $request['amount'],
-                'amount_paid' => 0,
-                'currency' => $currency,
-                'status' => 'created',
-            ], 200),
+            'https://api.razorpay.com/v1/orders' => function (HttpClientRequest $request) use ($currency, &$rejectFirstOrder) {
+                if ($rejectFirstOrder) {
+                    $rejectFirstOrder = false;
+
+                    return Http::response(['error' => ['description' => 'Authentication rejected']], 401);
+                }
+
+                return Http::response([
+                    'id' => 'order_dyn_'.Str::lower(Str::random(10)),
+                    'entity' => 'order',
+                    'receipt' => $request['receipt'],
+                    'amount' => $request['amount'],
+                    'amount_paid' => 0,
+                    'currency' => $currency,
+                    'status' => 'created',
+                ]);
+            },
             'https://api.razorpay.com/v1/payments/*/transfers' => fn (HttpClientRequest $request) => Http::response([
                 'items' => [[
                     'id' => 'trf_'.Str::random(10),
@@ -921,8 +930,19 @@ class Cg08StayExtensionWorkflowTest extends TestCase
             'duration_type' => 'weekly',
             'submission_token' => (string) Str::uuid(),
         ]);
-        $this->fakeRazorpayCheckout('ord_rep_1', 'pay_rep_1', $ext1->total_amount_minor);
-        $init1 = app(InitiateExtensionPaymentOrder::class)->execute($ext1, $customer);
+        $this->fakeRazorpayCheckout('ord_rep_1', 'pay_rep_1', $ext1->total_amount_minor, rejectFirstOrder: true);
+        $retryKey = 'cg09-extension-retry';
+        try {
+            app(InitiateExtensionPaymentOrder::class)->execute($ext1, $customer, $retryKey);
+            $this->fail('The gateway authentication rejection should be returned.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame(401, $exception->getCode());
+        }
+
+        $rejected = $ext1->payments()->sole();
+        $this->assertSame('ORDER_AUTH_REJECTED', $rejected->failure_code);
+        $init1 = app(InitiateExtensionPaymentOrder::class)->execute($ext1, $customer, $retryKey);
+        $this->assertSame($rejected->id, $ext1->payments()->sole()->id);
         app(VerifyExtensionCheckoutPayment::class)->execute(
             $ext1,
             $customer,

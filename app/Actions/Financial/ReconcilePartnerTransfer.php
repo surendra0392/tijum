@@ -161,7 +161,7 @@ class ReconcilePartnerTransfer
             $this->updateTransferStatus->execute($settlement, $now, $mode);
 
             if ($status !== $previousStatus && $status !== ProviderTransferStatus::Pending) {
-                DB::afterCommit(fn () => $this->notify($transfer, $settlement));
+                $this->notify($transfer, $settlement);
             }
 
             return $transfer;
