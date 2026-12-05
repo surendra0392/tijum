@@ -108,6 +108,7 @@ class NotificationController extends Controller
                 ->where('notifiable_type', $user->getMorphClass())
                 ->where('notifiable_id', $user->id)
                 ->where('channel', 'in_app')
+                ->whereIn('status', ['delivered', 'read'])
                 ->whereNull('read_at')
                 ->update(['read_at' => $now]);
         }, 3);

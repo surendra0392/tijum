@@ -152,13 +152,19 @@ class WebhookProcessingService
         /** @var NotificationDelivery|null $delivery */
         $delivery = NotificationDelivery::query()->where('provider_message_id', $requestId)->first();
         if ($delivery !== null) {
+            // Monotonic state progression: do not regress from Delivered/Read/Failed.
+            $currentStatus = $delivery->status;
+            if (in_array($currentStatus->value, ['delivered', 'read', 'failed'], true)) {
+                return ['success' => true, 'message' => 'SMS webhook already in terminal state.'];
+            }
+
             if (in_array($statusStr, ['delivrd', 'delivered', 'success'], true)) {
-                $delivery->update([
+                $delivery->applyOutcome([
                     'status' => NotificationDeliveryStatus::Delivered,
                     'delivered_at' => now(),
                 ]);
             } elseif (in_array($statusStr, ['failed', 'undeliv', 'rejected'], true)) {
-                $delivery->update([
+                $delivery->applyOutcome([
                     'status' => NotificationDeliveryStatus::Failed,
                     'error_code' => 'SMS_DELIVERY_REJECTED',
                     'error_description' => (string) ($payload['description'] ?? 'SMS undeliverable by carrier'),
@@ -191,17 +197,17 @@ class WebhookProcessingService
         }
 
         match ($statusStr) {
-            'sent' => $delivery->update(['submitted_at' => $timestamp]),
-            'delivered' => $delivery->update([
+            'sent' => $delivery->applyOutcome(['submitted_at' => $timestamp]),
+            'delivered' => $delivery->applyOutcome([
                 'status' => NotificationDeliveryStatus::Delivered,
                 'delivered_at' => $timestamp,
             ]),
-            'read' => $delivery->update([
+            'read' => $delivery->applyOutcome([
                 'status' => NotificationDeliveryStatus::Read,
                 'read_at' => $timestamp,
                 'delivered_at' => $delivery->delivered_at ?? $timestamp,
             ]),
-            'failed' => $delivery->update([
+            'failed' => $delivery->applyOutcome([
                 'status' => NotificationDeliveryStatus::Failed,
                 'error_code' => (string) ($raw['errors'][0]['code'] ?? 'WHATSAPP_DELIVERY_FAILED'),
                 'error_description' => (string) ($raw['errors'][0]['title'] ?? 'Message undelivered'),

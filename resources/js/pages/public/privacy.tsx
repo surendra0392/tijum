@@ -5,6 +5,7 @@ import { PublicSeoHead } from '@/components/public/public-seo-head';
 import { ResponsiveContainer } from '@/components/shared/responsive-container';
 import { Badge } from '@/components/ui/badge';
 import { faqs, grievanceRedressal } from '@/routes/public';
+import { accountDeletion } from '@/routes/public';
 import type { SeoMetadata } from '@/types';
 
 interface PrivacyProps {

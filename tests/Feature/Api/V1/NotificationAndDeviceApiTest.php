@@ -14,6 +14,8 @@ use App\Enums\PaymentStatus;
 use App\Enums\ReservationStatus;
 use App\Models\MobileDevice;
 use App\Models\NotificationDelivery;
+use App\Models\ReservationPayment;
+use App\Services\Accounts\AccountDeletionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Hash;
@@ -339,7 +341,7 @@ class NotificationAndDeviceApiTest extends TestCase
         $this->assertNotNull($ownerDevice->revoked_at);
     }
 
-    public function test_customer_self_service_account_deletion_respects_password_and_history_guards(): void
+    public function test_customer_clean_account_deletion_hard_deletes_without_history(): void
     {
         $cleanCustomer = $this->createCustomerUser([
             'password' => Hash::make('DeletePass123!'),
@@ -365,18 +367,61 @@ class NotificationAndDeviceApiTest extends TestCase
         $this->withHeader('Authorization', 'Bearer '.$cleanToken)
             ->deleteJson('/api/v1/customer/account', ['password' => 'DeletePass123!'])
             ->assertOk()
-            ->assertJsonPath('success', true);
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.deletion_status', 'deleted');
 
         $this->assertDatabaseMissing('users', ['id' => $cleanCustomer->id]);
         $this->assertDatabaseHas('mobile_devices', [
             'device_installation_id' => 'del-cust-dev',
             'is_active' => false,
         ]);
+        $dev = MobileDevice::query()->where('device_installation_id', 'del-cust-dev')->firstOrFail();
+        $this->assertNotNull($dev->revoked_at);
+        $this->assertNull($dev->push_token);
+        $this->assertNull($dev->push_token_hash);
 
         // Reset Sanctum cached guard before authenticating a second customer in the same test
         $this->app['auth']->forgetGuards();
 
-        // Customer with reservation history is blocked with 422 ACCOUNT_DELETION_BLOCKED
+        // Customer with historical reservation is anonymized, NOT blocked
+        $owner = $this->createActiveOwner();
+        $property = $this->createBookableProperty($owner);
+        $roomType = $this->createBookableRoomType($property);
+        $this->createRoom($property, $roomType, 'C1');
+
+        $historicalCustomer = $this->createCustomerUser([
+            'password' => Hash::make('DeletePass123!'),
+            'email' => 'historical@example.test',
+        ]);
+        $reservation = app(CreateReservation::class)->execute(
+            $historicalCustomer,
+            $this->validReservationPayload($property, $roomType),
+        );
+        // Mark the historical reservation as completed (cancelled/expired)
+        $reservation->forceFill([
+            'status' => ReservationStatus::Cancelled->value,
+            'cancelled_at' => now(),
+        ])->save();
+        $historicalToken = $historicalCustomer->createToken('hist-cust')->plainTextToken;
+
+        $this->withHeader('Authorization', 'Bearer '.$historicalToken)
+            ->deleteJson('/api/v1/customer/account', ['password' => 'DeletePass123!'])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.deletion_status', 'anonymized');
+
+        // User row still exists (tombstone) but anonymized
+        $this->assertDatabaseHas('users', [
+            'id' => $historicalCustomer->id,
+            'name' => 'Deleted Customer #'.$historicalCustomer->id,
+        ]);
+        $this->assertDatabaseMissing('users', ['id' => $historicalCustomer->id, 'email' => 'historical@example.test']);
+        // Reservation preserved
+        $this->assertDatabaseHas('reservations', ['id' => $reservation->id]);
+    }
+
+    public function test_customer_active_reservation_deletion_is_deferred_not_blocked(): void
+    {
         $owner = $this->createActiveOwner();
         $property = $this->createBookableProperty($owner);
         $roomType = $this->createBookableRoomType($property);
@@ -391,13 +436,50 @@ class NotificationAndDeviceApiTest extends TestCase
         );
         $busyToken = $busyCustomer->createToken('busy-cust')->plainTextToken;
 
+        // Active booking => deferred 200, not 422
         $this->withHeader('Authorization', 'Bearer '.$busyToken)
             ->deleteJson('/api/v1/customer/account', ['password' => 'DeletePass123!'])
-            ->assertStatus(422)
-            ->assertJsonPath('error_code', 'ACCOUNT_DELETION_BLOCKED');
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.deletion_status', 'deferred')
+            ->assertJsonPath('data.request_reference', fn ($val) => is_string($val) && strlen($val) > 0)
+            ->assertJsonStructure(['data' => ['blocking_reasons' => []]]);
+
+        // Account still active
+        $this->assertDatabaseHas('users', ['id' => $busyCustomer->id]);
     }
 
-    public function test_owner_self_service_account_deletion_respects_password_and_history_guards(): void
+    public function test_owner_clean_account_deletion_hard_deletes_without_history(): void
+    {
+        $cleanOwner = $this->createActiveOwner([
+            'password' => Hash::make('DeletePass123!'),
+        ]);
+        $cleanOwnerToken = $cleanOwner->createToken('clean-owner')->plainTextToken;
+
+        MobileDevice::query()->create([
+            'notifiable_type' => $cleanOwner->getMorphClass(),
+            'notifiable_id' => $cleanOwner->id,
+            'device_installation_id' => 'del-owner-dev',
+            'push_token' => 'ExponentPushToken[DelOwnerDev]',
+            'platform' => 'ios',
+            'is_active' => true,
+        ]);
+
+        $this->withHeader('Authorization', 'Bearer '.$cleanOwnerToken)
+            ->deleteJson('/api/v1/owner/account', ['password' => 'DeletePass123!'])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.deletion_status', 'deleted');
+
+        $this->assertDatabaseMissing('owners', ['id' => $cleanOwner->id]);
+        $dev = MobileDevice::query()->where('device_installation_id', 'del-owner-dev')->firstOrFail();
+        $this->assertFalse($dev->is_active);
+        $this->assertNotNull($dev->revoked_at);
+        $this->assertNull($dev->push_token);
+        $this->assertNull($dev->push_token_hash);
+    }
+
+    public function test_owner_active_property_deletion_is_deferred(): void
     {
         $busyOwner = $this->createActiveOwner([
             'password' => Hash::make('DeletePass123!'),
@@ -405,25 +487,75 @@ class NotificationAndDeviceApiTest extends TestCase
         $this->createBookableProperty($busyOwner);
         $busyOwnerToken = $busyOwner->createToken('busy-owner')->plainTextToken;
 
+        // Active property => deferred 200, not 422
         $this->withHeader('Authorization', 'Bearer '.$busyOwnerToken)
             ->deleteJson('/api/v1/owner/account', ['password' => 'DeletePass123!'])
-            ->assertStatus(422)
-            ->assertJsonPath('error_code', 'PARTNER_ACCOUNT_DELETION_BLOCKED');
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.deletion_status', 'deferred')
+            ->assertJsonPath('data.request_reference', fn ($val) => is_string($val) && strlen($val) > 0)
+            ->assertJsonStructure(['data' => ['blocking_reasons' => []]]);
 
-        // Reset Sanctum cached guard before authenticating a second owner in the same test
-        $this->app['auth']->forgetGuards();
+        // Account still active
+        $this->assertDatabaseHas('owners', ['id' => $busyOwner->id]);
+    }
 
-        $cleanOwner = $this->createActiveOwner([
+    public function test_customer_with_unresolved_payment_deletion_is_deferred(): void
+    {
+        $customer = $this->createCustomerUser([
             'password' => Hash::make('DeletePass123!'),
         ]);
-        $cleanOwnerToken = $cleanOwner->createToken('clean-owner')->plainTextToken;
+        $token = $customer->createToken('unres-pay')->plainTextToken;
 
-        $this->withHeader('Authorization', 'Bearer '.$cleanOwnerToken)
-            ->deleteJson('/api/v1/owner/account', ['password' => 'DeletePass123!'])
+        $owner = $this->createActiveOwner();
+        $property = $this->createBookableProperty($owner);
+        $roomType = $this->createBookableRoomType($property);
+        $this->createRoom($property, $roomType, 'C1');
+
+        $reservation = app(CreateReservation::class)->execute(
+            $customer,
+            $this->validReservationPayload($property, $roomType),
+        );
+
+        ReservationPayment::query()->create([
+            'reservation_id' => $reservation->id,
+            'user_id' => $customer->id,
+            'gateway' => 'razorpay',
+            'gateway_order_id' => 'order_unresolved_test',
+            'gateway_payment_id' => null,
+            'idempotency_key' => 'idem_unresolved_test',
+            'payment_purpose' => 'initial_booking',
+            'status' => PaymentStatus::Created->value,
+            'amount_minor' => 1000,
+            'currency' => 'INR',
+            'metadata' => [],
+        ]);
+
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->deleteJson('/api/v1/customer/account', ['password' => 'DeletePass123!'])
             ->assertOk()
-            ->assertJsonPath('success', true);
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.deletion_status', 'deferred')
+            ->assertJsonStructure(['data' => ['blocking_reasons' => []]]);
+    }
 
-        $this->assertDatabaseMissing('owners', ['id' => $cleanOwner->id]);
+    public function test_closed_customer_cannot_login(): void
+    {
+        $customer = $this->createCustomerUser([
+            'password' => Hash::make('DeletePass123!'),
+        ]);
+
+        $service = app(AccountDeletionService::class);
+        $result = $service->requestCustomerDeletion($customer, 'customer_app');
+
+        $this->assertTrue($result->status === 'deleted' || $result->status === 'anonymized');
+
+        // The account is now closed/anonymized with a random password.
+        // Login with the old password should fail with 401 (unauthenticated).
+        $this->postJson('/api/v1/auth/customer/login', [
+            'email' => $customer->email,
+            'password' => 'DeletePass123!',
+        ])->assertStatus(401);
     }
 
     public function test_payment_status_endpoint_reconciles_pending_razorpay_order_from_gateway(): void

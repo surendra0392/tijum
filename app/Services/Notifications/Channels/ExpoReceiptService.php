@@ -151,7 +151,7 @@ class ExpoReceiptService
                 }
 
                 if ($summary['ok_count'] > 0) {
-                    $delivery->update([
+                    $delivery->applyOutcome([
                         'status' => NotificationDeliveryStatus::Delivered,
                         'delivered_at' => now(),
                         'error_code' => null,
@@ -160,7 +160,7 @@ class ExpoReceiptService
                     $updatedCount++;
                 } elseif (count($summary['errors']) > 0 && count($summary['errors']) >= $summary['total_tickets']) {
                     $firstError = $summary['errors'][0];
-                    $delivery->update([
+                    $delivery->applyOutcome([
                         'status' => NotificationDeliveryStatus::Failed,
                         'error_code' => $firstError['code'],
                         'error_description' => Str::limit($firstError['message'], 500),

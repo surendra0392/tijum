@@ -13,6 +13,7 @@ use App\Models\MarketingBanner;
 use App\Models\PlatformSetting;
 use App\Models\Property;
 use App\Models\SeoSetting;
+use App\Services\Accounts\AccountDeletionService;
 use App\Services\PropertySearchCustomerData;
 use App\Services\PropertySearchEligibility;
 use App\Services\Seo\SeoService;
@@ -36,6 +37,7 @@ class PublicPageController extends Controller
         private readonly StayTimingPolicy $timing,
         private readonly SeoService $seoService,
         private readonly SitemapService $sitemapService,
+        private readonly AccountDeletionService $accountDeletionService,
     ) {}
 
     public function home(): Response
@@ -332,6 +334,97 @@ class PublicPageController extends Controller
                     '@graph' => [
                         $this->organizationSchema(),
                         $this->breadcrumbSchema('Privacy Policy', route('public.privacy')),
+                    ],
+                ],
+            ),
+        ]);
+    }
+
+    public function accountDeletion(): Response
+    {
+        $contactConfig = config('tijum.contact', [
+            'email' => 'support@tijum.com',
+            'partners_email' => 'partners@tijum.com',
+            'phone' => '8142334033',
+            'hours' => 'Monday – Saturday: 9:00 AM – 8:00 PM IST',
+        ]);
+
+        return Inertia::render('public/account-deletion', [
+            'seo' => $this->buildSeoPayload(
+                title: 'Account Deletion — Close Your TIJUM Account',
+                description: 'Request deletion or closure of your TIJUM customer or partner account. Historical financial and booking records are retained as required by law.',
+                canonical: route('public.account-deletion'),
+                structuredData: [
+                    '@context' => 'https://schema.org',
+                    '@graph' => [
+                        $this->organizationSchema(),
+                        $this->breadcrumbSchema('Account Deletion', route('public.account-deletion')),
+                    ],
+                ],
+            ),
+            'contact' => $contactConfig,
+        ]);
+    }
+
+    public function submitAccountDeletion(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'account_type' => ['required', 'string', 'in:customer,partner'],
+            'email' => ['required', 'email', 'max:255'],
+            'confirm' => ['required', 'accepted'],
+        ]);
+
+        [$result, $plainToken, $requestReference] = $this->accountDeletionService->requestWebDeletion(
+            accountType: $validated['account_type'],
+            requesterEmail: $validated['email'],
+            source: 'web',
+        );
+
+        // Always return a generic response to avoid account enumeration.
+        $request->session()->flash('status', 'account-deletion-requested');
+
+        return to_route('public.account-deletion');
+    }
+
+    public function verifyAccountDeletion(string $reference, Request $request): Response
+    {
+        $token = $request->query('token', '');
+
+        if ($token === '') {
+            return Inertia::render('public/account-deletion-result', [
+                'success' => false,
+                'message' => 'The deletion link is missing a verification token.',
+                'seo' => $this->buildSeoPayload(
+                    title: 'Account Deletion — Invalid Link',
+                    description: 'The account deletion verification link is invalid or missing.',
+                    canonical: route('public.account-deletion.verify', ['reference' => $reference]),
+                    structuredData: [
+                        '@context' => 'https://schema.org',
+                        '@graph' => [
+                            $this->organizationSchema(),
+                            $this->breadcrumbSchema('Account Deletion', route('public.account-deletion')),
+                        ],
+                    ],
+                ),
+            ]);
+        }
+
+        $result = $this->accountDeletionService->processWebVerification($reference, $token);
+
+        return Inertia::render('public/account-deletion-result', [
+            'success' => $result->status === 'deleted' || $result->status === 'anonymized',
+            'message' => $result->message,
+            'deletion_status' => $result->status,
+            'blocking_reasons' => $result->blockers,
+            'seo' => $this->buildSeoPayload(
+                title: 'Account Deletion — Verification Result',
+                description: 'Result of your TIJUM account deletion verification.',
+                canonical: route('public.account-deletion.verify', ['reference' => $reference]),
+                structuredData: [
+                    '@context' => 'https://schema.org',
+                    '@graph' => [
+                        $this->organizationSchema(),
+                        $this->breadcrumbSchema('Account Deletion', route('public.account-deletion')),
                     ],
                 ],
             ),

@@ -11,14 +11,14 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
-Schedule::command('tijum:expire-reservations')->everyMinute()->withoutOverlapping();
-Schedule::command('tijum:send-notification-reminders')->everyFiveMinutes()->withoutOverlapping();
-Schedule::command('tijum:recover-notification-deliveries')->everyFiveMinutes()->withoutOverlapping();
-Schedule::command('tijum:publish-scheduled-content')->everyMinute()->withoutOverlapping();
-Schedule::command('tijum:rewards:process-expiry')->dailyAt('00:05')->withoutOverlapping();
-Schedule::command('tijum:rewards:qualify-pending')->hourly()->withoutOverlapping();
-Schedule::command('tijum:poll-push-receipts')->everyTenMinutes()->withoutOverlapping();
-Schedule::command('tijum:kyc:maintain')->everyTenMinutes()->withoutOverlapping();
+Schedule::command('tijum:expire-reservations')->everyMinute()->withoutOverlapping()->onOneServer();
+Schedule::command('tijum:send-notification-reminders')->everyFiveMinutes()->withoutOverlapping()->onOneServer();
+Schedule::command('tijum:recover-notification-deliveries')->everyFiveMinutes()->withoutOverlapping()->onOneServer();
+Schedule::command('tijum:publish-scheduled-content')->everyMinute()->withoutOverlapping()->onOneServer();
+Schedule::command('tijum:rewards:process-expiry')->dailyAt('00:05')->withoutOverlapping()->onOneServer();
+Schedule::command('tijum:rewards:qualify-pending')->hourly()->withoutOverlapping()->onOneServer();
+Schedule::command('tijum:poll-push-receipts')->everyTenMinutes()->withoutOverlapping()->onOneServer();
+Schedule::command('tijum:kyc:maintain')->everyTenMinutes()->withoutOverlapping()->onOneServer();
 
 $paymentRecoveryEnabled = fn (): bool => app(ReconcilePaymentRefund::class)->gatewayMode() !== null;
 $routeRecoveryEnabled = fn (): bool => app(RazorpayRouteService::class)->canTransfer();
@@ -27,11 +27,13 @@ foreach ([
     'tijum:reconcile-payment-events' => $paymentRecoveryEnabled,
     'tijum:reconcile-refunds' => $paymentRecoveryEnabled,
     'tijum:reconcile-route-transfers' => $routeRecoveryEnabled,
+    'tijum:process-account-deletion-requests' => true,
 ] as $command => $enabled) {
     Schedule::command($command)
         ->everyTenMinutes()
         ->withoutOverlapping()
+        ->onOneServer()
         ->when($enabled)
         ->runInBackground()
-        ->onFailure(fn () => Log::warning('Scheduled payment reconciliation finished with unresolved work.', ['command' => $command]));
+        ->onFailure(fn () => Log::warning('Scheduled command finished with unresolved work.', ['command' => $command]));
 }

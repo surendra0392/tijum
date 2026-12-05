@@ -220,7 +220,7 @@ class WebPushSubscriptionAndDeliveryTest extends TestCase
         $this->assertTrue($sent);
 
         $delivery->refresh();
-        $this->assertEquals(NotificationDeliveryStatus::Delivered, $delivery->status);
+        $this->assertEquals(NotificationDeliveryStatus::Accepted, $delivery->status);
         $this->assertSame('web_push', $delivery->provider);
 
         Http::assertSent(function (ClientRequest $request) use ($vapidKeys): bool {
@@ -318,7 +318,7 @@ class WebPushSubscriptionAndDeliveryTest extends TestCase
         );
 
         $delivery->refresh();
-        $this->assertEquals(NotificationDeliveryStatus::Delivered, $delivery->status);
+        $this->assertEquals(NotificationDeliveryStatus::Accepted, $delivery->status);
         $this->assertSame('web_push', $delivery->provider);
         $this->assertFalse((bool) config('tijum.notifications.channels.sms.enabled'));
         $this->assertFalse((bool) config('tijum.notifications.channels.whatsapp.enabled'));

@@ -592,7 +592,7 @@ class Cg09NotificationHardeningTest extends TestCase
 
         $fresh = $staleSending->fresh();
         $this->assertSame(NotificationDeliveryStatus::Queued, $fresh->status);
-        $this->assertSame(1, (int) $fresh->attempts);
+        $this->assertSame(0, (int) $fresh->attempts);
         $this->assertNull($fresh->claim_token);
 
         Queue::assertPushed(SendNotificationDeliveryJob::class, 1);

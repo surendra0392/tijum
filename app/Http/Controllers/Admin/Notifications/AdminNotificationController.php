@@ -207,9 +207,10 @@ class AdminNotificationController extends Controller
                 return 'ineligible';
             }
 
-            // Do not increment attempts here; SendNotificationDeliveryJob::handle() increments atomically on worker claim.
+            // Reset attempts on admin retry so the delivery gets a fresh retry budget.
             $locked->forceFill([
                 'status' => NotificationDeliveryStatus::Queued,
+                'attempts' => 0,
                 'error_code' => null,
                 'error_description' => null,
                 'failed_at' => null,

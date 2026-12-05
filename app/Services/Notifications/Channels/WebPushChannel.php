@@ -27,7 +27,7 @@ class WebPushChannel
     {
         if (! (bool) config('tijum.notifications.channels.web_push.enabled', false)) {
             if ($updateDeliveryStatus) {
-                $delivery->update([
+                $delivery->applyOutcome([
                     'status' => NotificationDeliveryStatus::Suppressed,
                     'error_code' => 'CHANNEL_DISABLED',
                     'error_description' => 'Web push channel is disabled.',
@@ -43,7 +43,7 @@ class WebPushChannel
 
         if ($publicKey === '' || $privateKey === '') {
             if ($updateDeliveryStatus) {
-                $delivery->update([
+                $delivery->applyOutcome([
                     'status' => NotificationDeliveryStatus::Suppressed,
                     'error_code' => 'WEB_PUSH_VAPID_NOT_CONFIGURED',
                     'error_description' => 'Web push skipped: VAPID credentials are not configured.',
@@ -132,14 +132,14 @@ class WebPushChannel
 
         if ($updateDeliveryStatus) {
             if ($sentAny) {
-                $delivery->update([
-                    'status' => NotificationDeliveryStatus::Delivered,
+                $delivery->applyOutcome([
+                    'status' => NotificationDeliveryStatus::Accepted,
                     'provider' => 'web_push',
                     'provider_message_id' => 'wp_'.substr(md5($delivery->idempotency_key), 0, 16),
-                    'delivered_at' => now(),
+                    'submitted_at' => now(),
                 ]);
             } else {
-                $delivery->update([
+                $delivery->applyOutcome([
                     'status' => NotificationDeliveryStatus::Failed,
                     'provider' => 'web_push',
                     'error_code' => 'WEB_PUSH_DELIVERY_FAILED',

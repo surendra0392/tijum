@@ -212,8 +212,17 @@ class InitiateExtensionPaymentOrder
 
             $payment = $attempts->first();
 
+            // An idempotency key previously used for an ORDER_AUTH_REJECTED
+            // attempt can be reused: no provider order was created.
             if ($keyed !== null && $keyed->id !== $payment?->id) {
-                throw ValidationException::withMessages(['payment' => 'This payment request identifier has already been used.']);
+                if ($keyed->failure_code === 'ORDER_AUTH_REJECTED') {
+                    $keyed->update([
+                        'failure_code' => 'SUPERSEDED_BY_RETRY',
+                        'failure_description' => 'Superseded by a new payment attempt with the same idempotency key.',
+                    ]);
+                } else {
+                    throw ValidationException::withMessages(['payment' => 'This payment request identifier has already been used.']);
+                }
             }
 
             if ($payment !== null) {

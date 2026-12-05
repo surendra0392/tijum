@@ -6,13 +6,12 @@ namespace App\Http\Controllers\Api\V1\Customer;
 
 use App\Http\Controllers\Api\V1\ApiController;
 use App\Http\Resources\Api\V1\CustomerProfileResource;
-use App\Models\MobileDevice;
 use App\Models\User;
+use App\Services\Accounts\AccountDeletionService;
 use App\Services\Kyc\CustomerKycOrchestrator;
 use App\Support\CustomerPhone;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -127,7 +126,7 @@ class CustomerProfileController extends ApiController
         return $this->success(['email_verified' => false], 'Verification link sent to your email address.');
     }
 
-    public function destroy(Request $request, CustomerKycOrchestrator $kycOrchestrator): JsonResponse
+    public function destroy(Request $request, AccountDeletionService $accountDeletionService): JsonResponse
     {
         /** @var User $user */
         $user = $request->user();
@@ -140,29 +139,22 @@ class CustomerProfileController extends ApiController
             return $this->error('The provided password is incorrect.', 'INVALID_PASSWORD', 422);
         }
 
-        if ($user->reservations()->exists()) {
-            return $this->error(
-                'Accounts with reservation history cannot be deleted directly because booking and financial records must be preserved.',
-                'ACCOUNT_DELETION_BLOCKED',
-                422
-            );
-        }
+        $result = $accountDeletionService->requestCustomerDeletion($user, 'customer_app');
 
-        $kycOrchestrator->handleAccountDeletion($user);
+        $status = match ($result->status) {
+            'deleted', 'anonymized' => 200,
+            'deferred' => 200,
+            default => 422,
+        };
 
-        DB::transaction(static function () use ($user): void {
-            MobileDevice::query()
-                ->where('notifiable_type', $user->getMorphClass())
-                ->where('notifiable_id', $user->id)
-                ->update([
-                    'is_active' => false,
-                    'revoked_at' => now(),
-                ]);
-
-            $user->tokens()->delete();
-            $user->delete();
-        }, 3);
-
-        return $this->success(null, 'Your customer account has been deleted.');
+        return $this->success(
+            [
+                'deletion_status' => $result->status,
+                'request_reference' => $result->requestReference,
+                'blocking_reasons' => $result->blockers,
+            ],
+            $result->message,
+            $status,
+        );
     }
 }

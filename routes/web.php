@@ -53,6 +53,12 @@ Route::get('/become-a-partner', [PublicPageController::class, 'becomeAPartner'])
 Route::get('/faqs', [PublicPageController::class, 'faqs'])->name('public.faqs');
 Route::get('/terms', [PublicPageController::class, 'terms'])->name('public.terms');
 Route::get('/privacy', [PublicPageController::class, 'privacy'])->name('public.privacy');
+Route::get('/account-deletion', [PublicPageController::class, 'accountDeletion'])->name('public.account-deletion');
+Route::post('/account-deletion', [PublicPageController::class, 'submitAccountDeletion'])
+    ->middleware('throttle:5,1')
+    ->name('public.account-deletion.store');
+Route::get('/account-deletion/verify/{reference}', [PublicPageController::class, 'verifyAccountDeletion'])
+    ->name('public.account-deletion.verify');
 Route::get('/grievance-redressal', [PublicPageController::class, 'grievanceRedressal'])->name('public.grievance-redressal');
 Route::get('/sitemap.xml', [PublicPageController::class, 'sitemap'])->name('public.sitemap');
 Route::get('/robots.txt', [PublicPageController::class, 'robots'])->name('public.robots');

@@ -25,7 +25,7 @@ class WhatsAppCloudApiChannel
     public function send(NotificationDelivery $delivery, TemplateDefinition $template, array $rendered): void
     {
         if (! (bool) config('tijum.notifications.channels.whatsapp.enabled', false)) {
-            $delivery->update([
+            $delivery->applyOutcome([
                 'status' => NotificationDeliveryStatus::Suppressed,
                 'error_code' => 'CHANNEL_DISABLED',
                 'error_description' => 'WhatsApp notification channel is disabled.',
@@ -36,7 +36,7 @@ class WhatsAppCloudApiChannel
 
         $recipient = $delivery->notifiable;
         if ($recipient === null) {
-            $delivery->update([
+            $delivery->applyOutcome([
                 'status' => NotificationDeliveryStatus::Failed,
                 'error_description' => 'Notifiable recipient not found.',
                 'failed_at' => now(),
@@ -47,7 +47,7 @@ class WhatsAppCloudApiChannel
 
         // 1. Explicit Opt-in Check
         if (! $this->preferenceService->hasWhatsAppOptIn($recipient)) {
-            $delivery->update([
+            $delivery->applyOutcome([
                 'status' => NotificationDeliveryStatus::Suppressed,
                 'error_code' => 'NO_WHATSAPP_OPT_IN',
                 'error_description' => 'Recipient has not provided explicit WhatsApp opt-in consent.',
@@ -58,7 +58,7 @@ class WhatsAppCloudApiChannel
 
         // 2. Validate template mapping
         if (empty($template->metaTemplateName)) {
-            $delivery->update([
+            $delivery->applyOutcome([
                 'status' => NotificationDeliveryStatus::Failed,
                 'error_code' => 'META_TEMPLATE_MISSING',
                 'error_description' => 'No approved Meta WhatsApp message template mapped for this notification.',
@@ -71,7 +71,7 @@ class WhatsAppCloudApiChannel
         // 3. Format destination phone
         $phone = $delivery->recipient_destination;
         if (! is_string($phone) || trim($phone) === '') {
-            $delivery->update([
+            $delivery->applyOutcome([
                 'status' => NotificationDeliveryStatus::Failed,
                 'error_code' => 'INVALID_PHONE_DESTINATION',
                 'error_description' => 'Recipient WhatsApp destination number is missing.',
@@ -89,7 +89,7 @@ class WhatsAppCloudApiChannel
         // 4. Test or simulated mode
         if ($mode === 'test' || empty($token) || empty($phoneId)) {
             $fakeWamid = 'wamid.'.strtoupper(bin2hex(random_bytes(16)));
-            $delivery->update([
+            $delivery->applyOutcome([
                 'status' => NotificationDeliveryStatus::Accepted,
                 'provider' => 'meta_cloud_api_simulated',
                 'provider_message_id' => $fakeWamid,
@@ -137,7 +137,7 @@ class WhatsAppCloudApiChannel
                 $data = $response->json();
                 $msgId = $data['messages'][0]['id'] ?? 'wamid.'.Str::random(16);
 
-                $delivery->update([
+                $delivery->applyOutcome([
                     'status' => NotificationDeliveryStatus::Accepted,
                     'provider' => 'meta_cloud_api',
                     'provider_message_id' => (string) $msgId,
@@ -148,7 +148,7 @@ class WhatsAppCloudApiChannel
                 $errCode = $body['error']['code'] ?? $response->status();
                 $errMsg = $body['error']['message'] ?? $response->body();
 
-                $delivery->update([
+                $delivery->applyOutcome([
                     'status' => NotificationDeliveryStatus::Failed,
                     'error_code' => 'META_API_ERR_'.$errCode,
                     'error_description' => substr((string) $errMsg, 0, 500),
@@ -156,7 +156,7 @@ class WhatsAppCloudApiChannel
                 ]);
             }
         } catch (Throwable $e) {
-            $delivery->update([
+            $delivery->applyOutcome([
                 'status' => NotificationDeliveryStatus::Failed,
                 'error_code' => 'WHATSAPP_EXCEPTION',
                 'error_description' => substr($e->getMessage(), 0, 500),

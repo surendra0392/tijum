@@ -9,11 +9,11 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Settings\ProfileDeleteRequest;
 use App\Http\Requests\Settings\ProfileUpdateRequest;
 use App\Models\User;
+use App\Services\Accounts\AccountDeletionService;
 use App\Services\Kyc\CustomerKycEligibilityService;
 use App\Services\Kyc\CustomerKycOrchestrator;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 use Laravel\Fortify\Features;
@@ -101,7 +101,7 @@ class ProfileController extends Controller
     public function destroy(
         ProfileDeleteRequest $request,
         LogoutPortalGuard $logoutPortalGuard,
-        CustomerKycOrchestrator $kycOrchestrator,
+        AccountDeletionService $accountDeletionService,
     ): RedirectResponse {
         $user = $request->user('web');
 
@@ -109,20 +109,22 @@ class ProfileController extends Controller
             abort(403);
         }
 
-        if ($user->reservations()->exists()) {
-            throw ValidationException::withMessages([
-                'password' => 'Accounts with reservation history cannot be deleted because booking records must be preserved.',
+        $result = $accountDeletionService->requestCustomerDeletion($user, 'web');
+
+        if ($result->status === 'deferred') {
+            Inertia::flash('toast', [
+                'type' => 'warning',
+                'message' => $result->message.' You can resolve the listed obligations and try again.',
             ]);
+
+            return to_route('profile.edit')->with('deletion_deferred', $result->blockers);
         }
 
-        $kycOrchestrator->handleAccountDeletion($user);
         $logoutPortalGuard->execute($request, 'web');
-
-        $user->delete();
 
         Inertia::flash('toast', [
             'type' => 'success',
-            'message' => __('Your customer account has been deleted.'),
+            'message' => $result->message,
         ]);
 
         return to_route('home');

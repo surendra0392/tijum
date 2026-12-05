@@ -74,6 +74,10 @@ class OwnerNotificationController extends ApiController
             ->where('notifiable_type', $owner->getMorphClass())
             ->where('notifiable_id', $owner->id)
             ->where('channel', NotificationChannel::InApp->value)
+            ->whereIn('status', [
+                NotificationDeliveryStatus::Delivered->value,
+                NotificationDeliveryStatus::Read->value,
+            ])
             ->first();
 
         if ($notification === null) {
@@ -111,6 +115,10 @@ class OwnerNotificationController extends ApiController
                 ->where('notifiable_type', $owner->getMorphClass())
                 ->where('notifiable_id', $owner->id)
                 ->where('channel', NotificationChannel::InApp->value)
+                ->whereIn('status', [
+                    NotificationDeliveryStatus::Delivered->value,
+                    NotificationDeliveryStatus::Read->value,
+                ])
                 ->whereNull('read_at')
                 ->update(['read_at' => $now]);
 

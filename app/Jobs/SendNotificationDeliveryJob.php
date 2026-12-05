@@ -134,6 +134,10 @@ class SendNotificationDeliveryJob implements ShouldQueue
 
         $canRetry = $this->canRetryOnQueue($delivery);
 
+        // Heartbeat: renew the lease before slow provider calls so recovery
+        // does not misclassify a live worker as stale.
+        $this->renewLease($delivery);
+
         try {
             match ($delivery->channel) {
                 NotificationChannel::InApp => $inAppChannel->send($delivery, $rendered),
@@ -217,8 +221,8 @@ class SendNotificationDeliveryJob implements ShouldQueue
             ->exists();
 
         if ($hasWebPush) {
-            $expoFailedOrInactive = ! $hasExpoDevices || $delivery->status === NotificationDeliveryStatus::Failed;
-            $webPushChannel->send($delivery, $rendered, updateDeliveryStatus: $expoFailedOrInactive);
+            // Web push always reports its own status independently of Expo.
+            $webPushChannel->send($delivery, $rendered, updateDeliveryStatus: true);
         }
 
         if (! $hasExpoDevices && ! $hasWebPush) {
@@ -226,24 +230,41 @@ class SendNotificationDeliveryJob implements ShouldQueue
         }
     }
 
-    public function failed(?Throwable $exception): void
+    /**
+     * Renew the delivery lease by updating claimed_at. This prevents the
+     * recovery command from misclassifying a live, long-running worker as stale.
+     */
+    private function renewLease(NotificationDelivery $delivery): void
     {
         if ($this->activeClaimToken === null) {
             return;
         }
 
         NotificationDelivery::query()
-            ->whereKey($this->delivery->id)
+            ->whereKey($delivery->id)
             ->where('status', NotificationDeliveryStatus::Sending->value)
             ->where('claim_token', $this->activeClaimToken)
-            ->update([
-                'status' => NotificationDeliveryStatus::Failed->value,
-                'error_code' => 'QUEUE_JOB_FAILED',
-                'error_description' => substr($exception?->getMessage() ?? 'Max queue retry attempts exhausted', 0, 500),
-                'failed_at' => now(),
-                'claim_token' => null,
-                'claimed_at' => null,
-                'next_retry_at' => null,
-            ]);
+            ->update(['claimed_at' => now()]);
+    }
+
+    public function failed(?Throwable $exception): void
+    {
+        // The activeClaimToken is set at runtime and is null when the queue
+        // failure callback reconstructs the job from the original payload.
+        // Reload the delivery by ID and mark it failed regardless of claim state.
+        $delivery = NotificationDelivery::query()->whereKey($this->delivery->id)->first();
+        if (! $delivery instanceof NotificationDelivery) {
+            return;
+        }
+
+        $delivery->applyOutcome([
+            'status' => NotificationDeliveryStatus::Failed,
+            'error_code' => 'QUEUE_JOB_FAILED',
+            'error_description' => substr($exception?->getMessage() ?? 'Max queue retry attempts exhausted', 0, 500),
+            'failed_at' => now(),
+            'claim_token' => null,
+            'claimed_at' => null,
+            'next_retry_at' => null,
+        ]);
     }
 }

@@ -15,7 +15,7 @@ class InAppDatabaseChannel
     {
         $recipient = $delivery->notifiable;
         if ($recipient === null) {
-            $delivery->update([
+            $delivery->applyOutcome([
                 'status' => NotificationDeliveryStatus::Failed,
                 'error_description' => 'Notifiable recipient model not found.',
                 'failed_at' => now(),
@@ -33,22 +33,24 @@ class InAppDatabaseChannel
             'action_url' => $delivery->payload['action_url'] ?? null,
         ]);
 
-        DB::table('notifications')->insert([
-            'id' => $notificationId,
-            'type' => 'App\\Notifications\\TijumDatabaseNotification',
-            'notifiable_type' => $recipient->getMorphClass(),
-            'notifiable_id' => $recipient->getKey(),
-            'data' => json_encode($payload, JSON_THROW_ON_ERROR),
-            'read_at' => null,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+        DB::transaction(static function () use ($delivery, $notificationId, $recipient, $payload): void {
+            DB::table('notifications')->insert([
+                'id' => $notificationId,
+                'type' => 'App\\Notifications\\TijumDatabaseNotification',
+                'notifiable_type' => $recipient->getMorphClass(),
+                'notifiable_id' => $recipient->getKey(),
+                'data' => json_encode($payload, JSON_THROW_ON_ERROR),
+                'read_at' => null,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
 
-        $delivery->update([
-            'status' => NotificationDeliveryStatus::Delivered,
-            'provider' => 'database',
-            'provider_message_id' => $notificationId,
-            'delivered_at' => now(),
-        ]);
+            $delivery->applyOutcome([
+                'status' => NotificationDeliveryStatus::Delivered,
+                'provider' => 'database',
+                'provider_message_id' => $notificationId,
+                'delivered_at' => now(),
+            ]);
+        }, 3);
     }
 }

@@ -7,11 +7,10 @@ namespace App\Http\Controllers\Api\V1\Owner;
 use App\Enums\OwnerStatus;
 use App\Http\Controllers\Api\V1\ApiController;
 use App\Http\Resources\Api\V1\OwnerProfileResource;
-use App\Models\MobileDevice;
 use App\Models\Owner;
+use App\Services\Accounts\AccountDeletionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -110,7 +109,7 @@ class OwnerProfileController extends ApiController
         return $this->success(null, 'Password updated successfully');
     }
 
-    public function destroy(Request $request): JsonResponse
+    public function destroy(Request $request, AccountDeletionService $accountDeletionService): JsonResponse
     {
         /** @var Owner $owner */
         $owner = $request->user();
@@ -123,27 +122,22 @@ class OwnerProfileController extends ApiController
             return $this->error('The provided password is incorrect.', 'INVALID_PASSWORD', 422);
         }
 
-        if ($owner->properties()->exists() || $owner->settlements()->exists()) {
-            return $this->error(
-                'Partner accounts with registered properties or financial settlement history cannot be deleted directly.',
-                'PARTNER_ACCOUNT_DELETION_BLOCKED',
-                422
-            );
-        }
+        $result = $accountDeletionService->requestOwnerDeletion($owner, 'partner_app');
 
-        DB::transaction(static function () use ($owner): void {
-            MobileDevice::query()
-                ->where('notifiable_type', $owner->getMorphClass())
-                ->where('notifiable_id', $owner->id)
-                ->update([
-                    'is_active' => false,
-                    'revoked_at' => now(),
-                ]);
+        $status = match ($result->status) {
+            'deleted', 'anonymized' => 200,
+            'deferred' => 200,
+            default => 422,
+        };
 
-            $owner->tokens()->delete();
-            $owner->delete();
-        }, 3);
-
-        return $this->success(null, 'Your partner account has been deleted.');
+        return $this->success(
+            [
+                'deletion_status' => $result->status,
+                'request_reference' => $result->requestReference,
+                'blocking_reasons' => $result->blockers,
+            ],
+            $result->message,
+            $status,
+        );
     }
 }

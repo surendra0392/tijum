@@ -74,46 +74,45 @@ class NotificationDispatcher
                     $seed = $idempotencySeed ?? $relatedReference ?? ($related ? (string) $related->getKey() : $eventId);
                     $idempotencyKey = hash('sha256', "{$eventType}:{$recipient->getMorphClass()}:{$recipient->getKey()}:{$channel->value}:{$seed}");
 
-                    // Check for existing delivery with this idempotency key
-                    $existing = NotificationDelivery::query()->where('idempotency_key', $idempotencyKey)->first();
-                    if ($existing !== null) {
-                        $deliveries[] = $existing;
-
-                        continue;
-                    }
-
                     $isEligible = $this->preferenceService->isChannelEnabledForRecipient(
                         $recipient,
                         $channel,
                         $eventDef['category']
                     );
 
-                    $delivery = NotificationDelivery::query()->create([
-                        'event_id' => $eventId,
-                        'idempotency_key' => $idempotencyKey,
-                        'notifiable_type' => $recipient->getMorphClass(),
-                        'notifiable_id' => $recipient->getKey(),
-                        'channel' => $channel,
-                        'category' => $eventDef['category'],
-                        'template_code' => $template->code,
-                        'template_version' => $template->version,
-                        'recipient_destination' => $destination,
-                        'status' => $isEligible ? NotificationDeliveryStatus::Queued : NotificationDeliveryStatus::Suppressed,
-                        'provider' => null,
-                        'provider_message_id' => null,
-                        'attempts' => 0,
-                        'subject' => $template->subjectTemplate,
-                        'payload' => $variables,
-                        'error_code' => $isEligible ? null : 'PREFERENCE_OR_CHANNEL_DISABLED',
-                        'error_description' => $isEligible ? null : 'Suppressed by recipient preference or channel configuration.',
-                        'related_type' => $related?->getMorphClass(),
-                        'related_id' => $related?->getKey(),
-                        'related_reference' => $relatedReference,
-                    ]);
+                    // Check for existing delivery with this idempotency key.
+                    // idempotency_key has a unique DB constraint; firstOrCreate
+                    // is safe under concurrent dispatch because a duplicate insert
+                    // will fail and we fall back to fetching the existing row.
+                    $delivery = NotificationDelivery::query()->firstOrCreate(
+                        ['idempotency_key' => $idempotencyKey],
+                        [
+                            'event_id' => $eventId,
+                            'notifiable_type' => $recipient->getMorphClass(),
+                            'notifiable_id' => $recipient->getKey(),
+                            'channel' => $channel,
+                            'category' => $eventDef['category'],
+                            'template_code' => $template->code,
+                            'template_version' => $template->version,
+                            'recipient_destination' => $destination,
+                            'status' => $isEligible ? NotificationDeliveryStatus::Queued : NotificationDeliveryStatus::Suppressed,
+                            'provider' => null,
+                            'provider_message_id' => null,
+                            'attempts' => 0,
+                            'subject' => $template->subjectTemplate,
+                            'payload' => $variables,
+                            'error_code' => $isEligible ? null : 'PREFERENCE_OR_CHANNEL_DISABLED',
+                            'error_description' => $isEligible ? null : 'Suppressed by recipient preference or channel configuration.',
+                            'related_type' => $related?->getMorphClass(),
+                            'related_id' => $related?->getKey(),
+                            'related_reference' => $relatedReference,
+                        ]
+                    );
 
                     $deliveries[] = $delivery;
 
-                    if ($isEligible) {
+                    // Only dispatch the job for newly created (not pre-existing) eligible deliveries.
+                    if ($isEligible && $delivery->wasRecentlyCreated) {
                         SendNotificationDeliveryJob::dispatch($delivery)->afterCommit();
                     }
                 }
