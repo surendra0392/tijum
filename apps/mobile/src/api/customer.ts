@@ -118,6 +118,8 @@ export const CustomerApi = {
     initiatePayment: (reference: string) =>
         ApiClient.post<ApiResponse<PaymentOrderPayload>>(
             `customer/reservations/${reference}/payment/initiate`,
+            undefined,
+            { idempotencyKey: `book_pay_${reference}` },
         ),
 
     verifyPayment: (
@@ -347,6 +349,10 @@ export const CustomerApi = {
     unregisterDevice: (deviceInstallationId: string) =>
         ApiClient.delete<ApiResponse<null>>('customer/devices/unregister', {
             device_installation_id: deviceInstallationId,
+        }),
+    deleteAccount: (password: string) =>
+        ApiClient.delete<ApiResponse<null>>('customer/account', undefined, {
+            body: JSON.stringify({ password }),
         }),
 
     // Digital Identity Verification (CG-01)

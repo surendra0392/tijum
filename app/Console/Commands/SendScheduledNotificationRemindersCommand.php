@@ -19,8 +19,9 @@ use App\Services\Reviews\ReviewEligibilityService;
 use App\Services\StayTimingPolicy;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
+use Illuminate\Contracts\Console\Isolatable;
 
-class SendScheduledNotificationRemindersCommand extends Command
+class SendScheduledNotificationRemindersCommand extends Command implements Isolatable
 {
     protected $signature = 'tijum:send-notification-reminders';
 
@@ -202,11 +203,22 @@ class SendScheduledNotificationRemindersCommand extends Command
     private function sendGrievanceSlaWarnings(NotificationDispatcher $dispatcher, CarbonImmutable $now): void
     {
         $cases = CustomerProtectionCase::query()
-            ->whereIn('status', [CaseStatus::Open->value, CaseStatus::UnderReview->value])
+            ->whereIn('status', [
+                CaseStatus::Open->value,
+                CaseStatus::Acknowledged->value,
+                CaseStatus::UnderReview->value,
+                CaseStatus::RelocationOffered->value,
+                CaseStatus::RefundReview->value,
+            ])
             ->where('priority', 'urgent')
-            ->where('created_at', '<=', $now->subHours(24))
+            ->where(function ($query) use ($now): void {
+                $query->where('created_at', '<=', $now->subHours(24))
+                    ->orWhere('sla_due_at', '<=', $now);
+            })
             ->with(['property', 'reservation'])
-            ->limit(5)
+            ->orderBy('sla_due_at')
+            ->orderBy('id')
+            ->limit(25)
             ->get();
 
         foreach ($cases as $case) {

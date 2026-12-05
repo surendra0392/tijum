@@ -120,6 +120,9 @@ export const MAX_REVOCATION_QUEUE_BYTES = 1900;
 const ACTIVE_SESSION_TOKEN_KEY = 'tijum_active_session_token';
 const ACTIVE_PRINCIPAL_TYPE_KEY = 'tijum_active_principal_type';
 const ACTIVE_DEVICE_SESSION_ID_KEY = 'tijum_active_device_session_id';
+const DEVICE_INSTALLATION_ID_KEY = 'tijum_device_installation_id';
+const PENDING_DEVICE_UNREGISTER_KEY = 'tijum_pending_device_unregister';
+const ACTIVE_PAYMENT_CONTINUATION_KEY = 'tijum_active_payment_continuation';
 const PENDING_REVOCATIONS_QUEUE_KEY = 'tijum_pending_revocations_queue';
 // Legacy single-item key for backward migration
 const LEGACY_PENDING_REVOCATION_KEY = 'tijum_pending_revocation_token';
@@ -145,6 +148,21 @@ export interface RevocationQueueItem {
     recordedAt: number;
     retryCount?: number;
     lastError?: string;
+    deviceInstallationId?: string;
+}
+
+export interface PendingDeviceUnregisterRecord {
+    accountType: 'customer' | 'partner';
+    installationId: string;
+    token: string;
+    recordedAt: number;
+}
+
+export interface ActivePaymentContinuationRecord {
+    bookingReference: string;
+    extensionReference?: string | null;
+    orderId?: string | null;
+    startedAt: number;
 }
 
 export class SecureTokenStorage {
@@ -396,6 +414,7 @@ export class SecureTokenStorage {
     static async recordPendingRevocation(
         token: string,
         principalType: PrincipalType,
+        deviceInstallationId?: string,
     ): Promise<boolean> {
         let succeeded = false;
         let thrownError: unknown = null;
@@ -413,6 +432,9 @@ export class SecureTokenStorage {
                         principalType,
                         recordedAt: Date.now(),
                         retryCount: 0,
+                        ...(deviceInstallationId
+                            ? { deviceInstallationId }
+                            : {}),
                     });
                     while (
                         filtered.length > MAX_REVOCATION_QUEUE_ITEMS ||
@@ -596,9 +618,120 @@ export class SecureTokenStorage {
         }
     }
 
-    // Backwards-compatible aliases
+    // Persistent device installation identifier across login/logout lifecycles
     static async getInstallationId(): Promise<string> {
-        return this.getDeviceSessionId();
+        try {
+            let id = await activeStorage.getItemAsync(
+                DEVICE_INSTALLATION_ID_KEY,
+            );
+            if (!id) {
+                id =
+                    'inst_' +
+                    Math.random().toString(36).substring(2, 15) +
+                    '_' +
+                    Date.now().toString(36);
+                await activeStorage.setItemAsync(
+                    DEVICE_INSTALLATION_ID_KEY,
+                    id,
+                );
+            }
+            return id;
+        } catch {
+            return 'inst_fallback_' + Date.now().toString(36);
+        }
+    }
+
+    static async recordPendingDeviceUnregister(
+        record: PendingDeviceUnregisterRecord,
+    ): Promise<void> {
+        try {
+            await activeStorage.setItemAsync(
+                PENDING_DEVICE_UNREGISTER_KEY,
+                JSON.stringify(record),
+            );
+        } catch {
+            // Non-blocking fallback
+        }
+    }
+
+    static async getPendingDeviceUnregister(): Promise<PendingDeviceUnregisterRecord | null> {
+        try {
+            const raw = await activeStorage.getItemAsync(
+                PENDING_DEVICE_UNREGISTER_KEY,
+            );
+            if (!raw) {
+                return null;
+            }
+            const parsed = JSON.parse(raw);
+            if (
+                parsed &&
+                (parsed.accountType === 'customer' ||
+                    parsed.accountType === 'partner') &&
+                typeof parsed.installationId === 'string' &&
+                typeof parsed.token === 'string'
+            ) {
+                return parsed as PendingDeviceUnregisterRecord;
+            }
+            await activeStorage
+                .deleteItemAsync(PENDING_DEVICE_UNREGISTER_KEY)
+                .catch(() => {});
+            return null;
+        } catch {
+            return null;
+        }
+    }
+
+    static async clearPendingDeviceUnregister(): Promise<void> {
+        await activeStorage
+            .deleteItemAsync(PENDING_DEVICE_UNREGISTER_KEY)
+            .catch(() => {});
+    }
+
+    static async setActivePaymentContinuation(
+        record: ActivePaymentContinuationRecord,
+    ): Promise<void> {
+        try {
+            await activeStorage.setItemAsync(
+                ACTIVE_PAYMENT_CONTINUATION_KEY,
+                JSON.stringify(record),
+            );
+        } catch {
+            // Non-blocking fallback
+        }
+    }
+
+    static async getActivePaymentContinuation(): Promise<ActivePaymentContinuationRecord | null> {
+        try {
+            const raw = await activeStorage.getItemAsync(
+                ACTIVE_PAYMENT_CONTINUATION_KEY,
+            );
+            if (!raw) {
+                return null;
+            }
+            const parsed = JSON.parse(raw);
+            if (
+                !parsed ||
+                typeof parsed.bookingReference !== 'string' ||
+                typeof parsed.startedAt !== 'number'
+            ) {
+                await this.clearActivePaymentContinuation();
+                return null;
+            }
+            // Expire stale continuation records older than 30 minutes
+            if (Date.now() - parsed.startedAt > 30 * 60 * 1000) {
+                await this.clearActivePaymentContinuation();
+                return null;
+            }
+            return parsed as ActivePaymentContinuationRecord;
+        } catch {
+            return null;
+        }
+    }
+
+    static async clearActivePaymentContinuation(): Promise<void> {
+        await activeStorage
+            .deleteItemAsync(ACTIVE_PAYMENT_CONTINUATION_KEY)
+            .catch(() => {});
     }
 
     static async getToken(): Promise<string | null> {
@@ -638,7 +771,11 @@ export interface ReconcileResult {
 export async function reconcilePendingRevocationQueue(
     requester?: (
         endpoint: string,
-        options: { method: string; headers: Record<string, string> },
+        options: {
+            method: string;
+            headers: Record<string, string>;
+            body?: string;
+        },
     ) => Promise<any>,
 ): Promise<ReconcileResult> {
     const result: ReconcileResult = {
@@ -678,6 +815,14 @@ export async function reconcilePendingRevocationQueue(
                     await requester(endpoint, {
                         method: 'POST',
                         headers: { Authorization: `Bearer ${item.token}` },
+                        ...(item.deviceInstallationId
+                            ? {
+                                  body: JSON.stringify({
+                                      device_installation_id:
+                                          item.deviceInstallationId,
+                                  }),
+                              }
+                            : {}),
                     });
                 }
 

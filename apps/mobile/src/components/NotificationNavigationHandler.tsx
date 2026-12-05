@@ -7,13 +7,21 @@ import { PushNotificationService } from '../notifications/PushNotificationServic
 
 export function NotificationNavigationHandler() {
     const router = useRouter();
-    const { isLoading, principalType } = useAuth();
+    const { isLoading, principalType, setPendingRedirect } = useAuth();
     const handledResponseIds = useRef(new Set<string>());
 
     useEffect(() => {
         if (Platform.OS === 'web' || isLoading) {
             return;
         }
+
+        void PushNotificationService.configureAndroidChannels();
+
+        const foregroundSub =
+            PushNotificationService.addNotificationReceivedListener(() => {
+                // Ensure foreground deliveries trigger badge visibility when supported
+                void PushNotificationService.syncBadgeCount(1);
+            });
 
         const handleResponse = (response: NotificationResponse) => {
             const request = response.notification
@@ -39,6 +47,7 @@ export function NotificationNavigationHandler() {
                     action_url?: string;
                     booking_reference?: string;
                     case_reference?: string;
+                    ticket_reference?: string;
                     settlement_reference?: string;
                     data?: Record<string, unknown>;
                 },
@@ -46,6 +55,12 @@ export function NotificationNavigationHandler() {
             );
 
             if (validation.allowed && validation.targetRoute) {
+                void PushNotificationService.syncBadgeCount(0);
+                router.push(validation.targetRoute as never);
+            } else if (validation.targetRoute) {
+                if (validation.intendedRoute) {
+                    setPendingRedirect(validation.intendedRoute);
+                }
                 router.push(validation.targetRoute as never);
             } else {
                 console.warn(
@@ -68,8 +83,11 @@ export function NotificationNavigationHandler() {
             },
         );
 
-        return () => subscription.remove();
-    }, [isLoading, principalType, router]);
+        return () => {
+            foregroundSub.remove();
+            subscription.remove();
+        };
+    }, [isLoading, principalType, router, setPendingRedirect]);
 
     return null;
 }

@@ -832,6 +832,7 @@ const styles = StyleSheet.create({
     actionChip: {
         flexDirection: 'row',
         alignItems: 'center',
+        minHeight: 44,
         paddingHorizontal: Spacing.sm,
         paddingVertical: 5,
         borderRadius: BorderRadius.sm,

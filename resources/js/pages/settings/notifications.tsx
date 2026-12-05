@@ -34,6 +34,7 @@ export default function NotificationSettings({ preferences, user }: Props) {
     const { data, setData, put, processing, recentlySuccessful } = useForm({
         in_app_operational: preferences.in_app_operational,
         email_operational: preferences.email_operational,
+        push_operational: preferences.push_operational ?? true,
         sms_operational: preferences.sms_operational,
         whatsapp_opted_in: preferences.whatsapp_opted_in,
     });
@@ -87,9 +88,9 @@ export default function NotificationSettings({ preferences, user }: Props) {
                         </CardHeader>
                         <CardContent className="space-y-2 text-sm leading-relaxed text-muted-foreground">
                             <p>
-                                These include reservation submissions, host
-                                acceptances and declines, the 15-minute payment
-                                window, booking receipts, cancellation and
+                                These include instant booking holds, payment
+                                confirmations, stay extension updates, check-in
+                                and checkout confirmations, cancellation and
                                 refund notices, and urgent safety
                                 communications.
                             </p>
@@ -154,6 +155,28 @@ export default function NotificationSettings({ preferences, user }: Props) {
                                     checked={data.email_operational}
                                     onCheckedChange={(checked) =>
                                         setData('email_operational', checked)
+                                    }
+                                />
+                            </div>
+
+                            <div className="flex items-center justify-between gap-4">
+                                <div className="min-w-0 space-y-0.5">
+                                    <label
+                                        htmlFor="push_operational"
+                                        className="cursor-pointer font-heading text-sm font-medium text-tijum-plum dark:text-foreground"
+                                    >
+                                        Mobile &amp; browser push updates
+                                    </label>
+                                    <p className="text-xs text-muted-foreground">
+                                        Operational arrival reminders and review
+                                        prompts on your signed-in devices.
+                                    </p>
+                                </div>
+                                <Switch
+                                    id="push_operational"
+                                    checked={data.push_operational}
+                                    onCheckedChange={(checked) =>
+                                        setData('push_operational', checked)
                                     }
                                 />
                             </div>
@@ -232,7 +255,7 @@ export default function NotificationSettings({ preferences, user }: Props) {
                                             </div>
                                             <p className="text-xs text-tijum-plum-muted dark:text-muted-foreground">
                                                 A quick channel for payment
-                                                countdowns, accepted bookings,
+                                                countdowns, confirmed bookings,
                                                 and stay details.
                                             </p>
                                         </div>

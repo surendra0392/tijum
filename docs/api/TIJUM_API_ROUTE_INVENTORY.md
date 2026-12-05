@@ -38,12 +38,13 @@
 | 21 | `POST` | `/api/v1/auth/owner/revoke-all` | `api.v1.auth.owner.revoke-all` | `OwnerAuthController@revokeAll` | `sanctum` (`role:owner`) | 10/min |
 | 22 | `GET` | `/api/v1/auth/owner/tokens` | `api.v1.auth.owner.tokens` | `OwnerAuthController@tokens` | `sanctum` (`role:owner`) | 60/min |
 | 23 | `DELETE`| `/api/v1/auth/owner/tokens/{id}` | `api.v1.auth.owner.tokens.delete` | `OwnerAuthController@deleteToken` | `sanctum` (`role:owner`) | 60/min |
-| **CUSTOMER ACCOUNT & DEVICES (5 ROUTES)** |
+| **CUSTOMER ACCOUNT & DEVICES (6 ROUTES)** |
 | 24 | `GET` | `/api/v1/customer/profile` | `api.v1.customer.profile.show` | `CustomerProfileController@show` | `sanctum` (`role:customer`) | 60/min |
 | 25 | `PUT` | `/api/v1/customer/profile` | `api.v1.customer.profile.update` | `CustomerProfileController@update` | `sanctum` (`role:customer`) | 30/min |
 | 26 | `PUT` | `/api/v1/customer/password` | `api.v1.customer.password.update` | `CustomerProfileController@updatePassword`| `sanctum` (`role:customer`)| 10/min |
-| 27 | `POST` | `/api/v1/customer/devices/register` | `api.v1.customer.devices.register` | `CustomerDeviceController@register`| `sanctum` (`role:customer`) | 60/min |
-| 28 | `DELETE`| `/api/v1/customer/devices/unregister`| `api.v1.customer.devices.unregister`| `CustomerDeviceController@unregister`| `sanctum` (`role:customer`)| 60/min |
+| 26b | `DELETE`| `/api/v1/customer/account` | `api.v1.customer.account.destroy` | `CustomerProfileController@destroy` | `sanctum` (`role:customer`) | 5/min |
+| 27 | `POST` | `/api/v1/customer/devices/register` | `api.v1.customer.devices.register` | `CustomerDeviceController@register`| `sanctum` (`role:customer`) | 30/min |
+| 28 | `DELETE`| `/api/v1/customer/devices/unregister`| `api.v1.customer.devices.unregister`| `CustomerDeviceController@unregister`| `sanctum` (`role:customer`)| 30/min |
 | **CUSTOMER WISHLIST (4 ROUTES)** |
 | 29 | `GET` | `/api/v1/customer/wishlist` | `api.v1.customer.wishlist.index` | `CustomerWishlistController@index` | `sanctum` (`role:customer`) | 60/min |
 | 30 | `POST` | `/api/v1/customer/wishlist/{property}` | `api.v1.customer.wishlist.store` | `CustomerWishlistController@store` | `sanctum` (`role:customer`) | 60/min |
@@ -85,10 +86,11 @@
 | 56 | `GET` | `/api/v1/customer/notifications/unread-count` | `api.v1.customer.notifications.unread-count`| `CustomerNotificationController@unreadCount`| `sanctum` (`role:customer`)| 60/min |
 | 57 | `POST` | `/api/v1/customer/notifications/{id}/read` | `api.v1.customer.notifications.read` | `CustomerNotificationController@markRead` | `sanctum` (`role:customer`) | 60/min |
 | 58 | `POST` | `/api/v1/customer/notifications/mark-all-read` | `api.v1.customer.notifications.mark-all-read` | `CustomerNotificationController@markAllRead` | `sanctum` (`role:customer`) | 60/min |
-| **OWNER PORTAL API (19 ROUTES)** |
+| **OWNER PORTAL API (20 ROUTES)** |
 | 59 | `GET` | `/api/v1/owner/profile` | `api.v1.owner.profile.show` | `OwnerProfileController@show` | `sanctum` (`role:owner`) | 60/min |
 | 60 | `PUT` | `/api/v1/owner/profile` | `api.v1.owner.profile.update` | `OwnerProfileController@update` | `sanctum` (`role:owner`) | 30/min |
 | 61 | `PUT` | `/api/v1/owner/password` | `api.v1.owner.password.update` | `OwnerProfileController@updatePassword` | `sanctum` (`role:owner`) | 10/min |
+| 61b | `DELETE`| `/api/v1/owner/account` | `api.v1.owner.account.destroy` | `OwnerProfileController@destroy` | `sanctum` (`role:owner`) | 5/min |
 | 62 | `GET` | `/api/v1/owner/dashboard` | `api.v1.owner.dashboard` | `OwnerDashboardController` | `sanctum` (`role:owner`) | 60/min |
 | 63 | `GET` | `/api/v1/owner/properties` | `api.v1.owner.properties.index` | `OwnerPropertyController@index` | `sanctum` (`role:owner`) | 60/min |
 | 64 | `GET` | `/api/v1/owner/properties/{id}` | `api.v1.owner.properties.show` | `OwnerPropertyController@show` | `sanctum` (`role:owner`) | 60/min |
@@ -98,8 +100,8 @@
 | 68 | `POST` | `/api/v1/owner/reservations/{reference}/check-out` | `api.v1.owner.reservations.check-out` | `OwnerReservationController@checkOut` | `sanctum` (`role:owner`) | 30/min |
 | 69 | `GET` | `/api/v1/owner/financial/summary` | `api.v1.owner.financial.summary` | `OwnerFinancialController@summary` | `sanctum` (`role:owner`) | 60/min |
 | 70 | `GET` | `/api/v1/owner/financial/settlements` | `api.v1.owner.financial.settlements` | `OwnerFinancialController@settlements` | `sanctum` (`role:owner`) | 60/min |
-| 71 | `POST` | `/api/v1/owner/devices/register` | `api.v1.owner.devices.register` | `OwnerDeviceController@register` | `sanctum` (`role:owner`) | 60/min |
-| 72 | `DELETE`| `/api/v1/owner/devices/unregister` | `api.v1.owner.devices.unregister` | `OwnerDeviceController@unregister` | `sanctum` (`role:owner`) | 60/min |
+| 71 | `POST` | `/api/v1/owner/devices/register` | `api.v1.owner.devices.register` | `OwnerDeviceController@register` | `sanctum` (`role:owner`) | 30/min |
+| 72 | `DELETE`| `/api/v1/owner/devices/unregister` | `api.v1.owner.devices.unregister` | `OwnerDeviceController@unregister` | `sanctum` (`role:owner`) | 30/min |
 | 73 | `GET` | `/api/v1/owner/notifications` | `api.v1.owner.notifications.index` | `OwnerNotificationController@index` | `sanctum` (`role:owner`) | 60/min |
 | 74 | `GET` | `/api/v1/owner/notifications/unread-count` | `api.v1.owner.notifications.unread-count` | `OwnerNotificationController@unreadCount` | `sanctum` (`role:owner`) | 60/min |
 | 75 | `POST` | `/api/v1/owner/notifications/{id}/read` | `api.v1.owner.notifications.read` | `OwnerNotificationController@markRead` | `sanctum` (`role:owner`) | 60/min |
@@ -107,4 +109,4 @@
 | 77 | `GET` | `/api/v1/customer/rewards/coupons` | `api.v1.customer.rewards.coupons` | `CustomerRewardsController@coupons` | `sanctum` (`role:customer`) | 60/min |
 
 ---
-*Verified against Laravel Route Registrar: 78 routes active.*
+*Updated against Laravel Route Registrar with CG-09 self-service account deletion and rate-hardened device registration endpoints.*

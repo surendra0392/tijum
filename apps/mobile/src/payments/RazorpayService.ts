@@ -129,8 +129,9 @@ export class RazorpayPaymentService {
                 `Stay Reservation ${payload.booking_reference}`,
             order_id: payload.order_id,
             theme: {
-                color: '#442F41', // Deep Plum
+                color: payload.theme?.color || '#442F41', // Deep Plum
             },
+            ...(payload.notes ? { notes: payload.notes } : {}),
         };
 
         if (customerDetails) {

@@ -61,6 +61,7 @@ interface Metrics {
     delivered: number;
     failed: number;
     pending: number;
+    stuck_sending?: number;
     delivery_rate: number;
 }
 
@@ -90,6 +91,10 @@ function getDeliverySemanticStatus(st: string): SemanticStatus {
             return 'rejected';
         case 'suppressed':
             return 'neutral';
+        case 'accepted':
+            return 'info';
+        case 'cancelled':
+            return 'cancelled';
         case 'sending':
         case 'retrying':
             return 'processing';
@@ -107,8 +112,13 @@ function getDeliveryStatusLabel(st: string): string {
             return 'Failed';
         case 'suppressed':
             return 'Suppressed';
-        case 'sending':
+        case 'accepted':
+            return 'Accepted';
+        case 'cancelled':
+            return 'Cancelled';
         case 'retrying':
+            return 'Retrying';
+        case 'sending':
             return 'Sending';
         default:
             return 'Queued';
@@ -206,6 +216,13 @@ export default function AdminNotificationDeliveriesIndex({
                         aria-hidden="true"
                     />
                 );
+            case 'push':
+                return (
+                    <Smartphone
+                        className="size-3.5 text-indigo-600 dark:text-indigo-400"
+                        aria-hidden="true"
+                    />
+                );
             case 'sms':
                 return (
                     <Smartphone
@@ -239,6 +256,15 @@ export default function AdminNotificationDeliveriesIndex({
                         className="border-status-info-border bg-status-info-bg text-status-info-fg"
                     >
                         Email
+                    </Badge>
+                );
+            case 'push':
+                return (
+                    <Badge
+                        variant="outline"
+                        className="border-indigo-200 bg-indigo-50 text-indigo-800 dark:border-indigo-500/35 dark:bg-indigo-950/35 dark:text-indigo-300"
+                    >
+                        Push
                     </Badge>
                 );
             case 'sms':
@@ -314,9 +340,13 @@ export default function AdminNotificationDeliveriesIndex({
                         className="border-l-4 border-l-emerald-500"
                     />
                     <StatCard
-                        label="Failed / Suppressed"
+                        label="Failed Deliveries"
                         value={metrics.failed.toLocaleString()}
-                        helperText="Retriable via operations"
+                        helperText={
+                            (metrics.stuck_sending ?? 0) > 0
+                                ? `${metrics.stuck_sending} stale Sending (>5m) recoverable`
+                                : 'Retriable via operations'
+                        }
                         icon={AlertCircle}
                         className="border-l-4 border-l-rose-500"
                     />
@@ -582,6 +612,8 @@ export default function AdminNotificationDeliveriesIndex({
                                                     {[
                                                         'failed',
                                                         'suppressed',
+                                                        'sending',
+                                                        'queued',
                                                     ].includes(
                                                         delivery.status,
                                                     ) && (

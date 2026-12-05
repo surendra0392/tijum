@@ -999,9 +999,9 @@ const styles = StyleSheet.create({
         opacity: 0.9,
     },
     notificationBell: {
-        width: 38,
-        height: 38,
-        borderRadius: 19,
+        width: 44,
+        height: 44,
+        borderRadius: 22,
         backgroundColor: 'rgba(255,255,255,0.15)',
         alignItems: 'center',
         justifyContent: 'center',

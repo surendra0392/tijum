@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api\V1\Customer;
 
 use App\Actions\Payments\InitiateExtensionPaymentOrder;
+use App\Actions\Payments\RecordCapturedPayment;
 use App\Actions\Payments\VerifyExtensionCheckoutPayment;
 use App\Actions\Reservations\CancelStayExtension;
 use App\Actions\Reservations\CreateStayExtension;
@@ -208,6 +209,7 @@ class CustomerStayExtensionController extends ApiController
         Request $request,
         string $reference,
         string $extensionReference,
+        RecordCapturedPayment $reconcileCaptured,
     ): JsonResponse {
         /** @var User $user */
         $user = $request->user();
@@ -221,6 +223,13 @@ class CustomerStayExtensionController extends ApiController
 
         $latestPayment = $extension->payments->first(static fn (ReservationPayment $p): bool => $p->isCaptured())
             ?? $extension->payments->sortByDesc('id')->first();
+
+        if ($extension->status === ReservationExtensionStatus::AwaitingPayment && $latestPayment instanceof ReservationPayment) {
+            $reconcileCaptured->reconcilePendingOrderFromGateway($latestPayment);
+            $extension = $extension->fresh(['reservation', 'payments']) ?? $extension;
+            $latestPayment = $extension->payments->first(static fn (ReservationPayment $p): bool => $p->isCaptured())
+                ?? $extension->payments->sortByDesc('id')->first();
+        }
 
         return $this->success([
             'booking_reference' => $extension->reservation->booking_reference,

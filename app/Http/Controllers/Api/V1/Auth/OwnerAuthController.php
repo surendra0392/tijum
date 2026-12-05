@@ -8,6 +8,7 @@ use App\Actions\Owner\Auth\RegisterOwner;
 use App\Http\Controllers\Api\V1\ApiController;
 use App\Http\Requests\Owner\Auth\RegisterRequest;
 use App\Http\Resources\Api\V1\OwnerProfileResource;
+use App\Models\MobileDevice;
 use App\Models\Owner;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -122,6 +123,19 @@ class OwnerAuthController extends ApiController
     {
         $owner = $request->user();
         if ($owner instanceof Owner) {
+            $deviceId = $request->input('device_installation_id');
+            if (is_string($deviceId) && $deviceId !== '') {
+                MobileDevice::query()
+                    ->where('device_installation_id', $deviceId)
+                    ->where('notifiable_type', $owner->getMorphClass())
+                    ->where('notifiable_id', $owner->id)
+                    ->active()
+                    ->update([
+                        'is_active' => false,
+                        'revoked_at' => now(),
+                    ]);
+            }
+
             $owner->currentAccessToken()?->delete();
         }
 
@@ -132,6 +146,15 @@ class OwnerAuthController extends ApiController
     {
         $owner = $request->user();
         if ($owner instanceof Owner) {
+            MobileDevice::query()
+                ->where('notifiable_type', $owner->getMorphClass())
+                ->where('notifiable_id', $owner->id)
+                ->active()
+                ->update([
+                    'is_active' => false,
+                    'revoked_at' => now(),
+                ]);
+
             $owner->tokens()->delete();
         }
 

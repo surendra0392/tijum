@@ -109,6 +109,7 @@ Route::prefix('v1')->group(function (): void {
         Route::get('profile', [CustomerProfileController::class, 'show'])->name('api.v1.customer.profile.show');
         Route::put('profile', [CustomerProfileController::class, 'update'])->name('api.v1.customer.profile.update');
         Route::put('password', [CustomerProfileController::class, 'updatePassword'])->name('api.v1.customer.password.update');
+        Route::delete('account', [CustomerProfileController::class, 'destroy'])->name('api.v1.customer.account.destroy');
         Route::post('email/verification-notification', [CustomerProfileController::class, 'resendVerification'])
             ->middleware('throttle:6,1')
             ->name('api.v1.customer.verification.send');
@@ -172,8 +173,12 @@ Route::prefix('v1')->group(function (): void {
         Route::post('notifications/mark-all-read', [CustomerNotificationController::class, 'markAllRead'])->name('api.v1.customer.notifications.mark-all-read');
 
         // Push Device Registration
-        Route::post('devices/register', [CustomerDeviceController::class, 'register'])->name('api.v1.customer.devices.register');
-        Route::delete('devices/unregister', [CustomerDeviceController::class, 'unregister'])->name('api.v1.customer.devices.unregister');
+        Route::post('devices/register', [CustomerDeviceController::class, 'register'])
+            ->middleware('throttle:30,1')
+            ->name('api.v1.customer.devices.register');
+        Route::delete('devices/unregister', [CustomerDeviceController::class, 'unregister'])
+            ->middleware('throttle:30,1')
+            ->name('api.v1.customer.devices.unregister');
 
         // Wishlist
         Route::get('wishlist', [CustomerWishlistController::class, 'index'])->name('api.v1.customer.wishlist.index');
@@ -200,6 +205,7 @@ Route::prefix('v1')->group(function (): void {
         Route::get('profile', [OwnerProfileController::class, 'show'])->name('api.v1.owner.profile.show');
         Route::put('profile', [OwnerProfileController::class, 'update'])->name('api.v1.owner.profile.update');
         Route::put('password', [OwnerProfileController::class, 'updatePassword'])->name('api.v1.owner.password.update');
+        Route::delete('account', [OwnerProfileController::class, 'destroy'])->name('api.v1.owner.account.destroy');
 
         // Dashboard
         Route::get('dashboard', OwnerDashboardController::class)->name('api.v1.owner.dashboard');
@@ -288,7 +294,11 @@ Route::prefix('v1')->group(function (): void {
         Route::post('notifications/mark-all-read', [OwnerNotificationController::class, 'markAllRead'])->name('api.v1.owner.notifications.mark-all-read');
 
         // Push Device Registration
-        Route::post('devices/register', [OwnerDeviceController::class, 'register'])->name('api.v1.owner.devices.register');
-        Route::delete('devices/unregister', [OwnerDeviceController::class, 'unregister'])->name('api.v1.owner.devices.unregister');
+        Route::post('devices/register', [OwnerDeviceController::class, 'register'])
+            ->middleware('throttle:30,1')
+            ->name('api.v1.owner.devices.register');
+        Route::delete('devices/unregister', [OwnerDeviceController::class, 'unregister'])
+            ->middleware('throttle:30,1')
+            ->name('api.v1.owner.devices.unregister');
     });
 });

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
@@ -81,6 +81,7 @@ export default function CustomerNotificationsScreen() {
     const [pushActive, setPushActive] = useState(true);
     const [smsActive, setSmsActive] = useState(false);
     const [whatsappActive, setWhatsappActive] = useState(false);
+    const markInFlightIdsRef = useRef<Set<number>>(new Set());
 
     const isGuest =
         !token ||
@@ -233,7 +234,7 @@ export default function CustomerNotificationsScreen() {
         const code = (notification.template_code || '').toLowerCase();
 
         // Guard customer inbox against accidentally routing to partner-only screens
-        if (code.startsWith('owner.')) {
+        if (code.startsWith('partner.') || code.startsWith('owner.')) {
             return null;
         }
         if (
@@ -279,7 +280,8 @@ export default function CustomerNotificationsScreen() {
     };
 
     const handleNotificationPress = async (notification: NotificationItem) => {
-        if (!notification.is_read) {
+        if (!notification.is_read && !markInFlightIdsRef.current.has(notification.id)) {
+            markInFlightIdsRef.current.add(notification.id);
             setNotifications((items) =>
                 items.map((item) =>
                     item.id === notification.id
@@ -297,6 +299,8 @@ export default function CustomerNotificationsScreen() {
                             : item,
                     ),
                 );
+            } finally {
+                markInFlightIdsRef.current.delete(notification.id);
             }
         }
 
@@ -490,7 +494,7 @@ export default function CustomerNotificationsScreen() {
                     }
                     renderItem={({ item }: { item: NotificationItem }) => (
                         <TouchableOpacity
-                            accessibilityLabel={`Open notification: ${item.title}`}
+                            accessibilityLabel={`Open notification: ${item.title}${!item.is_read ? ' (Unread)' : ''}`}
                             accessibilityRole="button"
                             style={styles.notificationCard}
                             onPress={() => handleNotificationPress(item)}

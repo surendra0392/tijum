@@ -60,15 +60,21 @@ export default function PartnerSettlementsScreen() {
     const [currentPage, setCurrentPage] = useState(1);
     const [lastPage, setLastPage] = useState(1);
     const [loading, setLoading] = useState(false);
+    const [loadingMore, setLoadingMore] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
     const isGuest = !token || authState !== 'owner_authenticated';
 
     const loadFinances = useCallback(async (page = 1) => {
+        if (page > 1 && loadingMore) {
+            return;
+        }
         try {
             if (page === 1) {
                 setLoading(true);
+            } else {
+                setLoadingMore(true);
             }
             setErrorMessage(null);
             const [res, sumRes] = await Promise.all([
@@ -97,8 +103,9 @@ export default function PartnerSettlementsScreen() {
             }
         } finally {
             setLoading(false);
+            setLoadingMore(false);
         }
-    }, [activeTab]);
+    }, [activeTab, loadingMore]);
 
     useEffect(() => {
         if (isGuest) {
@@ -444,10 +451,18 @@ export default function PartnerSettlementsScreen() {
 
                         {currentPage < lastPage ? (
                             <TouchableOpacity
-                                style={[styles.retryBtn, { alignSelf: 'center', marginTop: Spacing.md }]}
+                                style={[
+                                    styles.retryBtn,
+                                    { alignSelf: 'center', marginTop: Spacing.md, minHeight: 44, justifyContent: 'center' },
+                                ]}
+                                disabled={loadingMore}
+                                accessibilityRole="button"
+                                accessibilityLabel="Load older settlement statements"
                                 onPress={() => void loadFinances(currentPage + 1)}
                             >
-                                <Text style={styles.retryBtnText}>Load Older Statements</Text>
+                                <Text style={styles.retryBtnText}>
+                                    {loadingMore ? 'Loading...' : 'Load Older Statements'}
+                                </Text>
                             </TouchableOpacity>
                         ) : null}
                     </View>

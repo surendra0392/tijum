@@ -209,16 +209,20 @@ export default function PropertyMediaScreen() {
             );
         } catch (err: unknown) {
             const apiErr = err as {
+                message?: string;
+                errors?: Record<string, string[]>;
                 response?: {
                     data?: { message?: string; errors?: Record<string, string[]> };
                 };
             };
-            const firstValidationErr = apiErr?.response?.data?.errors
-                ? Object.values(apiErr.response.data.errors)[0]?.[0]
+            const fieldErrors = apiErr?.errors ?? apiErr?.response?.data?.errors;
+            const firstValidationErr = fieldErrors
+                ? Object.values(fieldErrors)[0]?.[0]
                 : null;
             setUploadError(
                 firstValidationErr ||
                     apiErr?.response?.data?.message ||
+                    apiErr?.message ||
                     'Could not upload image. Ensure the image is JPG/PNG/WEBP under 10MB.',
             );
         } finally {
@@ -236,9 +240,14 @@ export default function PropertyMediaScreen() {
             });
             await fetchMedia();
         } catch (err: unknown) {
+            const apiErr = err as {
+                message?: string;
+                response?: { data?: { message?: string } };
+            };
             const message =
-                (err as { response?: { data?: { message?: string } } })?.response?.data
-                    ?.message || 'Failed to update cover photo.';
+                apiErr?.response?.data?.message ||
+                apiErr?.message ||
+                'Failed to update cover photo.';
             Alert.alert('Update Failed', message);
         } finally {
             setActionInFlightId(null);
@@ -313,9 +322,14 @@ export default function PropertyMediaScreen() {
                             await OwnerApi.deleteMedia(propertyId, item.id);
                             await fetchMedia();
                         } catch (err: unknown) {
+                            const apiErr = err as {
+                                message?: string;
+                                response?: { data?: { message?: string } };
+                            };
                             const message =
-                                (err as { response?: { data?: { message?: string } } })
-                                    ?.response?.data?.message || 'Failed to delete photograph.';
+                                apiErr?.response?.data?.message ||
+                                apiErr?.message ||
+                                'Failed to delete photograph.';
                             Alert.alert('Error', message);
                         } finally {
                             setActionInFlightId(null);

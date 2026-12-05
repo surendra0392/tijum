@@ -28,12 +28,15 @@ use App\Http\Controllers\Public\PropertySearchController;
 use App\Http\Controllers\Public\PublicPageController;
 use App\Http\Controllers\Public\ReferralRedirectController;
 use App\Http\Controllers\Public\ReviewPolicyController;
+use App\Http\Controllers\Public\WellKnownLinksController;
 use App\Http\Controllers\Shared\ReviewReportController;
 use App\Http\Controllers\Webhooks\RazorpayWebhookController;
 use App\Http\Controllers\Webhooks\SmsWebhookController;
 use App\Http\Controllers\Webhooks\WhatsAppWebhookController;
 use Illuminate\Support\Facades\Route;
 
+Route::get('/.well-known/apple-app-site-association', [WellKnownLinksController::class, 'appleAppSiteAssociation'])->name('well-known.aasa');
+Route::get('/.well-known/assetlinks.json', [WellKnownLinksController::class, 'assetLinks'])->name('well-known.assetlinks');
 Route::get('/', [PublicPageController::class, 'home'])->name('home');
 Route::get('/search', PropertySearchController::class)->name('public.search');
 Route::get('/explore', PropertySearchController::class)->name('public.explore');

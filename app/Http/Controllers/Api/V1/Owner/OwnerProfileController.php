@@ -7,9 +7,11 @@ namespace App\Http\Controllers\Api\V1\Owner;
 use App\Enums\OwnerStatus;
 use App\Http\Controllers\Api\V1\ApiController;
 use App\Http\Resources\Api\V1\OwnerProfileResource;
+use App\Models\MobileDevice;
 use App\Models\Owner;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -106,5 +108,42 @@ class OwnerProfileController extends ApiController
             ->delete();
 
         return $this->success(null, 'Password updated successfully');
+    }
+
+    public function destroy(Request $request): JsonResponse
+    {
+        /** @var Owner $owner */
+        $owner = $request->user();
+
+        $validated = $request->validate([
+            'password' => ['required', 'string'],
+        ]);
+
+        if (! Hash::check($validated['password'], $owner->password)) {
+            return $this->error('The provided password is incorrect.', 'INVALID_PASSWORD', 422);
+        }
+
+        if ($owner->properties()->exists() || $owner->settlements()->exists()) {
+            return $this->error(
+                'Partner accounts with registered properties or financial settlement history cannot be deleted directly.',
+                'PARTNER_ACCOUNT_DELETION_BLOCKED',
+                422
+            );
+        }
+
+        DB::transaction(static function () use ($owner): void {
+            MobileDevice::query()
+                ->where('notifiable_type', $owner->getMorphClass())
+                ->where('notifiable_id', $owner->id)
+                ->update([
+                    'is_active' => false,
+                    'revoked_at' => now(),
+                ]);
+
+            $owner->tokens()->delete();
+            $owner->delete();
+        }, 3);
+
+        return $this->success(null, 'Your partner account has been deleted.');
     }
 }

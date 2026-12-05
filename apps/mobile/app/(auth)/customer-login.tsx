@@ -106,7 +106,14 @@ export default function CustomerLoginScreen() {
             );
             resetTwoFactorChallenge();
             const pendingTarget = consumePendingRedirect();
-            router.replace((pendingTarget || '/(customer)/explore') as never);
+            const safeTarget =
+                pendingTarget &&
+                (pendingTarget.startsWith('/(customer)') ||
+                    pendingTarget.startsWith('/help') ||
+                    pendingTarget.startsWith('/legal'))
+                    ? pendingTarget
+                    : '/(customer)/explore';
+            router.replace(safeTarget as never);
         } catch (err: any) {
             const classification = classifyCustomerLoginError(err);
             if (classification.kind === 'two_factor_required') {

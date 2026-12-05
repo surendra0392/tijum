@@ -199,4 +199,30 @@ class RecordCapturedPayment
                 : $reservation;
         }, 3);
     }
+
+    /**
+     * Reconcile a pending Razorpay order against provider order-payments on client status polling.
+     */
+    public function reconcilePendingOrderFromGateway(ReservationPayment $payment): void
+    {
+        if ($payment->gateway !== 'razorpay'
+            || preg_match('/^order_[A-Za-z0-9_]+$/D', (string) $payment->gateway_order_id) !== 1
+            || $payment->isCaptured()
+            || $this->gateway->getPublicKey() === '') {
+            return;
+        }
+
+        try {
+            $payments = $this->gateway->fetchOrderPayments($payment->gateway_order_id);
+            foreach ($payments as $entity) {
+                if (($entity['status'] ?? null) === 'captured' && is_string($entity['id'] ?? null)) {
+                    $this->execute($payment, $entity, $entity['id']);
+
+                    return;
+                }
+            }
+        } catch (\Throwable) {
+            // Fall back safely to authoritative DB state when gateway check is unavailable or stubbed.
+        }
+    }
 }

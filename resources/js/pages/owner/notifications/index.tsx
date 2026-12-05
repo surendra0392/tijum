@@ -61,7 +61,7 @@ export default function OwnerNotificationsIndex({
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <PageHeader
                     title="Partner Notifications"
-                    description="Stay updated with new booking requests, confirmed reservations, settlement payouts, and guest reviews."
+                    description="Stay updated with confirmed bookings, instant stay extensions, settlement payouts, and guest reviews."
                 />
 
                 <div className="flex flex-wrap items-center gap-2">

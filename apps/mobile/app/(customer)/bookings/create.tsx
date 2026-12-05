@@ -55,10 +55,14 @@ export default function CreateReservationScreen() {
     // Form State
     const [selectedRoomId, setSelectedRoomId] = useState<number | null>(null);
     const [checkInDate, setCheckInDate] = useState<string>(() => {
-        // Tomorrow by default
-        const tomorrow = new Date();
-        tomorrow.setDate(tomorrow.getDate() + 1);
-        return tomorrow.toISOString().split('T')[0];
+        // Compute tomorrow's calendar date strictly in IST (Asia/Kolkata)
+        const istFormatter = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Kolkata',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+        });
+        return istFormatter.format(new Date(Date.now() + 24 * 60 * 60 * 1000));
     });
     const [durationType, setDurationType] = useState<
         'daily' | 'weekly' | 'monthly'
@@ -512,7 +516,6 @@ export default function CreateReservationScreen() {
                 );
             }
         } catch (e: any) {
-            setSubmissionToken(createUuid());
             if (shouldPromptCustomerKyc(e)) {
                 const returnTo = `/(customer)/bookings/create?property_slug=${encodeURIComponent(
                     property?.slug || property_slug || '',

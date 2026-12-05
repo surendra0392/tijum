@@ -446,7 +446,7 @@ export class ApiClient {
     static async delete<T>(
         endpoint: string,
         queryParams?: Record<string, any>,
-        requestOptions?: Omit<ApiRequestOptions, 'method' | 'body'>,
+        requestOptions?: Omit<ApiRequestOptions, 'method'>,
     ): Promise<T> {
         let url = endpoint;
         const query = buildQueryString(queryParams);

@@ -16,6 +16,7 @@
             <file>tests/Feature/Reservations/MySqlStayExtensionConcurrencyTest.php</file>
             <file>tests/Feature/Protection/MySqlRelocationConcurrencyTest.php</file>
             <file>tests/Feature/Kyc/MySqlCustomerKycConcurrencyTest.php</file>
+            <file>tests/Feature/Notifications/MySqlNotificationConcurrencyTest.php</file>
         </testsuite>
     </testsuites>
     <php>

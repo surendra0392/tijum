@@ -37,6 +37,7 @@ export default function OwnerNotificationSettings({
     const { data, setData, put, processing, recentlySuccessful } = useForm({
         in_app_operational: preferences.in_app_operational,
         email_operational: preferences.email_operational,
+        push_operational: preferences.push_operational ?? true,
         sms_operational: preferences.sms_operational,
         whatsapp_opted_in: preferences.whatsapp_opted_in,
     });
@@ -55,7 +56,7 @@ export default function OwnerNotificationSettings({
             <div className="space-y-6">
                 <PageHeader
                     title="Partner Notification Settings"
-                    description="Configure how you receive booking requests, reservation confirmations, settlement reports, and guest reviews."
+                    description="Configure how you receive confirmed bookings, stay extensions, settlement reports, and guest reviews."
                 />
 
                 {recentlySuccessful && (
@@ -91,9 +92,9 @@ export default function OwnerNotificationSettings({
                             <p>
                                 Critical partner communications include:{' '}
                                 <strong className="text-tijum-plum dark:text-foreground">
-                                    Incoming customer reservation requests
-                                    (action required), customer payment
-                                    confirmations, guest cancellation notices,
+                                    Confirmed reservations requiring room
+                                    allocation, guest stay extensions, customer
+                                    payment confirmations, cancellation notices,
                                     settlement batch completions, and customer
                                     grievance notifications
                                 </strong>
@@ -166,6 +167,30 @@ export default function OwnerNotificationSettings({
                                 />
                             </div>
 
+                            {/* Push */}
+                            <div className="flex items-center justify-between rounded-xl border border-tijum-surface/80 bg-tijum-cream/40 p-4 dark:border-border dark:bg-muted/35">
+                                <div className="space-y-0.5 pr-4">
+                                    <label
+                                        htmlFor="push_operational"
+                                        className="cursor-pointer text-sm font-medium text-foreground"
+                                    >
+                                        Mobile &amp; Browser Push Alerts
+                                    </label>
+                                    <p className="text-xs text-muted-foreground">
+                                        Arrival digests, new guest reviews, and
+                                        operational reminders on registered
+                                        devices.
+                                    </p>
+                                </div>
+                                <Switch
+                                    id="push_operational"
+                                    checked={data.push_operational}
+                                    onCheckedChange={(checked) =>
+                                        setData('push_operational', checked)
+                                    }
+                                />
+                            </div>
+
                             {/* SMS */}
                             <div className="flex items-center justify-between rounded-xl border border-tijum-surface/80 bg-tijum-cream/40 p-4 dark:border-border dark:bg-muted/35">
                                 <div className="space-y-0.5 pr-4">
@@ -180,7 +205,7 @@ export default function OwnerNotificationSettings({
                                     </label>
                                     <p className="text-xs text-muted-foreground">
                                         Urgent SMS alerts for time-sensitive
-                                        reservation requests.
+                                        check-in and reservation updates.
                                     </p>
                                 </div>
                                 <Switch
@@ -207,8 +232,8 @@ export default function OwnerNotificationSettings({
                                 </CardTitle>
                             </div>
                             <CardDescription>
-                                Instant booking alerts on WhatsApp to respond
-                                quickly to prospective guests.
+                                Optional alerts on WhatsApp for guest check-in
+                                preparation and operational updates.
                             </CardDescription>
                         </CardHeader>
                         <CardContent className="space-y-4">
@@ -236,8 +261,8 @@ export default function OwnerNotificationSettings({
                                             </div>
                                             <p className="text-xs text-emerald-800/90 dark:text-emerald-300/90">
                                                 Receive instant notifications
-                                                when guests request stays or
-                                                complete payments.
+                                                when guests complete bookings or
+                                                stay extensions.
                                             </p>
                                         </div>
                                         <Switch
@@ -260,7 +285,7 @@ export default function OwnerNotificationSettings({
                                         receive approved WhatsApp Utility
                                         notifications from TIJUM Stays &amp;
                                         Meals regarding your property listings,
-                                        booking requests, and guest arrivals.
+                                        confirmed bookings, and guest arrivals.
                                         You can withdraw consent at any time
                                         here or by replying <code>STOP</code> on
                                         WhatsApp.

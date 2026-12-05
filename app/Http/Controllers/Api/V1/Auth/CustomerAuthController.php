@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\V1\ApiController;
 use App\Http\Resources\Api\V1\CustomerProfileResource;
 use App\Models\MarketingConsentRecord;
 use App\Models\MarketingSubscriber;
+use App\Models\MobileDevice;
 use App\Models\User;
 use App\Services\Rewards\LoyaltyPointsService;
 use App\Services\Rewards\ReferralService;
@@ -243,6 +244,19 @@ class CustomerAuthController extends ApiController
     {
         $user = $request->user();
         if ($user instanceof User) {
+            $deviceId = $request->input('device_installation_id');
+            if (is_string($deviceId) && $deviceId !== '') {
+                MobileDevice::query()
+                    ->where('device_installation_id', $deviceId)
+                    ->where('notifiable_type', $user->getMorphClass())
+                    ->where('notifiable_id', $user->id)
+                    ->active()
+                    ->update([
+                        'is_active' => false,
+                        'revoked_at' => now(),
+                    ]);
+            }
+
             $user->currentAccessToken()?->delete();
         }
 
@@ -253,6 +267,15 @@ class CustomerAuthController extends ApiController
     {
         $user = $request->user();
         if ($user instanceof User) {
+            MobileDevice::query()
+                ->where('notifiable_type', $user->getMorphClass())
+                ->where('notifiable_id', $user->id)
+                ->active()
+                ->update([
+                    'is_active' => false,
+                    'revoked_at' => now(),
+                ]);
+
             $user->tokens()->delete();
         }
 

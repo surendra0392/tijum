@@ -14,10 +14,10 @@ export interface ResolvedStartingPrice {
 export function resolveStartingPrice(
     property: StartingPriceInput,
 ): ResolvedStartingPrice | null {
-    const candidates: Array<{
+    const candidates: {
         paise: number | null | undefined;
         unit: 'month' | 'week' | 'day';
-    }> = [
+    }[] = [
         { paise: property.starting_price_monthly_paise, unit: 'month' },
         { paise: property.starting_price_weekly_paise, unit: 'week' },
         { paise: property.starting_price_daily_paise, unit: 'day' },

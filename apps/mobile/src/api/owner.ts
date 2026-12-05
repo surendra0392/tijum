@@ -550,4 +550,8 @@ export const OwnerApi = {
         ApiClient.delete<ApiResponse<null>>('owner/devices/unregister', {
             device_installation_id: deviceInstallationId,
         }),
+    deleteAccount: (password: string) =>
+        ApiClient.delete<ApiResponse<null>>('owner/account', undefined, {
+            body: JSON.stringify({ password }),
+        }),
 };

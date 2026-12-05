@@ -551,6 +551,46 @@ paths:
           description: No-show reported
         '422':
           description: No-show precondition violation
+  /customer/account:
+    delete:
+      tags: [Customer Reservations]
+      summary: Self-service customer account deletion (requires current password; blocks with 422 if reservation history exists)
+      operationId: deleteCustomerAccount
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Customer account deleted, tokens revoked, and active devices deactivated
+        '422':
+          description: Invalid password or account deletion blocked due to existing reservation history
+  /owner/account:
+    delete:
+      tags: [Owner Reservations]
+      summary: Self-service partner account deletion (requires current password; blocks with 422 if property or settlement history exists)
+      operationId: deleteOwnerAccount
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Partner account deleted, tokens revoked, and active devices deactivated
+        '422':
+          description: Invalid password or account deletion blocked due to existing properties or financial settlements
 components:
   securitySchemes:
     sanctumAuth:

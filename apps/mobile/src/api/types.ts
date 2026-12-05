@@ -477,7 +477,6 @@ export interface Reservation {
     cancellation_reason?: string | null;
     payment_deadline_at?: string;
     payment_window_expires_at?: string;
-    owner_decision_deadline_at?: string;
     confirmed_at?: string;
     cancelled_at?: string;
     created_at: string;
@@ -1147,6 +1146,10 @@ export interface PaymentOrderPayload {
     description: string;
     booking_reference: string;
     payment_deadline_at: string;
+    theme?: {
+        color?: string;
+    };
+    notes?: Record<string, string | number | boolean>;
 }
 
 // Rewards, Loyalty & Promotion Types
@@ -1419,14 +1422,20 @@ export interface PropertyVerificationDocumentItem {
 }
 
 export interface PropertyVerificationChecklistItem {
-    document_type: string;
+    type?: string;
+    document_type?: string;
     label: string;
+    guidance?: string;
+    accepted_formats?: string;
     required: boolean;
     fulfilled: boolean;
+    document?: PropertyVerificationDocumentItem | null;
 }
 
 export interface PropertyVerificationDocumentsResponse {
-    documents: PropertyVerificationDocumentItem[];
+    property_id?: number;
+    documents_complete?: boolean;
+    documents?: PropertyVerificationDocumentItem[];
     checklist: PropertyVerificationChecklistItem[];
     required_types?: (string | { type: string; label: string })[];
 }

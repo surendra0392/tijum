@@ -21,8 +21,7 @@
             "infoPlist": {
                 "ITSAppUsesNonExemptEncryption": false,
                 "NSCameraUsageDescription": "TIJUM requires camera access so accommodation partners and guests can capture property photographs, verification documents, and support case evidence.",
-                "NSPhotoLibraryUsageDescription": "TIJUM requires photo library access so you can upload property gallery photographs, verification documents, and support case attachments.",
-                "NSLocationWhenInUseUsageDescription": "TIJUM uses your location while using the app to show nearby verified hostels, PGs, homestays, and co-living spaces."
+                "NSPhotoLibraryUsageDescription": "TIJUM requires photo library access so you can upload property gallery photographs, verification documents, and support case attachments."
             }
         },
         "android": {
@@ -72,6 +71,31 @@
                             "scheme": "https",
                             "host": "tijum.com",
                             "pathPrefix": "/legal"
+                        },
+                        {
+                            "scheme": "https",
+                            "host": "tijum.com",
+                            "pathPrefix": "/r"
+                        },
+                        {
+                            "scheme": "https",
+                            "host": "tijum.com",
+                            "pathPrefix": "/my-support"
+                        },
+                        {
+                            "scheme": "https",
+                            "host": "tijum.com",
+                            "pathPrefix": "/support-tickets"
+                        },
+                        {
+                            "scheme": "https",
+                            "host": "tijum.com",
+                            "pathPrefix": "/rewards"
+                        },
+                        {
+                            "scheme": "https",
+                            "host": "tijum.com",
+                            "pathPrefix": "/settings"
                         }
                     ],
                     "category": ["BROWSABLE", "DEFAULT"]
@@ -96,7 +120,8 @@
                 "expo-image-picker",
                 {
                     "photosPermission": "TIJUM requires photo library access so you can upload property gallery photographs, verification documents, and support case attachments.",
-                    "cameraPermission": "TIJUM requires camera access so accommodation partners and guests can capture property photographs, verification documents, and support case evidence."
+                    "cameraPermission": "TIJUM requires camera access so accommodation partners and guests can capture property photographs, verification documents, and support case evidence.",
+                    "microphonePermission": false
                 }
             ],
             "./plugins/withRazorpayConfig.cjs"

@@ -98,6 +98,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         string | null
     >(null);
     const pendingRedirectRef = useRef<string | null>(null);
+    const unauthorizedInFlightRef = useRef<boolean>(false);
+    const logoutInFlightRef = useRef<boolean>(false);
 
     const setPendingRedirect = (route: string | null) => {
         pendingRedirectRef.current = route;
@@ -119,6 +121,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const reconcilePendingRevocations = useCallback(async () => {
         try {
             await reconcilePendingRevocationQueue((endpoint, options) =>
+                ApiClient.request(endpoint, {
+                    ...options,
+                    skipAuthInterceptor: true,
+                }),
+            );
+            await PushNotificationService.reconcilePendingUnregister((endpoint, options) =>
                 ApiClient.request(endpoint, {
                     ...options,
                     skipAuthInterceptor: true,
@@ -239,6 +247,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     useEffect(() => {
         setUnauthorizedHandler(() => {
+            if (logoutInFlightRef.current || unauthorizedInFlightRef.current) {
+                return;
+            }
+            unauthorizedInFlightRef.current = true;
             setToken(null);
             setPrincipalType(null);
             setCustomerUser(null);
@@ -301,6 +313,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             setCustomerUser(res.data.user);
             setPartnerUser(null);
             setAuthNotice(null);
+            unauthorizedInFlightRef.current = false;
             setSessionEpoch((prev) => prev + 1);
             setAuthState('customer_authenticated');
 
@@ -375,6 +388,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             setCustomerUser(res.data.user);
             setPartnerUser(null);
             setAuthNotice(null);
+            unauthorizedInFlightRef.current = false;
             setSessionEpoch((prev) => prev + 1);
             setAuthState('customer_authenticated');
 
@@ -434,6 +448,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             setPartnerUser(res.data.owner);
             setCustomerUser(null);
             setAuthNotice(null);
+            unauthorizedInFlightRef.current = false;
             setSessionEpoch((prev) => prev + 1);
             setAuthState('owner_authenticated');
 
@@ -518,6 +533,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             setPartnerUser(res.data.owner);
             setCustomerUser(null);
             setAuthNotice(null);
+            unauthorizedInFlightRef.current = false;
             setSessionEpoch((prev) => prev + 1);
             setAuthState('owner_authenticated');
 
@@ -537,52 +553,72 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
      * purges SecureStore and local caches.
      */
     const logoutInternal = async (transitionToGuest: boolean = true) => {
+        if (logoutInFlightRef.current) {
+            return;
+        }
+        logoutInFlightRef.current = true;
         setAuthState('logging_out');
         const currentToken = token;
         const currentPrincipal = principalType;
+        const installationId = await SecureTokenStorage.getInstallationId().catch(
+            () => null,
+        );
 
-        // Disassociate mobile push registration for this principal
-        if (currentPrincipal) {
-            await PushNotificationService.unregisterDevice(
-                currentPrincipal === 'owner' ? 'partner' : 'customer',
-            ).catch(() => {});
-        }
+        try {
+            // Disassociate mobile push registration for this principal
+            if (currentPrincipal) {
+                await PushNotificationService.unregisterDevice(
+                    currentPrincipal === 'owner' ? 'partner' : 'customer',
+                    currentToken ?? undefined,
+                ).catch(() => {});
+            }
 
-        // Call backend revocation API
-        if (currentToken && currentPrincipal) {
-            const endpoint =
-                currentPrincipal === 'customer'
-                    ? 'auth/customer/logout'
-                    : 'auth/owner/logout';
-            try {
-                await ApiClient.post(endpoint);
-            } catch {
-                // If network failed, attempt to record token in persistent queue for later reconciliation
+            // Call backend revocation API
+            if (currentToken && currentPrincipal) {
+                const endpoint =
+                    currentPrincipal === 'customer'
+                        ? 'auth/customer/logout'
+                        : 'auth/owner/logout';
                 try {
-                    await SecureTokenStorage.recordPendingRevocation(
-                        currentToken,
-                        currentPrincipal,
+                    await ApiClient.post(
+                        endpoint,
+                        installationId
+                            ? { device_installation_id: installationId }
+                            : undefined,
+                        { skipAuthInterceptor: true },
                     );
-                } catch (storageErr) {
-                    console.warn(
-                        '[AuthContext] SecureStore write failure while queueing pending revocation:',
-                        storageErr,
-                    );
+                } catch {
+                    // If network failed, attempt to record token in persistent queue for later reconciliation
+                    try {
+                        await SecureTokenStorage.recordPendingRevocation(
+                            currentToken,
+                            currentPrincipal,
+                            installationId ?? undefined,
+                        );
+                    } catch (storageErr) {
+                        console.warn(
+                            '[AuthContext] SecureStore write failure while queueing pending revocation:',
+                            storageErr,
+                        );
+                    }
                 }
             }
-        }
 
-        // Purge local secure storage
-        await SecureTokenStorage.clearActiveSession();
+            // Purge local secure storage
+            await SecureTokenStorage.clearActiveSession();
 
-        setToken(null);
-        setPrincipalType(null);
-        setCustomerUser(null);
-        setPartnerUser(null);
-        setSessionEpoch((prev) => prev + 1);
+            setToken(null);
+            setPrincipalType(null);
+            setCustomerUser(null);
+            setPartnerUser(null);
+            unauthorizedInFlightRef.current = false;
+            setSessionEpoch((prev) => prev + 1);
 
-        if (transitionToGuest) {
-            setAuthState('guest');
+            if (transitionToGuest) {
+                setAuthState('guest');
+            }
+        } finally {
+            logoutInFlightRef.current = false;
         }
     };
 

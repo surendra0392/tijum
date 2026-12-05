@@ -255,7 +255,9 @@ Route::prefix('admin')
                     Route::post('/push-subscriptions', [WebPushSubscriptionController::class, 'store'])->name('push-subscriptions.store');
                     Route::delete('/push-subscriptions', [WebPushSubscriptionController::class, 'destroy'])->name('push-subscriptions.destroy');
                     Route::get('/{delivery}', [AdminNotificationController::class, 'show'])->name('show');
-                    Route::post('/{delivery}/retry', [AdminNotificationController::class, 'retry'])->name('retry');
+                    Route::post('/{delivery}/retry', [AdminNotificationController::class, 'retry'])
+                        ->middleware('throttle:30,1')
+                        ->name('retry');
                 });
 
             // Phase 19: Content Management System (CMS)

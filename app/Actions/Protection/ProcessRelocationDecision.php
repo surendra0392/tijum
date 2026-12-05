@@ -19,6 +19,7 @@ use App\Models\ReservationExtension;
 use App\Models\ReservationPayment;
 use App\Models\ReservationRelocation;
 use App\Models\User;
+use App\Services\Notifications\NotificationDispatcher;
 use App\Services\Protection\RelocationMatchingService;
 use App\Services\ReservationAvailabilityService;
 use Carbon\CarbonImmutable;
@@ -279,6 +280,93 @@ class ProcessRelocationDecision
                     'resolution_summary' => "Customer accepted relocation to {$destinationProperty->name} ({$replacement->booking_reference}).",
                 ])->save();
             }
+
+            $relocId = $lockedRelocation->id;
+            $sourceId = $source->id;
+            $replacementId = $replacement->id;
+            $caseId = $lockedRelocation->case?->id;
+            DB::afterCommit(function () use ($relocId, $sourceId, $replacementId, $caseId, $refundNeedsReview): void {
+                try {
+                    $dispatcher = app(NotificationDispatcher::class);
+                    $freshReplacement = Reservation::query()->with(['property.owner', 'roomType'])->find($replacementId);
+                    $freshSource = Reservation::query()->with(['property.owner'])->find($sourceId);
+
+                    if ($freshReplacement !== null && $freshReplacement->property !== null && $freshReplacement->property->owner !== null) {
+                        $dispatcher->dispatch(
+                            eventType: 'partner.reservation_confirmed',
+                            recipients: $freshReplacement->property->owner,
+                            variables: [
+                                'owner_name' => $freshReplacement->property->owner->name,
+                                'booking_reference' => $freshReplacement->booking_reference,
+                                'property_name' => $freshReplacement->property->name,
+                                'room_type' => $freshReplacement->snapshot_room_type_name ?: $freshReplacement->roomType->name,
+                                'check_in_date' => $freshReplacement->check_in_date->format('d M Y'),
+                                'checkout_date' => $freshReplacement->checkout_date->format('d M Y'),
+                                'guest_count' => (string) $freshReplacement->guest_count,
+                                'amount' => '₹'.number_format($freshReplacement->total_amount_minor / 100, 2),
+                                'action_url' => route('owner.reservations.show', $freshReplacement),
+                            ],
+                            related: $freshReplacement,
+                            relatedReference: $freshReplacement->booking_reference,
+                            idempotencySeed: 'relocation_dest_confirmed_'.$relocId,
+                        );
+                    }
+
+                    if ($freshSource !== null && $freshSource->property !== null && $freshSource->property->owner !== null) {
+                        $dispatcher->dispatch(
+                            eventType: 'partner.reservation_cancelled',
+                            recipients: $freshSource->property->owner,
+                            variables: [
+                                'owner_name' => $freshSource->property->owner->name,
+                                'booking_reference' => $freshSource->booking_reference,
+                                'property_name' => $freshSource->property->name,
+                                'cancelled_at' => CarbonImmutable::now('Asia/Kolkata')->format('d M Y, H:i').' IST',
+                                'cancellation_reason' => (string) ($freshSource->cancellation_reason ?? 'Customer relocated to alternative accommodation'),
+                                'inventory_release_status' => 'Room inventory released',
+                                'action_url' => route('owner.reservations.show', $freshSource),
+                            ],
+                            related: $freshSource,
+                            relatedReference: $freshSource->booking_reference,
+                            idempotencySeed: 'relocation_src_cancelled_'.$relocId,
+                        );
+                    }
+
+                    if ($caseId !== null) {
+                        $freshCase = CustomerProtectionCase::query()->with(['user', 'property'])->find($caseId);
+                        if ($freshCase !== null) {
+                            $eventType = $refundNeedsReview ? 'grievance.status_updated' : 'grievance.resolved';
+                            $nowIst = CarbonImmutable::now('Asia/Kolkata')->format('d M Y, H:i').' IST';
+                            $dispatcher->dispatch(
+                                eventType: $eventType,
+                                recipients: $freshCase->user,
+                                variables: $refundNeedsReview
+                                    ? [
+                                        'customer_name' => $freshCase->user->name,
+                                        'case_reference' => $freshCase->case_reference,
+                                        'property_name' => $freshCase->property->name,
+                                        'case_status' => 'Refund Under Review',
+                                        'reason' => "Relocation confirmed ({$freshReplacement?->booking_reference}). Price-difference refund review is in progress.",
+                                        'updated_at' => $nowIst,
+                                        'action_url' => route('support.cases.show', $freshCase->case_reference),
+                                    ]
+                                    : [
+                                        'customer_name' => $freshCase->user->name,
+                                        'case_reference' => $freshCase->case_reference,
+                                        'property_name' => $freshCase->property->name,
+                                        'resolution_summary' => (string) $freshCase->resolution_summary,
+                                        'resolved_at' => $nowIst,
+                                        'action_url' => route('support.cases.show', $freshCase->case_reference),
+                                    ],
+                                related: $freshCase,
+                                relatedReference: $freshCase->case_reference,
+                                idempotencySeed: 'relocation_accepted_case_'.$relocId,
+                            );
+                        }
+                    }
+                } catch (\Throwable $e) {
+                    Log::warning('Relocation acceptance notification dispatch failed: '.$e->getMessage(), ['relocation_id' => $relocId]);
+                }
+            });
 
             return $lockedRelocation;
         }, 3);

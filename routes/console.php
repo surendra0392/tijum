@@ -13,6 +13,7 @@ Artisan::command('inspire', function () {
 
 Schedule::command('tijum:expire-reservations')->everyMinute()->withoutOverlapping();
 Schedule::command('tijum:send-notification-reminders')->everyFiveMinutes()->withoutOverlapping();
+Schedule::command('tijum:recover-notification-deliveries')->everyFiveMinutes()->withoutOverlapping();
 Schedule::command('tijum:publish-scheduled-content')->everyMinute()->withoutOverlapping();
 Schedule::command('tijum:rewards:process-expiry')->dailyAt('00:05')->withoutOverlapping();
 Schedule::command('tijum:rewards:qualify-pending')->hourly()->withoutOverlapping();

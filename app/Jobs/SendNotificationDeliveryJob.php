@@ -7,6 +7,7 @@ namespace App\Jobs;
 use App\Enums\NotificationCategory;
 use App\Enums\NotificationChannel;
 use App\Enums\NotificationDeliveryStatus;
+use App\Exceptions\RetryableNotificationException;
 use App\Models\MobileDevice;
 use App\Models\NotificationDelivery;
 use App\Models\WebPushSubscription;
@@ -21,6 +22,7 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -32,6 +34,8 @@ class SendNotificationDeliveryJob implements ShouldQueue
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
     public int $tries = 3;
+
+    private ?string $activeClaimToken = null;
 
     /**
      * @return list<int>
@@ -67,6 +71,8 @@ class SendNotificationDeliveryJob implements ShouldQueue
         PushNotificationChannel $pushChannel,
         WebPushChannel $webPushChannel
     ): void {
+        $claimToken = (string) Str::uuid();
+
         $claimed = NotificationDelivery::query()
             ->whereKey($this->delivery->id)
             ->whereIn('status', [
@@ -76,20 +82,26 @@ class SendNotificationDeliveryJob implements ShouldQueue
             ->update([
                 'status' => NotificationDeliveryStatus::Sending->value,
                 'attempts' => DB::raw('attempts + 1'),
+                'claimed_at' => now(),
+                'claim_token' => $claimToken,
+                'next_retry_at' => null,
             ]);
 
         if ($claimed === 0) {
             return;
         }
 
+        $this->activeClaimToken = $claimToken;
+
         $delivery = $this->delivery->fresh();
         if ($delivery === null) {
             return;
         }
+        $delivery->activeClaimToken = $claimToken;
 
         $template = $registry->get($delivery->template_code);
         if ($template === null) {
-            $delivery->update([
+            $delivery->applyOutcome([
                 'status' => NotificationDeliveryStatus::Failed,
                 'error_code' => 'TEMPLATE_NOT_FOUND',
                 'error_description' => "Template code '{$delivery->template_code}' was not found in registry.",
@@ -110,7 +122,7 @@ class SendNotificationDeliveryJob implements ShouldQueue
                 'missing_variables' => $rendered['missing_variables'],
             ]);
 
-            $delivery->update([
+            $delivery->applyOutcome([
                 'status' => NotificationDeliveryStatus::Failed,
                 'error_code' => 'TEMPLATE_VARIABLE_MISSING',
                 'error_description' => $sanitizedSummary,
@@ -120,13 +132,59 @@ class SendNotificationDeliveryJob implements ShouldQueue
             return;
         }
 
-        match ($delivery->channel) {
-            NotificationChannel::InApp => $inAppChannel->send($delivery, $rendered),
-            NotificationChannel::Email => $emailChannel->send($delivery, $rendered),
-            NotificationChannel::Sms => $smsManager->send($delivery, $template, $rendered),
-            NotificationChannel::WhatsApp => $whatsAppChannel->send($delivery, $template, $rendered),
-            NotificationChannel::Push => $this->dispatchPushChannels($delivery, $rendered, $pushChannel, $webPushChannel),
-        };
+        $canRetry = $this->canRetryOnQueue($delivery);
+
+        try {
+            match ($delivery->channel) {
+                NotificationChannel::InApp => $inAppChannel->send($delivery, $rendered),
+                NotificationChannel::Email => $emailChannel->send($delivery, $rendered, throwOnRetryable: $canRetry),
+                NotificationChannel::Sms => $smsManager->send($delivery, $template, $rendered, throwOnRetryable: $canRetry),
+                NotificationChannel::WhatsApp => $whatsAppChannel->send($delivery, $template, $rendered),
+                NotificationChannel::Push => $this->dispatchPushChannels($delivery, $rendered, $pushChannel, $webPushChannel, $canRetry),
+            };
+        } catch (RetryableNotificationException $retryable) {
+            if (! $canRetry) {
+                $delivery->applyOutcome([
+                    'status' => NotificationDeliveryStatus::Failed,
+                    'provider' => $retryable->provider,
+                    'error_code' => $retryable->errorCode,
+                    'error_description' => Str::limit($retryable->errorDescription, 500),
+                    'failed_at' => now(),
+                ]);
+
+                return;
+            }
+
+            $backoffSteps = $this->backoff();
+            $delay = $retryable->retryAfterSeconds
+                ?? $backoffSteps[max(0, min(count($backoffSteps) - 1, $delivery->attempts - 1))];
+
+            $updated = $delivery->applyOutcome([
+                'status' => NotificationDeliveryStatus::Retrying,
+                'provider' => $retryable->provider,
+                'error_code' => $retryable->errorCode,
+                'error_description' => Str::limit($retryable->errorDescription, 500),
+                'next_retry_at' => now()->addSeconds($delay),
+            ]);
+
+            if ($updated) {
+                $this->activeClaimToken = null;
+                $this->release($delay);
+            }
+        }
+    }
+
+    private function canRetryOnQueue(NotificationDelivery $delivery): bool
+    {
+        if ($delivery->attempts >= $this->tries) {
+            return false;
+        }
+
+        if ($this->job === null || $this->job instanceof SyncJob) {
+            return false;
+        }
+
+        return config('queue.default') !== 'sync';
     }
 
     /**
@@ -138,7 +196,8 @@ class SendNotificationDeliveryJob implements ShouldQueue
         NotificationDelivery $delivery,
         array $rendered,
         PushNotificationChannel $pushChannel,
-        WebPushChannel $webPushChannel
+        WebPushChannel $webPushChannel,
+        bool $throwOnRetryable,
     ): void {
         $hasExpoDevices = MobileDevice::query()
             ->where('notifiable_type', $delivery->notifiable_type)
@@ -148,7 +207,7 @@ class SendNotificationDeliveryJob implements ShouldQueue
             ->exists();
 
         if ($hasExpoDevices) {
-            $pushChannel->send($delivery, $rendered);
+            $pushChannel->send($delivery, $rendered, throwOnRetryable: $throwOnRetryable);
         }
 
         $hasWebPush = WebPushSubscription::query()
@@ -158,21 +217,33 @@ class SendNotificationDeliveryJob implements ShouldQueue
             ->exists();
 
         if ($hasWebPush) {
-            $webPushChannel->send($delivery, $rendered, updateDeliveryStatus: ! $hasExpoDevices);
+            $expoFailedOrInactive = ! $hasExpoDevices || $delivery->status === NotificationDeliveryStatus::Failed;
+            $webPushChannel->send($delivery, $rendered, updateDeliveryStatus: $expoFailedOrInactive);
         }
 
         if (! $hasExpoDevices && ! $hasWebPush) {
-            $pushChannel->send($delivery, $rendered);
+            $pushChannel->send($delivery, $rendered, throwOnRetryable: $throwOnRetryable);
         }
     }
 
     public function failed(?Throwable $exception): void
     {
-        $this->delivery->fresh()?->update([
-            'status' => NotificationDeliveryStatus::Failed,
-            'error_code' => 'QUEUE_JOB_FAILED',
-            'error_description' => substr($exception?->getMessage() ?? 'Max queue retry attempts exhausted', 0, 500),
-            'failed_at' => now(),
-        ]);
+        if ($this->activeClaimToken === null) {
+            return;
+        }
+
+        NotificationDelivery::query()
+            ->whereKey($this->delivery->id)
+            ->where('status', NotificationDeliveryStatus::Sending->value)
+            ->where('claim_token', $this->activeClaimToken)
+            ->update([
+                'status' => NotificationDeliveryStatus::Failed->value,
+                'error_code' => 'QUEUE_JOB_FAILED',
+                'error_description' => substr($exception?->getMessage() ?? 'Max queue retry attempts exhausted', 0, 500),
+                'failed_at' => now(),
+                'claim_token' => null,
+                'claimed_at' => null,
+                'next_retry_at' => null,
+            ]);
     }
 }

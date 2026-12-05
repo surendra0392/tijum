@@ -70,6 +70,7 @@ import {
     shouldShowRefundSection,
 } from '../../../src/utils/reservationState';
 import { shouldPromptCustomerKyc } from '../../../src/utils/customerKyc';
+import { SecureTokenStorage } from '../../../src/auth/SecureTokenStorage';
 
 export default function ReservationDetailScreen() {
     const { reference } = useLocalSearchParams<{ reference: string }>();
@@ -86,7 +87,9 @@ export default function ReservationDetailScreen() {
     const [timeLeft, setTimeLeft] = useState<number | null>(null);
 
     const paymentInFlightRef = useRef(false);
+    const cancelInFlightRef = useRef(false);
     const hasTriggeredExpiryRef = useRef<string | null>(null);
+    const recoveredContinuationRef = useRef<string | null>(null);
 
     // Instant Stay Extension State (CG-08)
     const [showExtensionModal, setShowExtensionModal] = useState(false);
@@ -170,7 +173,54 @@ export default function ReservationDetailScreen() {
         setReviewContent('');
         hasTriggeredExpiryRef.current = null;
         if (reference) {
-            void loadReservation();
+            void loadReservation().then(async () => {
+                const pending =
+                    await SecureTokenStorage.getActivePaymentContinuation();
+                if (
+                    pending &&
+                    pending.bookingReference === reference &&
+                    recoveredContinuationRef.current !==
+                        `${pending.bookingReference}:${pending.extensionReference || 'main'}`
+                ) {
+                    recoveredContinuationRef.current = `${pending.bookingReference}:${pending.extensionReference || 'main'}`;
+                    if (pending.extensionReference) {
+                        const extRes =
+                            await CustomerApi.getExtensionPaymentStatus(
+                                pending.bookingReference,
+                                pending.extensionReference,
+                            ).catch(() => null);
+                        if (
+                            extRes?.data?.is_confirmed ||
+                            extRes?.data?.requires_reconciliation ||
+                            ['expired', 'failed', 'cancelled'].includes(
+                                String(extRes?.data?.status || ''),
+                            )
+                        ) {
+                            await SecureTokenStorage.clearActivePaymentContinuation();
+                            await loadReservation({ silent: true });
+                        }
+                    } else {
+                        const statusRes = await CustomerApi.getPaymentStatus(
+                            pending.bookingReference,
+                        ).catch(() => null);
+                        const payStatus = String(
+                            statusRes?.data?.status ||
+                                statusRes?.data?.payment_status ||
+                                '',
+                        );
+                        if (
+                            statusRes?.data?.is_confirmed ||
+                            statusRes?.data?.requires_reconciliation ||
+                            ['confirmed', 'expired', 'failed', 'cancelled'].includes(
+                                payStatus,
+                            )
+                        ) {
+                            await SecureTokenStorage.clearActivePaymentContinuation();
+                            await loadReservation({ silent: true });
+                        }
+                    }
+                }
+            });
         } else {
             setLoading(false);
             setLoadError('Reservation reference is missing.');
@@ -286,11 +336,14 @@ export default function ReservationDetailScreen() {
                 String(activeReservationRef),
                 resumeExtRef,
             );
+            const extStatus = String(statusRes.data?.status || '');
             if (
                 statusRes.data?.is_confirmed ||
-                statusRes.data?.requires_reconciliation
+                statusRes.data?.requires_reconciliation ||
+                ['expired', 'failed', 'cancelled'].includes(extStatus)
             ) {
                 setActiveExtPayRef(null);
+                await SecureTokenStorage.clearActivePaymentContinuation();
                 await loadReservation({ silent: true });
             }
         } catch {
@@ -366,6 +419,13 @@ export default function ReservationDetailScreen() {
             throw new Error('Could not initialize extension payment order.');
         }
 
+        await SecureTokenStorage.setActivePaymentContinuation({
+            bookingReference: bookingRef,
+            extensionReference: extRef,
+            orderId: payload.order_id,
+            startedAt: Date.now(),
+        });
+
         const checkoutRes = await RazorpayService.openCheckout(payload, {
             name: reservation.contact_name,
             email: reservation.contact_email,
@@ -382,6 +442,7 @@ export default function ReservationDetailScreen() {
             },
         );
 
+        await SecureTokenStorage.clearActivePaymentContinuation();
         setActiveExtPayRef(null);
         extensionSubmissionTokenRef.current = `mob_ext_${Date.now()}_${Math.random().toString(36).slice(2)}`;
 
@@ -542,7 +603,13 @@ export default function ReservationDetailScreen() {
                 );
             }
 
-            // Step 2: Open native Razorpay Checkout with prefill
+            // Step 2: Persist continuation reference & open native Razorpay Checkout
+            await SecureTokenStorage.setActivePaymentContinuation({
+                bookingReference: bookingRef,
+                orderId: payload.order_id,
+                startedAt: Date.now(),
+            });
+
             const checkoutResponse = await RazorpayService.openCheckout(
                 payload,
                 {
@@ -558,6 +625,8 @@ export default function ReservationDetailScreen() {
                 razorpay_payment_id: checkoutResponse.razorpay_payment_id,
                 razorpay_signature: checkoutResponse.razorpay_signature,
             });
+
+            await SecureTokenStorage.clearActivePaymentContinuation();
 
             if (verifyRes.data) {
                 setReservation(verifyRes.data);
@@ -592,6 +661,7 @@ export default function ReservationDetailScreen() {
             }
             const classified = classifyRazorpayError(e, Platform.OS);
             if (classified.cancelled) {
+                await SecureTokenStorage.clearActivePaymentContinuation();
                 return;
             }
             Alert.alert('Payment Incomplete', classified.message);
@@ -602,6 +672,9 @@ export default function ReservationDetailScreen() {
     };
 
     const handleCancelBooking = () => {
+        if (cancelInFlightRef.current || cancelling) {
+            return;
+        }
         Alert.alert(
             'Cancel Reservation',
             'Are you sure you want to cancel this reservation? Cancellation policies will apply.',
@@ -611,6 +684,10 @@ export default function ReservationDetailScreen() {
                     text: 'Cancel Reservation',
                     style: 'destructive',
                     onPress: async () => {
+                        if (cancelInFlightRef.current) {
+                            return;
+                        }
+                        cancelInFlightRef.current = true;
                         try {
                             setCancelling(true);
                             const res = await CustomerApi.cancelReservation(
@@ -631,6 +708,7 @@ export default function ReservationDetailScreen() {
                                 e.message || 'Unable to cancel reservation.',
                             );
                         } finally {
+                            cancelInFlightRef.current = false;
                             setCancelling(false);
                         }
                     },
@@ -697,7 +775,14 @@ export default function ReservationDetailScreen() {
                     <TouchableOpacity
                         key={star}
                         onPress={() => onChange(star)}
-                        hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Rate ${star} out of 5 stars`}
+                        style={{
+                            minWidth: 44,
+                            minHeight: 44,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                        }}
                         activeOpacity={0.7}
                     >
                         <Star

@@ -1428,6 +1428,15 @@ class NotificationTemplateRegistry
                 approvedVariables: ['customer_name', 'verification_reference', 'document_type', 'action_url'],
             ),
             new TemplateDefinition(
+                code: 'kyc.completed.push',
+                eventType: 'kyc.completed',
+                channel: NotificationChannel::Push,
+                category: NotificationCategory::EssentialTransactional,
+                title: 'Verification Complete',
+                bodyTemplate: 'Your TIJUM identity verification ({verification_reference}) is complete.',
+                approvedVariables: ['verification_reference', 'action_url'],
+            ),
+            new TemplateDefinition(
                 code: 'kyc.failed.in_app',
                 eventType: 'kyc.failed',
                 channel: NotificationChannel::InApp,
@@ -1445,6 +1454,15 @@ class NotificationTemplateRegistry
                 bodyTemplate: "Hi {customer_name},\n\nYour identity verification attempt ({verification_reference}) did not succeed: {reason}\n\nYou can try another supported document or request alternative assisted verification in your TIJUM account.",
                 subjectTemplate: 'Identity Verification Update ({verification_reference}) | TIJUM',
                 approvedVariables: ['customer_name', 'verification_reference', 'reason', 'action_url'],
+            ),
+            new TemplateDefinition(
+                code: 'kyc.failed.push',
+                eventType: 'kyc.failed',
+                channel: NotificationChannel::Push,
+                category: NotificationCategory::EssentialTransactional,
+                title: 'Verification Action Needed',
+                bodyTemplate: 'Your verification attempt ({verification_reference}) could not be completed. Open TIJUM for details.',
+                approvedVariables: ['verification_reference', 'action_url'],
             ),
             new TemplateDefinition(
                 code: 'kyc.manual_review_required.in_app',
@@ -1485,6 +1503,15 @@ class NotificationTemplateRegistry
                 approvedVariables: ['customer_name', 'verification_reference', 'reason', 'action_url'],
             ),
             new TemplateDefinition(
+                code: 'kyc.reverification_requested.push',
+                eventType: 'kyc.reverification_requested',
+                channel: NotificationChannel::Push,
+                category: NotificationCategory::EssentialTransactional,
+                title: 'Reverification Needed',
+                bodyTemplate: 'Action required for verification record {verification_reference}. Open TIJUM to continue.',
+                approvedVariables: ['verification_reference', 'action_url'],
+            ),
+            new TemplateDefinition(
                 code: 'kyc.revoked.in_app',
                 eventType: 'kyc.revoked',
                 channel: NotificationChannel::InApp,
@@ -1502,6 +1529,15 @@ class NotificationTemplateRegistry
                 bodyTemplate: "Hi {customer_name},\n\nYour identity verification ({verification_reference}) is no longer active: {reason}\n\nExisting reservations, cancellations, refunds, and support access remain unaffected.",
                 subjectTemplate: 'Identity Verification Revoked ({verification_reference}) | TIJUM',
                 approvedVariables: ['customer_name', 'verification_reference', 'reason', 'action_url'],
+            ),
+            new TemplateDefinition(
+                code: 'kyc.revoked.push',
+                eventType: 'kyc.revoked',
+                channel: NotificationChannel::Push,
+                category: NotificationCategory::EssentialTransactional,
+                title: 'Verification Status Update',
+                bodyTemplate: 'Verification record {verification_reference} is no longer active. Open TIJUM to view status.',
+                approvedVariables: ['verification_reference', 'action_url'],
             ),
 
             // ==========================================

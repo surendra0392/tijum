@@ -13,6 +13,7 @@ use App\Models\NotificationDelivery;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -75,6 +76,16 @@ class AdminNotificationController extends Controller
             NotificationDeliveryStatus::Sending->value,
             NotificationDeliveryStatus::Retrying->value,
         ])->count();
+        $staleCutoff = CarbonImmutable::now()->subSeconds(300);
+        $stuckSendingCount = NotificationDelivery::query()
+            ->where('status', NotificationDeliveryStatus::Sending->value)
+            ->where(function ($q) use ($staleCutoff): void {
+                $q->where('claimed_at', '<=', $staleCutoff)
+                    ->orWhere(function ($legacy) use ($staleCutoff): void {
+                        $legacy->whereNull('claimed_at')->where('updated_at', '<=', $staleCutoff);
+                    });
+            })
+            ->count();
 
         $deliveries = $query->paginate(20)->withQueryString()->through(fn (NotificationDelivery $d): array => [
             'id' => $d->id,
@@ -107,6 +118,7 @@ class AdminNotificationController extends Controller
                 'delivered' => $deliveredCount,
                 'failed' => $failedCount,
                 'pending' => $pendingCount,
+                'stuck_sending' => $stuckSendingCount,
                 'delivery_rate' => $totalCount > 0 ? round(($deliveredCount / $totalCount) * 100, 1) : 0,
             ],
             'filters' => [
@@ -176,19 +188,44 @@ class AdminNotificationController extends Controller
         $admin = $request->user('admin');
         abort_unless($admin instanceof Admin, 403);
 
-        if (! in_array($delivery->status, [NotificationDeliveryStatus::Failed, NotificationDeliveryStatus::Suppressed], true)) {
-            return back()->with('error', 'Only failed or suppressed notification deliveries can be retried.');
+        $staleCutoff = CarbonImmutable::now()->subSeconds(300);
+        $result = DB::transaction(static function () use ($delivery, $staleCutoff): string {
+            $locked = NotificationDelivery::query()->whereKey($delivery->id)->lockForUpdate()->first();
+            if (! $locked instanceof NotificationDelivery) {
+                return 'missing';
+            }
+
+            $isRetriableTerminal = in_array($locked->status, [NotificationDeliveryStatus::Failed, NotificationDeliveryStatus::Suppressed], true);
+            $isStuckSending = $locked->status === NotificationDeliveryStatus::Sending
+                && (($locked->claimed_at !== null && $locked->claimed_at <= $staleCutoff)
+                    || ($locked->claimed_at === null && $locked->updated_at !== null && $locked->updated_at <= $staleCutoff));
+            $isOrphanedQueued = $locked->status === NotificationDeliveryStatus::Queued
+                && $locked->created_at !== null
+                && $locked->created_at <= $staleCutoff;
+
+            if (! $isRetriableTerminal && ! $isStuckSending && ! $isOrphanedQueued) {
+                return 'ineligible';
+            }
+
+            // Do not increment attempts here; SendNotificationDeliveryJob::handle() increments atomically on worker claim.
+            $locked->forceFill([
+                'status' => NotificationDeliveryStatus::Queued,
+                'error_code' => null,
+                'error_description' => null,
+                'failed_at' => null,
+                'claimed_at' => null,
+                'claim_token' => null,
+                'next_retry_at' => null,
+            ])->save();
+
+            return 'queued';
+        }, 3);
+
+        if ($result !== 'queued') {
+            return back()->with('error', 'Only failed, suppressed, or stalled notification deliveries can be retried.');
         }
 
-        $delivery->update([
-            'status' => NotificationDeliveryStatus::Queued,
-            'attempts' => $delivery->attempts + 1,
-            'error_code' => null,
-            'error_description' => null,
-            'failed_at' => null,
-        ]);
-
-        SendNotificationDeliveryJob::dispatch($delivery);
+        SendNotificationDeliveryJob::dispatch($delivery->fresh() ?? $delivery);
 
         return back()->with('success', "Notification delivery #{$delivery->id} has been queued for immediate retry.");
     }

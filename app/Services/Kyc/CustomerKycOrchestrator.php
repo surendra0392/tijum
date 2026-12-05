@@ -1290,6 +1290,8 @@ class CustomerKycOrchestrator
         string $seed,
     ): void {
         try {
+            $variables['action_url'] ??= route('customer.kyc.index');
+
             $this->notifications->dispatch(
                 eventType: $eventType,
                 recipients: $user,

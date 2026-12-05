@@ -513,6 +513,14 @@ export default function FinancialProfileScreen() {
                                 Edit Financial KYC
                             </Text>
                             <TouchableOpacity
+                                style={{
+                                    minWidth: 44,
+                                    minHeight: 44,
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                }}
+                                accessibilityRole="button"
+                                accessibilityLabel="Close financial KYC dialog"
                                 onPress={() => setIsEditModalOpen(false)}
                             >
                                 <X size={22} color={Colors.textSecondary} />
@@ -800,9 +808,9 @@ const styles = StyleSheet.create({
         color: Colors.textSecondary,
     },
     editButton: {
-        width: 36,
-        height: 36,
-        borderRadius: 18,
+        width: 44,
+        height: 44,
+        borderRadius: 22,
         backgroundColor: 'rgba(255,255,255,0.16)',
         alignItems: 'center',
         justifyContent: 'center',

@@ -41,6 +41,7 @@ export default function PartnerNotificationsScreen() {
     const [pushActive, setPushActive] = useState(true);
 
     const loadSeqRef = useRef(0);
+    const markInFlightIdsRef = useRef<Set<number>>(new Set());
 
     useEffect(() => {
         setNotifications([]);
@@ -82,6 +83,8 @@ export default function PartnerNotificationsScreen() {
             }
             if (res.data) {
                 setNotifications(res.data);
+                const unread = res.data.filter((n: NotificationItem) => !n.is_read).length;
+                void PushNotificationService.syncBadgeCount(unread);
             }
         } catch (loadError: unknown) {
             if (reqId !== loadSeqRef.current) {
@@ -229,8 +232,13 @@ export default function PartnerNotificationsScreen() {
     };
 
     const handleNotificationPress = async (item: NotificationItem) => {
-        if (!item.is_read) {
-            await handleMarkRead(item.id);
+        if (!item.is_read && !markInFlightIdsRef.current.has(item.id)) {
+            markInFlightIdsRef.current.add(item.id);
+            try {
+                await handleMarkRead(item.id);
+            } finally {
+                markInFlightIdsRef.current.delete(item.id);
+            }
         }
 
         const target = resolveNotificationTarget(item);
@@ -241,7 +249,7 @@ export default function PartnerNotificationsScreen() {
 
     const renderItem = ({ item }: { item: NotificationItem }) => (
         <TouchableOpacity
-            accessibilityLabel={`Open notification: ${item.title}`}
+            accessibilityLabel={`Open notification: ${item.title}${!item.is_read ? ' (Unread)' : ''}`}
             accessibilityRole="button"
             style={[styles.itemCard, !item.is_read && styles.itemUnread]}
             onPress={() => handleNotificationPress(item)}

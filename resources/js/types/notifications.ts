@@ -18,11 +18,13 @@ export interface InAppNotification {
 export interface NotificationPreferences {
     in_app_operational: boolean;
     email_operational: boolean;
+    push_operational?: boolean;
     sms_operational: boolean;
     whatsapp_opted_in: boolean;
     channels_available: {
         in_app: boolean;
         email: boolean;
+        push?: boolean;
         sms: boolean;
         whatsapp: boolean;
     };
@@ -36,7 +38,7 @@ export interface NotificationDeliveryItem {
     notifiable_id: number | string;
     recipient_name?: string;
     recipient_destination: string;
-    channel: 'in_app' | 'email' | 'sms' | 'whatsapp';
+    channel: 'in_app' | 'email' | 'push' | 'sms' | 'whatsapp';
     category: 'essential_transactional' | 'operational_update' | 'marketing';
     template_code: string;
     template_version?: string;

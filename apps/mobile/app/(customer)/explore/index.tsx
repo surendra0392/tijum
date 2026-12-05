@@ -1774,6 +1774,7 @@ const styles = StyleSheet.create({
     filterChip: {
         flexDirection: 'row',
         alignItems: 'center',
+        minHeight: 44,
         backgroundColor: Colors.gray100,
         paddingHorizontal: Spacing.md,
         paddingVertical: 7,

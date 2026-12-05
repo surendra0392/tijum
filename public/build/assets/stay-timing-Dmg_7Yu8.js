@@ -1,1 +1,0 @@
-function e(e){if(!e)return``;let[t,n]=e.split(`:`),r=Number(t),i=r>=12?`PM`:`AM`;return`${r%12==0?12:r%12}:${n} ${i}`}function t(){try{return new Intl.DateTimeFormat(`en-CA`,{timeZone:`Asia/Kolkata`,year:`numeric`,month:`2-digit`,day:`2-digit`}).format(new Date)}catch{return new Date().toISOString().split(`T`)[0]}}export{t as n,e as t};

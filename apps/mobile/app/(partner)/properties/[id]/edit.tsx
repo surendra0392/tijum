@@ -50,11 +50,42 @@ import {
 } from '../../../../src/constants/categories';
 
 const DEFAULT_REQUIRED_DOC_TYPES: { type: string; label: string }[] = [
-    { type: 'ownership_proof', label: 'Ownership / Lease Proof' },
-    { type: 'identity_proof', label: 'Owner Identity Proof' },
-    { type: 'address_proof', label: 'Property Address Proof' },
-    { type: 'business_registration', label: 'Trade License / Registration' },
+    { type: 'property_address_proof', label: 'Property Address Proof' },
+    {
+        type: 'ownership_or_lease_proof',
+        label: 'Ownership, Lease or Operating Authority Proof',
+    },
+    {
+        type: 'property_licence_proof',
+        label: 'Applicable Property Licence / Registration (Optional)',
+    },
+    {
+        type: 'other_supporting_document',
+        label: 'Additional Property Evidence (Optional)',
+    },
 ];
+
+function extractApiError(err: unknown, fallback: string): string {
+    if (err && typeof err === 'object') {
+        const record = err as {
+            message?: string;
+            errors?: Record<string, string[]>;
+            response?: { data?: { message?: string; errors?: Record<string, string[]> } };
+        };
+        const fieldErrors = record.errors ?? record.response?.data?.errors;
+        if (fieldErrors) {
+            const firstMsg = Object.values(fieldErrors)[0]?.[0];
+            if (typeof firstMsg === 'string' && firstMsg.trim() !== '') {
+                return firstMsg;
+            }
+        }
+        const msg = record.response?.data?.message || record.message;
+        if (typeof msg === 'string' && msg.trim() !== '') {
+            return msg;
+        }
+    }
+    return fallback;
+}
 
 export default function EditPropertyScreen() {
     const router = useRouter();
@@ -78,7 +109,9 @@ export default function EditPropertyScreen() {
     const [requiredDocTypes, setRequiredDocTypes] = useState<
         { type: string; label: string }[]
     >(DEFAULT_REQUIRED_DOC_TYPES);
-    const [selectedDocType, setSelectedDocType] = useState<string>('ownership_proof');
+    const [selectedDocType, setSelectedDocType] = useState<string>(
+        'property_address_proof',
+    );
     const [docNotes, setDocNotes] = useState<string>('');
     const [uploadingDoc, setUploadingDoc] = useState(false);
     const [deletingDocId, setDeletingDocId] = useState<number | null>(null);
@@ -91,7 +124,10 @@ export default function EditPropertyScreen() {
     const [locality, setLocality] = useState('');
     const [addressLine, setAddressLine] = useState('');
     const [postalCode, setPostalCode] = useState('');
-    const [shortDescription, setShortDescription] = useState('');
+    const [description, setDescription] = useState('');
+    const [contactPersonName, setContactPersonName] = useState('');
+    const [contactPhone, setContactPhone] = useState('');
+    const [contactEmail, setContactEmail] = useState('');
 
     // Food & Meal Flags
     const [foodAvailable, setFoodAvailable] = useState(false);
@@ -157,7 +193,10 @@ export default function EditPropertyScreen() {
             setLocality(p.locality || (p as any).area || '');
             setAddressLine(p.address_line_1 || p.address_line || '');
             setPostalCode(p.postal_code || '');
-            setShortDescription((p as any).short_description || p.description || '');
+            setDescription(p.description || (p as any).short_description || '');
+            setContactPersonName(p.contact_person_name || '');
+            setContactPhone(p.contact_phone || '');
+            setContactEmail((p as any).contact_email || '');
 
             setFoodAvailable(Boolean(p.food_provided ?? (p as any).food_available));
             setBreakfastIncluded(Boolean(p.breakfast_included));
@@ -191,8 +230,32 @@ export default function EditPropertyScreen() {
             );
 
             if (docsRes?.data) {
-                setDocuments(docsRes.data.documents || []);
-                if (
+                const checklistItems = Array.isArray(docsRes.data.checklist)
+                    ? docsRes.data.checklist
+                    : [];
+                const docsFromChecklist = checklistItems
+                    .map((item) => item.document)
+                    .filter(
+                        (doc): doc is OwnerVerificationDocument =>
+                            Boolean(doc),
+                    );
+                setDocuments(
+                    Array.isArray(docsRes.data.documents)
+                        ? docsRes.data.documents
+                        : docsFromChecklist,
+                );
+                if (checklistItems.length > 0) {
+                    const mappedTypes = checklistItems
+                        .map((item) => ({
+                            type: item.type || item.document_type || '',
+                            label: item.label,
+                        }))
+                        .filter((item) => item.type !== '');
+                    if (mappedTypes.length > 0) {
+                        setRequiredDocTypes(mappedTypes);
+                        setSelectedDocType(mappedTypes[0].type);
+                    }
+                } else if (
                     Array.isArray(docsRes.data.required_types) &&
                     docsRes.data.required_types.length > 0
                 ) {
@@ -235,8 +298,26 @@ export default function EditPropertyScreen() {
     };
 
     const handleSave = async () => {
-        if (!name.trim() || !addressLine.trim() || !locality.trim()) {
-            Alert.alert('Validation Error', 'Name, locality, and street address are required.');
+        if (
+            !name.trim() ||
+            !addressLine.trim() ||
+            !locality.trim() ||
+            !description.trim() ||
+            !contactPersonName.trim() ||
+            !contactPhone.trim()
+        ) {
+            Alert.alert(
+                'Validation Error',
+                'Name, description, contact person, contact phone, locality, and street address are required.',
+            );
+            return;
+        }
+
+        if (!/^[6-9]\d{9}$/.test(contactPhone.trim())) {
+            Alert.alert(
+                'Validation Error',
+                'Contact phone must be a valid 10-digit Indian mobile number.',
+            );
             return;
         }
 
@@ -262,8 +343,11 @@ export default function EditPropertyScreen() {
             return;
         }
 
-        if (postalCode.trim() && !/^\d{6}$/.test(postalCode.trim())) {
-            Alert.alert('Validation Error', 'Postal PIN code must be a valid 6-digit number.');
+        if (!/^[1-9][0-9]{5}$/.test(postalCode.trim())) {
+            Alert.alert(
+                'Validation Error',
+                'Postal PIN code is required and must be a valid 6-digit number.',
+            );
             return;
         }
 
@@ -273,10 +357,13 @@ export default function EditPropertyScreen() {
                 name: name.trim(),
                 category_id: resolvedCategoryId,
                 city_id: resolvedCityId,
+                description: description.trim(),
+                contact_person_name: contactPersonName.trim(),
+                contact_phone: contactPhone.trim(),
+                contact_email: contactEmail.trim() || undefined,
                 locality: locality.trim(),
                 address_line_1: addressLine.trim(),
-                postal_code: postalCode.trim() || undefined,
-                short_description: shortDescription.trim(),
+                postal_code: postalCode.trim(),
                 food_provided: foodAvailable,
                 breakfast_included: foodAvailable ? breakfastIncluded : false,
                 lunch_included: foodAvailable ? lunchIncluded : false,
@@ -285,10 +372,10 @@ export default function EditPropertyScreen() {
             setProperty(res.data);
             Alert.alert('Saved', 'Property details updated successfully.');
         } catch (err: unknown) {
-            const message =
-                (err as { response?: { data?: { message?: string } } })?.response?.data
-                    ?.message || 'Could not update property details.';
-            Alert.alert('Save Failed', message);
+            Alert.alert(
+                'Save Failed',
+                extractApiError(err, 'Could not update property details.'),
+            );
         } finally {
             setSaving(false);
         }
@@ -307,10 +394,10 @@ export default function EditPropertyScreen() {
             );
             await loadInitialData();
         } catch (err: unknown) {
-            const message =
-                (err as { response?: { data?: { message?: string } } })?.response?.data
-                    ?.message ||
-                'Ensure you have configured at least 1 Room Type, 1 Physical Room, and required photos/documents before submitting.';
+            const message = extractApiError(
+                err,
+                'Ensure you have configured at least 1 Room Type, 1 Physical Room, and required photos/documents before submitting.',
+            );
             Alert.alert('Cannot Submit Yet', message);
         } finally {
             setSubmittingVerification(false);
@@ -350,7 +437,7 @@ export default function EditPropertyScreen() {
                 `${selectedDocType}-${Date.now()}.${asset.mimeType?.split('/')[1] || 'jpg'}`;
             const mimeType = asset.mimeType || 'image/jpeg';
 
-            formData.append('file', {
+            formData.append('document', {
                 uri: asset.uri,
                 name: fileName,
                 type: mimeType,
@@ -360,13 +447,25 @@ export default function EditPropertyScreen() {
             await OwnerApi.uploadPropertyDocument(propertyId, formData);
             setDocNotes('');
             const refreshedDocs = await OwnerApi.getPropertyDocuments(propertyId);
-            setDocuments(refreshedDocs.data?.documents || []);
+            const refreshedChecklist = Array.isArray(refreshedDocs.data?.checklist)
+                ? refreshedDocs.data.checklist
+                : [];
+            const refreshedFromChecklist = refreshedChecklist
+                .map((item) => item.document)
+                .filter((doc): doc is OwnerVerificationDocument =>
+                    Boolean(doc),
+                );
+            setDocuments(
+                Array.isArray(refreshedDocs.data?.documents)
+                    ? refreshedDocs.data.documents
+                    : refreshedFromChecklist,
+            );
             Alert.alert('Document Uploaded', 'Verification document uploaded successfully.');
         } catch (err: unknown) {
-            const msg =
-                (err as { response?: { data?: { message?: string } } })?.response?.data
-                    ?.message || 'Failed to upload verification document.';
-            Alert.alert('Upload Failed', msg);
+            Alert.alert(
+                'Upload Failed',
+                extractApiError(err, 'Failed to upload verification document.'),
+            );
         } finally {
             setUploadingDoc(false);
         }
@@ -387,11 +486,10 @@ export default function EditPropertyScreen() {
                             await OwnerApi.deletePropertyDocument(propertyId, doc.id);
                             setDocuments((prev) => prev.filter((d) => d.id !== doc.id));
                         } catch (err: unknown) {
-                            const msg =
-                                (err as { response?: { data?: { message?: string } } })
-                                    ?.response?.data?.message ||
-                                'Could not delete document.';
-                            Alert.alert('Delete Failed', msg);
+                            Alert.alert(
+                                'Delete Failed',
+                                extractApiError(err, 'Could not delete document.'),
+                            );
                         } finally {
                             setDeletingDocId(null);
                         }
@@ -449,9 +547,9 @@ export default function EditPropertyScreen() {
                                             Verification & Publishing
                                         </Text>
                                         <Text style={styles.verifSubtitle}>
-                                            Status:{' '}
-                                            {verifStatus.replace(/_/g, ' ').toUpperCase()} •
-                                            Status:{' '}
+                                            Verification:{' '}
+                                            {verifStatus.replace(/_/g, ' ').toUpperCase()} •{' '}
+                                            Property:{' '}
                                             {(property?.status || 'draft')
                                                 .replace(/_/g, ' ')
                                                 .toUpperCase()}
@@ -589,12 +687,34 @@ export default function EditPropertyScreen() {
                                 </View>
 
                                 <Input
-                                    label="Short Description"
-                                    value={shortDescription}
-                                    onChangeText={setShortDescription}
+                                    label="Property Description *"
+                                    value={description}
+                                    onChangeText={setDescription}
                                     multiline
                                     numberOfLines={3}
                                     placeholder="Briefly describe your property..."
+                                />
+                                <Input
+                                    label="Contact Person Name *"
+                                    value={contactPersonName}
+                                    onChangeText={setContactPersonName}
+                                    placeholder="Primary host or manager name"
+                                />
+                                <Input
+                                    label="Contact Mobile Number *"
+                                    value={contactPhone}
+                                    onChangeText={setContactPhone}
+                                    keyboardType="phone-pad"
+                                    maxLength={10}
+                                    placeholder="10-digit mobile number"
+                                />
+                                <Input
+                                    label="Contact Email"
+                                    value={contactEmail}
+                                    onChangeText={setContactEmail}
+                                    keyboardType="email-address"
+                                    autoCapitalize="none"
+                                    placeholder="Optional contact email"
                                 />
                             </View>
 
@@ -645,7 +765,7 @@ export default function EditPropertyScreen() {
                                     placeholder="Plot, street, and landmark"
                                 />
                                 <Input
-                                    label="Postal PIN Code"
+                                    label="Postal PIN Code *"
                                     value={postalCode}
                                     onChangeText={setPostalCode}
                                     keyboardType="number-pad"

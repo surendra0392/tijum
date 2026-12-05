@@ -28,6 +28,11 @@ use Illuminate\Support\Carbon;
  */
 class MobileDevice extends Model
 {
+    protected $hidden = [
+        'push_token',
+        'push_token_hash',
+    ];
+
     /**
      * @var list<string>
      */

@@ -6,11 +6,13 @@ namespace App\Http\Controllers\Api\V1\Customer;
 
 use App\Http\Controllers\Api\V1\ApiController;
 use App\Http\Resources\Api\V1\CustomerProfileResource;
+use App\Models\MobileDevice;
 use App\Models\User;
 use App\Services\Kyc\CustomerKycOrchestrator;
 use App\Support\CustomerPhone;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -123,5 +125,44 @@ class CustomerProfileController extends ApiController
         $user->sendEmailVerificationNotification();
 
         return $this->success(['email_verified' => false], 'Verification link sent to your email address.');
+    }
+
+    public function destroy(Request $request, CustomerKycOrchestrator $kycOrchestrator): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'password' => ['required', 'string'],
+        ]);
+
+        if (! Hash::check($validated['password'], $user->password)) {
+            return $this->error('The provided password is incorrect.', 'INVALID_PASSWORD', 422);
+        }
+
+        if ($user->reservations()->exists()) {
+            return $this->error(
+                'Accounts with reservation history cannot be deleted directly because booking and financial records must be preserved.',
+                'ACCOUNT_DELETION_BLOCKED',
+                422
+            );
+        }
+
+        $kycOrchestrator->handleAccountDeletion($user);
+
+        DB::transaction(static function () use ($user): void {
+            MobileDevice::query()
+                ->where('notifiable_type', $user->getMorphClass())
+                ->where('notifiable_id', $user->id)
+                ->update([
+                    'is_active' => false,
+                    'revoked_at' => now(),
+                ]);
+
+            $user->tokens()->delete();
+            $user->delete();
+        }, 3);
+
+        return $this->success(null, 'Your customer account has been deleted.');
     }
 }

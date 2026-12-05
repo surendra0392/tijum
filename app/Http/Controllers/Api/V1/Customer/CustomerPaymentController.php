@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api\V1\Customer;
 
 use App\Actions\Payments\InitiatePaymentOrder;
+use App\Actions\Payments\RecordCapturedPayment;
 use App\Actions\Payments\VerifyCheckoutPayment;
 use App\Enums\PaymentPurpose;
 use App\Enums\ReservationStatus;
@@ -12,6 +13,7 @@ use App\Http\Controllers\Api\V1\ApiController;
 use App\Http\Requests\Payments\VerifyPaymentRequest;
 use App\Http\Resources\Api\V1\ReservationResource;
 use App\Models\Reservation;
+use App\Models\ReservationPayment;
 use App\Models\User;
 use App\Services\Kyc\Exceptions\CustomerKycRequiredException;
 use Illuminate\Http\JsonResponse;
@@ -135,7 +137,7 @@ class CustomerPaymentController extends ApiController
         }
     }
 
-    public function status(Request $request, string $reference): JsonResponse
+    public function status(Request $request, string $reference, RecordCapturedPayment $reconcileCaptured): JsonResponse
     {
         /** @var User $user */
         $user = $request->user();
@@ -154,6 +156,16 @@ class CustomerPaymentController extends ApiController
             ->where('payment_purpose', PaymentPurpose::InitialBooking->value)
             ->latest('id')
             ->first();
+
+        if ($reservation->status === ReservationStatus::AwaitingPayment && $latestPayment instanceof ReservationPayment) {
+            $reconcileCaptured->reconcilePendingOrderFromGateway($latestPayment);
+            $reservation = $reservation->fresh(['payments']) ?? $reservation;
+            $latestPayment = $reservation->payments()
+                ->where('payment_purpose', PaymentPurpose::InitialBooking->value)
+                ->latest('id')
+                ->first();
+        }
+
         $hasCapturedPayment = $reservation->successfulPayment()->exists();
 
         return $this->success([

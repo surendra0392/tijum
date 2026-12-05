@@ -28,7 +28,7 @@ interface Props {
 const PROPERTY_IMAGE_HEIGHT = 190;
 const WISHLIST_BUTTON_SIZE = 48;
 
-export function PropertyCard({
+export const PropertyCard = React.memo(function PropertyCard({
     property,
     onPress,
     isWishlisted = false,
@@ -189,7 +189,7 @@ export function PropertyCard({
             </TouchableOpacity>
         </View>
     );
-}
+});
 
 const styles = StyleSheet.create({
     container: {

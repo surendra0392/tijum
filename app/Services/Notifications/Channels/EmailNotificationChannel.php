@@ -7,11 +7,13 @@ namespace App\Services\Notifications\Channels;
 use App\Enums\AdminRole;
 use App\Enums\NotificationCategory;
 use App\Enums\NotificationDeliveryStatus;
+use App\Exceptions\RetryableNotificationException;
 use App\Mail\TijumTransactionalMail;
 use App\Models\NotificationDelivery;
 use App\Services\Notifications\NotificationDispatcher;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 use Throwable;
 
 class EmailNotificationChannel
@@ -21,11 +23,11 @@ class EmailNotificationChannel
     /**
      * @param  array{title: string, body: string, subject: ?string, safe_variables: array<string, string>}  $rendered
      */
-    public function send(NotificationDelivery $delivery, array $rendered): void
+    public function send(NotificationDelivery $delivery, array $rendered, bool $throwOnRetryable = false): void
     {
         $destination = $delivery->recipient_destination;
         if (! is_string($destination) || ! filter_var($destination, FILTER_VALIDATE_EMAIL)) {
-            $delivery->update([
+            $delivery->applyOutcome([
                 'status' => NotificationDeliveryStatus::Failed,
                 'error_code' => 'INVALID_EMAIL',
                 'error_description' => 'Recipient destination is not a valid email address.',
@@ -62,10 +64,12 @@ class EmailNotificationChannel
         try {
             Mail::to($destination)->send($mailable);
 
-            $delivery->update([
+            $delivery->applyOutcome([
                 'status' => NotificationDeliveryStatus::Delivered,
                 'provider' => config('mail.default', 'smtp'),
                 'provider_message_id' => 'mail_'.substr(md5($delivery->idempotency_key), 0, 16),
+                'error_code' => null,
+                'error_description' => null,
                 'delivered_at' => now(),
             ]);
 
@@ -76,10 +80,19 @@ class EmailNotificationChannel
                 (string) config('mail.mailers.smtp.password', '')
             );
 
-            $delivery->update([
+            if ($throwOnRetryable && $this->isTransientMailError($sanitizedError)) {
+                throw new RetryableNotificationException(
+                    errorCode: 'MAIL_TRANSPORT_TRANSIENT',
+                    errorDescription: Str::limit($sanitizedError, 500),
+                    provider: (string) config('mail.default', 'smtp'),
+                );
+            }
+
+            $delivery->applyOutcome([
                 'status' => NotificationDeliveryStatus::Failed,
+                'provider' => config('mail.default', 'smtp'),
                 'error_code' => 'MAIL_TRANSPORT_ERROR',
-                'error_description' => $sanitizedError,
+                'error_description' => Str::limit($sanitizedError, 500),
                 'failed_at' => now(),
             ]);
 
@@ -90,6 +103,26 @@ class EmailNotificationChannel
                 $this->notifyAdminsOfProviderFailure($delivery, $sanitizedError);
             }
         }
+    }
+
+    private function isTransientMailError(string $message): bool
+    {
+        $lower = strtolower($message);
+
+        // Permanent SMTP 5xx auth/mailbox rejections fail immediately without retry loops.
+        if (preg_match('/\b(501|502|503|504|530|535|550|551|552|553|554)\b/', $lower) === 1
+            || str_contains($lower, 'authentication')
+            || str_contains($lower, 'mailbox unavailable')
+            || str_contains($lower, 'user unknown')) {
+            return false;
+        }
+
+        return str_contains($lower, 'connection')
+            || str_contains($lower, 'timed out')
+            || str_contains($lower, 'timeout')
+            || str_contains($lower, 'temporarily')
+            || str_contains($lower, 'rate limit')
+            || preg_match('/\b(421|450|451|452)\b/', $lower) === 1;
     }
 
     private function notifyAdminsOfProviderFailure(NotificationDelivery $delivery, string $sanitizedError): void

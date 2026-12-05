@@ -41,6 +41,7 @@ import { CustomerApi } from '../../../src/api/customer';
 import { CustomerProfile } from '../../../src/api/types';
 import { ExceptionalState } from '../../../src/components/ExceptionalState';
 import { Button } from '../../../src/components/Button';
+import { Input } from '../../../src/components/Input';
 import { Colors } from '../../../src/theme/colors';
 import { BorderRadius, Shadows, Spacing } from '../../../src/theme/spacing';
 
@@ -55,6 +56,9 @@ export default function CustomerProfileScreen() {
     const [loading, setLoading] = useState(false);
     const [resendingVerification, setResendingVerification] = useState(false);
     const [deleteModalVisible, setDeleteModalVisible] = useState(false);
+    const [deletingAccount, setDeletingAccount] = useState(false);
+    const [deletePassword, setDeletePassword] = useState('');
+    const [deleteError, setDeleteError] = useState('');
 
     const isGuest =
         !token ||
@@ -435,7 +439,11 @@ export default function CustomerProfileScreen() {
                     <MenuRow
                         icon={<Trash2 size={18} color={Colors.dangerText} />}
                         label="Request Account Deletion"
-                        onPress={() => setDeleteModalVisible(true)}
+                        onPress={() => {
+                            setDeleteError('');
+                            setDeletePassword('');
+                            setDeleteModalVisible(true);
+                        }}
                     />
                 </View>
 
@@ -507,15 +515,83 @@ export default function CustomerProfileScreen() {
                             Personal profile data will be erased or anonymized
                             in accordance with the TIJUM Privacy Policy, while
                             regulated financial ledgers are retained where
-                            legally required.
+                            legally required. If you have no reservation history,
+                            you can delete your account immediately below.
                         </Text>
+                        {deleteError ? (
+                            <Text
+                                style={[
+                                    styles.modalSubBody,
+                                    { color: Colors.dangerText, marginTop: Spacing.sm },
+                                ]}
+                            >
+                                {deleteError}
+                            </Text>
+                        ) : null}
+                        <Input
+                            label="Confirm Current Password"
+                            value={deletePassword}
+                            onChangeText={setDeletePassword}
+                            secureTextEntry
+                            placeholder="Enter your account password"
+                        />
+                        <Button
+                            title={
+                                deletingAccount
+                                    ? 'Deleting Account...'
+                                    : 'Delete My Account Now'
+                            }
+                            loading={deletingAccount}
+                            disabled={deletingAccount}
+                            onPress={() => {
+                                if (!deletePassword.trim()) {
+                                    setDeleteError(
+                                        'Please enter your current password to confirm account deletion.',
+                                    );
+                                    return;
+                                }
+                                Alert.alert(
+                                    'Permanently Delete Account?',
+                                    'This will permanently close your TIJUM customer account and sign out all active devices.',
+                                    [
+                                        { text: 'Cancel', style: 'cancel' },
+                                        {
+                                            text: 'Delete Account',
+                                            style: 'destructive',
+                                            onPress: async () => {
+                                                try {
+                                                    setDeletingAccount(true);
+                                                    setDeleteError('');
+                                                    await CustomerApi.deleteAccount(
+                                                        deletePassword.trim(),
+                                                    );
+                                                    setDeleteModalVisible(false);
+                                                    setDeletePassword('');
+                                                    await logout();
+                                                    router.replace('/(auth)/customer-login');
+                                                } catch (err: any) {
+                                                    setDeleteError(
+                                                        err?.message ||
+                                                            'Unable to delete account automatically. Please use Help Desk or email support@tijum.com.',
+                                                    );
+                                                } finally {
+                                                    setDeletingAccount(false);
+                                                }
+                                            },
+                                        },
+                                    ],
+                                );
+                            }}
+                            style={{ marginTop: Spacing.md }}
+                        />
                         <Button
                             title="Submit Request in Help Desk"
+                            variant="outline"
                             onPress={() => {
                                 setDeleteModalVisible(false);
                                 router.push('/(customer)/support/tickets');
                             }}
-                            style={{ marginTop: Spacing.md }}
+                            style={{ marginTop: Spacing.sm }}
                         />
                         <Button
                             title="Email support@tijum.com"

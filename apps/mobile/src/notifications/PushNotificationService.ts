@@ -4,7 +4,12 @@ import * as SecureStore from 'expo-secure-store';
 import { CustomerApi } from '../api/customer';
 import { OwnerApi } from '../api/owner';
 import { SecureTokenStorage } from '../auth/SecureTokenStorage';
-import { resolveDeepLinkPath } from '../utils/deepLinkRouting';
+import {
+    validatePushDeepLinkPayload,
+    type DeepLinkValidationResult,
+} from '../utils/deepLinkValidation';
+
+export type { DeepLinkValidationResult };
 
 // Configure notification presentation for foreground alerts
 Notifications.setNotificationHandler({
@@ -41,12 +46,6 @@ function getExpoConfigMetadata(): {
     }
 }
 
-export interface DeepLinkValidationResult {
-    allowed: boolean;
-    targetRoute: string | null;
-    reason?: string;
-}
-
 export type PushRequestContext =
     | 'booking_placed'
     | 'settings_toggle'
@@ -55,6 +54,31 @@ export type PushRequestContext =
     | 'manual_refresh';
 
 export class PushNotificationService {
+    /**
+     * Configure required Android notification channels before requesting or receiving push alerts.
+     */
+    static async configureAndroidChannels(): Promise<void> {
+        try {
+            if (
+                Platform.OS === 'android' &&
+                typeof Notifications.setNotificationChannelAsync === 'function'
+            ) {
+                await Notifications.setNotificationChannelAsync(
+                    'tijum_transactions',
+                    {
+                        name: 'Booking & Stay Alerts',
+                        importance: Notifications.AndroidImportance.HIGH,
+                        vibrationPattern: [0, 250, 250, 250],
+                        lightColor: '#442F41',
+                        sound: 'default',
+                    },
+                );
+            }
+        } catch {
+            // Non-blocking fallback for simulated environments
+        }
+    }
+
     /**
      * Request notification permission after an explicit user action.
      * Triggers native OS notification permission dialog on Android 13+ and iOS.
@@ -194,6 +218,7 @@ export class PushNotificationService {
             }
 
             const { projectId, version } = getExpoConfigMetadata();
+            await this.configureAndroidChannels();
             const tokenData = await Notifications.getExpoPushTokenAsync(
                 projectId ? { projectId } : undefined,
             ).catch(() => null);
@@ -237,20 +262,82 @@ export class PushNotificationService {
      */
     static async unregisterDevice(
         accountType: 'customer' | 'partner',
+        authTokenOverride?: string,
     ): Promise<void> {
+        const installationId = await SecureTokenStorage.getInstallationId();
         try {
-            const installationId = await SecureTokenStorage.getInstallationId();
             if (accountType === 'customer') {
                 await CustomerApi.unregisterDevice(installationId);
             } else {
                 await OwnerApi.unregisterDevice(installationId);
             }
+            await SecureTokenStorage.clearPendingDeviceUnregister();
         } catch {
-            // Ignore unregistration errors on logout
+            const activeToken =
+                authTokenOverride ||
+                (await SecureTokenStorage.getToken().catch(() => null));
+            if (activeToken) {
+                await SecureTokenStorage.recordPendingDeviceUnregister({
+                    accountType,
+                    installationId,
+                    token: activeToken,
+                    recordedAt: Date.now(),
+                });
+            }
         } finally {
             await SecureStore.deleteItemAsync(
                 PUSH_REGISTRATION_STATE_KEY,
             ).catch(() => {});
+        }
+    }
+
+    static async reconcilePendingUnregister(
+        requester: (
+            endpoint: string,
+            options: {
+                method: string;
+                headers: Record<string, string>;
+            },
+        ) => Promise<any>,
+    ): Promise<void> {
+        try {
+            const pending =
+                await SecureTokenStorage.getPendingDeviceUnregister();
+            if (!pending) {
+                return;
+            }
+            if (Date.now() - pending.recordedAt > 7 * 24 * 60 * 60 * 1000) {
+                await SecureTokenStorage.clearPendingDeviceUnregister();
+                return;
+            }
+            const endpoint =
+                pending.accountType === 'customer'
+                    ? `customer/devices/unregister?device_installation_id=${encodeURIComponent(pending.installationId)}`
+                    : `owner/devices/unregister?device_installation_id=${encodeURIComponent(pending.installationId)}`;
+            await requester(endpoint, {
+                method: 'DELETE',
+                headers: {
+                    Authorization: `Bearer ${pending.token}`,
+                },
+            });
+            await SecureTokenStorage.clearPendingDeviceUnregister();
+        } catch (err: any) {
+            if (err?.status === 401) {
+                await SecureTokenStorage.clearPendingDeviceUnregister();
+            }
+        }
+    }
+
+    static async syncBadgeCount(count: number): Promise<void> {
+        try {
+            if (
+                Platform.OS !== 'web' &&
+                typeof Notifications.setBadgeCountAsync === 'function'
+            ) {
+                await Notifications.setBadgeCountAsync(Math.max(0, count));
+            }
+        } catch {
+            // Non-blocking fallback
         }
     }
 
@@ -273,85 +360,7 @@ export class PushNotificationService {
             | string,
         currentPrincipalType: 'customer' | 'owner' | null,
     ): DeepLinkValidationResult {
-        let route = '';
-
-        if (typeof rawPayload === 'string') {
-            route = rawPayload;
-        } else if (rawPayload?.booking_reference) {
-            route = rawPayload.action_url?.includes('/owner/')
-                ? `/(partner)/reservations/${rawPayload.booking_reference}`
-                : `/(customer)/bookings/${rawPayload.booking_reference}`;
-        } else if (rawPayload?.case_reference) {
-            const isOwnerCase =
-                Boolean(rawPayload.action_url?.includes('/owner/')) ||
-                (currentPrincipalType === 'owner' &&
-                    !rawPayload.action_url?.includes('/my-support/'));
-            route = isOwnerCase
-                ? `/(partner)/cases/${rawPayload.case_reference}`
-                : `/(customer)/support/${rawPayload.case_reference}`;
-        } else if (rawPayload?.ticket_reference) {
-            route = `/(customer)/support/ticket/${rawPayload.ticket_reference}`;
-        } else if (rawPayload?.settlement_reference) {
-            route = `/(partner)/settlements/${rawPayload.settlement_reference}`;
-        } else if (rawPayload?.route) {
-            route = rawPayload.route;
-        } else if (rawPayload?.url || rawPayload?.action_url) {
-            // Strip scheme (e.g. tijum:// or exp://)
-            route = rawPayload.url ?? rawPayload.action_url ?? '';
-        }
-
-        if (!route || typeof route !== 'string') {
-            return {
-                allowed: false,
-                targetRoute: null,
-                reason: 'Empty or invalid route target',
-            };
-        }
-
-        route = resolveDeepLinkPath(route);
-
-        // Public explore/property routes remain accessible to guests, customers, and partners
-        const isPublic =
-            route === '/' ||
-            route === '/help' ||
-            route.startsWith('/legal/') ||
-            route.startsWith('/(auth)/') ||
-            route === '/(customer)/explore' ||
-            route.startsWith('/(customer)/explore/property/');
-
-        if (isPublic) {
-            return { allowed: true, targetRoute: route };
-        }
-
-        // Customer route verification
-        if (route.startsWith('/(customer)')) {
-            if (currentPrincipalType !== 'customer') {
-                return {
-                    allowed: false,
-                    targetRoute: '/(auth)/customer-login',
-                    reason: 'Customer authentication required for this destination',
-                };
-            }
-            return { allowed: true, targetRoute: route };
-        }
-
-        // Partner/Owner route verification
-        if (route.startsWith('/(partner)')) {
-            if (currentPrincipalType !== 'owner') {
-                return {
-                    allowed: false,
-                    targetRoute: '/(auth)/owner-login',
-                    reason: 'Partner authentication required for this destination',
-                };
-            }
-            return { allowed: true, targetRoute: route };
-        }
-
-        return {
-            allowed: false,
-            targetRoute: null,
-            reason: 'Route not recognized in application schema',
-        };
+        return validatePushDeepLinkPayload(rawPayload, currentPrincipalType);
     }
 
     /**

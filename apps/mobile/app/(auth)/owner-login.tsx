@@ -66,7 +66,14 @@ export default function OwnerLoginScreen() {
         try {
             await loginPartner(loginIdentifier.trim(), password);
             const pendingTarget = consumePendingRedirect();
-            router.replace((pendingTarget || '/(partner)/dashboard') as never);
+            const safeTarget =
+                pendingTarget &&
+                (pendingTarget.startsWith('/(partner)') ||
+                    pendingTarget.startsWith('/help') ||
+                    pendingTarget.startsWith('/legal'))
+                    ? pendingTarget
+                    : '/(partner)/dashboard';
+            router.replace(safeTarget as never);
         } catch (err: any) {
             const classification = classifyCustomerLoginError(err);
             if (

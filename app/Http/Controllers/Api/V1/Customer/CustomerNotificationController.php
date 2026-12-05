@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api\V1\Customer;
 
 use App\Enums\NotificationChannel;
+use App\Enums\NotificationDeliveryStatus;
 use App\Http\Controllers\Api\V1\ApiController;
 use App\Http\Resources\Api\V1\NotificationDeliveryResource;
 use App\Models\NotificationDelivery;
@@ -24,7 +25,11 @@ class CustomerNotificationController extends ApiController
         $notifications = NotificationDelivery::query()
             ->where('notifiable_type', $user->getMorphClass())
             ->where('notifiable_id', $user->id)
-            ->where('channel', 'in_app')
+            ->where('channel', NotificationChannel::InApp->value)
+            ->whereIn('status', [
+                NotificationDeliveryStatus::Delivered->value,
+                NotificationDeliveryStatus::Read->value,
+            ])
             ->latest('created_at')
             ->paginate(15);
 
@@ -48,7 +53,11 @@ class CustomerNotificationController extends ApiController
         $count = NotificationDelivery::query()
             ->where('notifiable_type', $user->getMorphClass())
             ->where('notifiable_id', $user->id)
-            ->where('channel', 'in_app')
+            ->where('channel', NotificationChannel::InApp->value)
+            ->whereIn('status', [
+                NotificationDeliveryStatus::Delivered->value,
+                NotificationDeliveryStatus::Read->value,
+            ])
             ->whereNull('read_at')
             ->count();
 

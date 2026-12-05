@@ -27,6 +27,8 @@ export class ErrorBoundary extends React.Component<
     ErrorBoundaryProps,
     ErrorBoundaryState
 > {
+    private copyTimer: ReturnType<typeof setTimeout> | null = null;
+
     constructor(props: ErrorBoundaryProps) {
         super(props);
         this.state = {
@@ -55,6 +57,13 @@ export class ErrorBoundary extends React.Component<
         });
     }
 
+    componentWillUnmount(): void {
+        if (this.copyTimer) {
+            clearTimeout(this.copyTimer);
+            this.copyTimer = null;
+        }
+    }
+
     private handleReset = (): void => {
         this.setState({
             hasError: false,
@@ -69,7 +78,11 @@ export class ErrorBoundary extends React.Component<
         const textToCopy = `TIJUM Diagnostic Reference: ${this.state.diagnosticCode}\nTimestamp: ${this.state.timestamp}`;
         await Clipboard.setStringAsync(textToCopy);
         this.setState({ copied: true });
-        setTimeout(() => {
+        if (this.copyTimer) {
+            clearTimeout(this.copyTimer);
+        }
+        this.copyTimer = setTimeout(() => {
+            this.copyTimer = null;
             this.setState({ copied: false });
         }, 3000);
     };

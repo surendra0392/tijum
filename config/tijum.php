@@ -273,4 +273,13 @@ return [
             'url' => 'https://wa.me/918142334033',
         ],
     ],
+
+    'app_links' => [
+        'android_package' => env('TIJUM_ANDROID_PACKAGE', 'com.tijum.app'),
+        'android_sha256_fingerprints' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('TIJUM_ANDROID_SHA256_FINGERPRINTS', ''))
+        ))),
+        'apple_app_id' => env('TIJUM_APPLE_APP_ID', ''),
+    ],
 ];

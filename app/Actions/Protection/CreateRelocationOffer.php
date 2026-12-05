@@ -12,10 +12,12 @@ use App\Models\CustomerProtectionCase;
 use App\Models\Property;
 use App\Models\Reservation;
 use App\Models\ReservationRelocation;
+use App\Services\Notifications\NotificationDispatcher;
 use App\Services\Protection\RelocationMatchingService;
 use App\Services\ReservationAvailabilityService;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 
 class CreateRelocationOffer
@@ -109,6 +111,37 @@ class CreateRelocationOffer
 
             if ($case instanceof CustomerProtectionCase && $destinationOwnerAccepted) {
                 $case->forceFill(['status' => CaseStatus::RelocationOffered])->save();
+
+                $lockedSource->loadMissing(['property']);
+                $sourcePropName = $lockedSource->property->name;
+                $caseId = $case->id;
+                $relocId = $relocation->id;
+                $destName = $property->name;
+                DB::afterCommit(function () use ($caseId, $relocId, $destName, $sourcePropName): void {
+                    try {
+                        $freshCase = CustomerProtectionCase::query()->with(['user', 'property'])->find($caseId);
+                        if ($freshCase !== null) {
+                            app(NotificationDispatcher::class)->dispatch(
+                                eventType: 'grievance.status_updated',
+                                recipients: $freshCase->user,
+                                variables: [
+                                    'customer_name' => $freshCase->user->name,
+                                    'case_reference' => $freshCase->case_reference,
+                                    'property_name' => $freshCase->property->name ?: $sourcePropName,
+                                    'case_status' => 'Relocation Offered',
+                                    'reason' => "Alternative accommodation offered at {$destName}. Review and accept or decline in Customer Support.",
+                                    'updated_at' => CarbonImmutable::now('Asia/Kolkata')->format('d M Y, H:i').' IST',
+                                    'action_url' => route('support.cases.show', $freshCase->case_reference),
+                                ],
+                                related: $freshCase,
+                                relatedReference: $freshCase->case_reference,
+                                idempotencySeed: 'relocation_offer_'.$relocId,
+                            );
+                        }
+                    } catch (\Throwable $e) {
+                        Log::warning('Relocation offer notification failed: '.$e->getMessage(), ['case_id' => $caseId]);
+                    }
+                });
             }
 
             return $relocation->fresh() ?? $relocation;

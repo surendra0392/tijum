@@ -1,1 +1,0 @@
-import{a as e}from"./jsx-runtime-B91NXjOl.js";var t=e(`ChevronDown`,[[`path`,{d:`m6 9 6 6 6-6`,key:`qrunsl`}]]);export{t};

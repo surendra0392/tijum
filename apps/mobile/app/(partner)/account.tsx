@@ -35,6 +35,7 @@ import {
     Laptop,
     ShieldAlert,
     Star,
+    Trash2,
 } from 'lucide-react-native';
 import { useAuth } from '../../src/auth/AuthContext';
 import { OwnerApi } from '../../src/api/owner';
@@ -78,6 +79,10 @@ export default function PartnerAccountScreen() {
     const [tokens, setTokens] = useState<MobileSessionToken[]>([]);
     const [tokensLoading, setTokensLoading] = useState(false);
     const [revokingAll, setRevokingAll] = useState(false);
+    const [deleteModalVisible, setDeleteModalVisible] = useState(false);
+    const [deletingAccount, setDeletingAccount] = useState(false);
+    const [deletePassword, setDeletePassword] = useState('');
+    const [deleteError, setDeleteError] = useState('');
 
     const isGuest = !token || authState !== 'owner_authenticated';
 
@@ -628,6 +633,30 @@ export default function PartnerAccountScreen() {
                         </View>
                         <ChevronRight size={16} color={Colors.gray400} />
                     </TouchableOpacity>
+
+                    {!isGuest ? (
+                        <>
+                            <View style={styles.menuDivider} />
+                            <TouchableOpacity
+                                style={styles.menuItem}
+                                onPress={() => {
+                                    setDeleteError('');
+                                    setDeletePassword('');
+                                    setDeleteModalVisible(true);
+                                }}
+                                activeOpacity={0.7}
+                                accessibilityRole="button"
+                            >
+                                <View style={styles.menuItemLeft}>
+                                    <Trash2 size={18} color={Colors.coral} />
+                                    <Text style={styles.menuItemLabel}>
+                                        Delete Partner Account
+                                    </Text>
+                                </View>
+                                <ChevronRight size={16} color={Colors.gray400} />
+                            </TouchableOpacity>
+                        </>
+                    ) : null}
                 </View>
 
                 {/* Log Out or Sign In */}
@@ -688,6 +717,14 @@ export default function PartnerAccountScreen() {
                         <View style={styles.modalHeader}>
                             <Text style={styles.modalTitle}>Switch Role</Text>
                             <TouchableOpacity
+                                style={{
+                                    minWidth: 44,
+                                    minHeight: 44,
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                }}
+                                accessibilityRole="button"
+                                accessibilityLabel="Close switch role dialog"
                                 onPress={() => setRoleModalVisible(false)}
                             >
                                 <X size={20} color={Colors.gray600} />
@@ -925,6 +962,106 @@ export default function PartnerAccountScreen() {
                             loading={revokingAll}
                             fullWidth
                             style={{ marginTop: Spacing.sm }}
+                        />
+                    </View>
+                </View>
+            </Modal>
+
+            {/* Partner Account Deletion Modal */}
+            <Modal
+                visible={deleteModalVisible}
+                animationType="fade"
+                transparent={true}
+                onRequestClose={() => setDeleteModalVisible(false)}
+            >
+                <View style={styles.modalOverlay}>
+                    <View style={styles.roleModalContainer}>
+                        <View style={styles.modalHeader}>
+                            <Text style={styles.modalTitle}>
+                                Delete Partner Account
+                            </Text>
+                            <TouchableOpacity
+                                style={{
+                                    minWidth: 44,
+                                    minHeight: 44,
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                }}
+                                accessibilityRole="button"
+                                accessibilityLabel="Close partner account deletion dialog"
+                                onPress={() => setDeleteModalVisible(false)}
+                            >
+                                <X size={20} color={Colors.gray600} />
+                            </TouchableOpacity>
+                        </View>
+                        <Text style={[styles.roleCardDesc, { marginBottom: Spacing.sm }]}>
+                            Partner accounts with registered properties or historical settlement ledgers require privacy-desk closure for statutory GST and tax compliance. Accounts without properties or settlements can be deleted immediately below.
+                        </Text>
+                        {deleteError ? (
+                            <Text
+                                style={[
+                                    styles.roleCardDesc,
+                                    { color: Colors.coral, marginBottom: Spacing.sm },
+                                ]}
+                            >
+                                {deleteError}
+                            </Text>
+                        ) : null}
+                        <Input
+                            label="Confirm Current Password"
+                            value={deletePassword}
+                            onChangeText={setDeletePassword}
+                            secureTextEntry
+                            placeholder="Enter partner password"
+                        />
+                        <Button
+                            title={
+                                deletingAccount
+                                    ? 'Deleting Partner Account...'
+                                    : 'Delete Partner Account Now'
+                            }
+                            loading={deletingAccount}
+                            disabled={deletingAccount}
+                            fullWidth
+                            onPress={() => {
+                                if (!deletePassword.trim()) {
+                                    setDeleteError(
+                                        'Please enter your current password to confirm account deletion.',
+                                    );
+                                    return;
+                                }
+                                Alert.alert(
+                                    'Permanently Delete Partner Account?',
+                                    'This will permanently close your TIJUM Partner account and revoke all device sessions.',
+                                    [
+                                        { text: 'Cancel', style: 'cancel' },
+                                        {
+                                            text: 'Delete Account',
+                                            style: 'destructive',
+                                            onPress: async () => {
+                                                try {
+                                                    setDeletingAccount(true);
+                                                    setDeleteError('');
+                                                    await OwnerApi.deleteAccount(
+                                                        deletePassword.trim(),
+                                                    );
+                                                    setDeleteModalVisible(false);
+                                                    setDeletePassword('');
+                                                    await logout();
+                                                    router.replace('/(auth)/owner-login');
+                                                } catch (err: any) {
+                                                    setDeleteError(
+                                                        err?.message ||
+                                                            'Unable to delete account automatically while properties or settlements exist.',
+                                                    );
+                                                } finally {
+                                                    setDeletingAccount(false);
+                                                }
+                                            },
+                                        },
+                                    ],
+                                );
+                            }}
                         />
                     </View>
                 </View>

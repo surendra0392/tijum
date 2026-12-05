@@ -74,6 +74,13 @@ export function resolveDeepLinkPath(path: string): string {
             return `/(customer)/explore/property/${propertyMatch[1]}${suffix}`;
         }
 
+        const reservationReviewMatch = pathname.match(
+            /^\/reservations\/([^/]+)\/review\/?$/,
+        );
+        if (reservationReviewMatch) {
+            return `/(customer)/bookings/${reservationReviewMatch[1]}?review=1`;
+        }
+
         const reservationMatch = pathname.match(/^\/reservations\/([^/]+)\/?$/);
         if (reservationMatch) {
             return `/(customer)/bookings/${reservationMatch[1]}${suffix}`;
@@ -96,6 +103,20 @@ export function resolveDeepLinkPath(path: string): string {
         const ownerCaseMatch = pathname.match(/^\/owner\/cases\/([^/]+)\/?$/);
         if (ownerCaseMatch) {
             return `/(partner)/cases/${ownerCaseMatch[1]}${suffix}`;
+        }
+
+        if (
+            pathname === '/owner/dashboard' ||
+            pathname === '/owner/dashboard/'
+        ) {
+            return `/(partner)/dashboard${suffix}`;
+        }
+
+        if (
+            pathname === '/owner/properties' ||
+            pathname === '/owner/properties/'
+        ) {
+            return `/(partner)/properties${suffix}`;
         }
 
         const ownerPropertyMatch = pathname.match(
@@ -127,6 +148,21 @@ export function resolveDeepLinkPath(path: string): string {
         const supportMatch = pathname.match(/^\/my-support\/([^/]+)\/?$/);
         if (supportMatch) {
             return `/(customer)/support/${supportMatch[1]}${suffix}`;
+        }
+
+        if (pathname === '/settings/security' || pathname === '/settings/security/') {
+            return `/(customer)/profile/security${suffix}`;
+        }
+
+        if (pathname === '/settings/notifications' || pathname === '/settings/notifications/') {
+            return `/(customer)/notifications${suffix}`;
+        }
+
+        if (
+            pathname === '/owner/settings/notifications' ||
+            pathname === '/owner/settings/notifications/'
+        ) {
+            return `/(partner)/notifications${suffix}`;
         }
 
         if (pathname === '/rewards') {

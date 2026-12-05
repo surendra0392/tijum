@@ -27,8 +27,12 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
  * @property string|null $provider
  * @property string|null $provider_message_id
  * @property int $attempts
+ * @property CarbonImmutable|null $claimed_at
+ * @property string|null $claim_token
+ * @property CarbonImmutable|null $next_retry_at
  * @property string|null $subject
  * @property array<string, mixed> $payload
+ * @property array<string, mixed>|null $metadata
  * @property string|null $error_code
  * @property string|null $error_description
  * @property string|null $related_type
@@ -45,6 +49,8 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
  */
 class NotificationDelivery extends Model
 {
+    public ?string $activeClaimToken = null;
+
     /**
      * @var list<string>
      */
@@ -62,8 +68,12 @@ class NotificationDelivery extends Model
         'provider',
         'provider_message_id',
         'attempts',
+        'claimed_at',
+        'claim_token',
+        'next_retry_at',
         'subject',
         'payload',
+        'metadata',
         'error_code',
         'error_description',
         'related_type',
@@ -85,12 +95,60 @@ class NotificationDelivery extends Model
             'category' => NotificationCategory::class,
             'status' => NotificationDeliveryStatus::class,
             'attempts' => 'integer',
+            'claimed_at' => 'datetime',
+            'next_retry_at' => 'datetime',
             'payload' => 'array',
+            'metadata' => 'array',
             'submitted_at' => 'datetime',
             'delivered_at' => 'datetime',
             'read_at' => 'datetime',
             'failed_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Persist a delivery outcome atomically when executing under a leased worker claim.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    public function applyOutcome(array $attributes): bool
+    {
+        $normalized = [];
+        foreach ($attributes as $key => $value) {
+            if ($value instanceof \BackedEnum) {
+                $normalized[$key] = $value->value;
+            } elseif ($key === 'metadata' && is_array($value)) {
+                $normalized[$key] = json_encode($value, JSON_THROW_ON_ERROR);
+            } elseif ($key === 'payload' && is_array($value)) {
+                $normalized[$key] = json_encode($value, JSON_THROW_ON_ERROR);
+            } else {
+                $normalized[$key] = $value;
+            }
+        }
+
+        if ($this->activeClaimToken === null) {
+            return $this->update($attributes);
+        }
+
+        $normalized = array_merge([
+            'claim_token' => null,
+            'claimed_at' => null,
+            'next_retry_at' => null,
+        ], $normalized);
+
+        $affected = static::query()
+            ->whereKey($this->id)
+            ->where('status', NotificationDeliveryStatus::Sending->value)
+            ->where('claim_token', $this->activeClaimToken)
+            ->update($normalized);
+
+        if ($affected > 0) {
+            $this->refresh();
+
+            return true;
+        }
+
+        return false;
     }
 
     /**
