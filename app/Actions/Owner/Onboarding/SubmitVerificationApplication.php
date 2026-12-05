@@ -11,8 +11,8 @@ use App\Models\OwnerVerificationApplication;
 use App\Models\OwnerVerificationEvent;
 use App\Notifications\Owner\PartnerApplicationSubmittedNotification;
 use App\Services\PartnerVerificationChecklist;
+use App\Support\SafeNotificationDispatch;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 
 class SubmitVerificationApplication
@@ -99,14 +99,12 @@ class SubmitVerificationApplication
             DB::afterCommit(static function () use ($owner, $applicationId, $isResubmission): void {
                 $committedApp = OwnerVerificationApplication::query()->find($applicationId);
                 if ($committedApp instanceof OwnerVerificationApplication) {
-                    try {
-                        $owner->notify(new PartnerApplicationSubmittedNotification($committedApp, $isResubmission));
-                    } catch (\Throwable $exception) {
-                        Log::warning('Legacy partner submission notification dispatch failed.', [
-                            'application_id' => $applicationId,
-                            'exception' => $exception->getMessage(),
-                        ]);
-                    }
+                    SafeNotificationDispatch::notify(
+                        $owner,
+                        new PartnerApplicationSubmittedNotification($committedApp, $isResubmission),
+                        'partner submission',
+                        ['application_id' => $applicationId],
+                    );
                 }
             });
 

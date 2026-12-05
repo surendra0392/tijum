@@ -10,8 +10,8 @@ use App\Models\Admin;
 use App\Models\PropertyVerificationApplication;
 use App\Models\PropertyVerificationEvent;
 use App\Notifications\Owner\PropertyApplicationUnderReviewNotification;
+use App\Support\SafeNotificationDispatch;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 
 class StartPropertyReview
@@ -63,14 +63,12 @@ class StartPropertyReview
             DB::afterCommit(static function () use ($appId): void {
                 $app = PropertyVerificationApplication::query()->with('property.owner')->find($appId);
                 if ($app?->property?->owner !== null) {
-                    try {
-                        $app->property->owner->notify(new PropertyApplicationUnderReviewNotification($app));
-                    } catch (\Throwable $exception) {
-                        Log::warning('Legacy property review notification dispatch failed.', [
-                            'application_id' => $appId,
-                            'exception' => $exception->getMessage(),
-                        ]);
-                    }
+                    SafeNotificationDispatch::notify(
+                        $app->property->owner,
+                        new PropertyApplicationUnderReviewNotification($app),
+                        'property review',
+                        ['application_id' => $appId],
+                    );
                 }
             });
 
