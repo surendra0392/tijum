@@ -46,16 +46,9 @@ interface Props {
 
 export default function CreateCampaign({
     categories = [],
-    cities = [],
-    properties = [],
     types = [],
     offerTypes = [],
-    fundingSources = [],
 }: Props) {
-    void cities;
-    void properties;
-    void fundingSources;
-
     const breadcrumbs: BreadcrumbItem[] = [
         { title: 'Admin Console', href: '/admin/dashboard' },
         { title: 'Rewards', href: '/admin/rewards' },

@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { accountDeletion, privacy } from '@/routes/public';
+import { confirm } from '@/routes/public/account-deletion';
 import type { SeoMetadata } from '@/types';
 
 type AccountDeletionResultProps = {
@@ -82,7 +83,7 @@ export default function AccountDeletionResult({
                             <CardContent>
                                 <form onSubmit={(event) => {
                                     event.preventDefault();
-                                    form.post(accountDeletion.confirm.url(confirmation.reference));
+                                    form.post(confirm.url(confirmation.reference));
                                 }}>
                                     <Button type="submit" variant="destructive" loading={form.processing}>
                                         Confirm account deletion

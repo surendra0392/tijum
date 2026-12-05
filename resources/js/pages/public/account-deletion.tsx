@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { accountDeletion } from '@/routes/public';
+import { store } from '@/routes/public/account-deletion';
 import type { SeoMetadata } from '@/types';
 
 type AccountDeletionProps = {
@@ -44,7 +44,7 @@ export default function AccountDeletion({ contact, seo }: AccountDeletionProps) 
 
     const handleSubmit = (e: FormEvent) => {
         e.preventDefault();
-        form.post(accountDeletion.store.url(), {
+        form.post(store.url(), {
             preserveScroll: true,
             onSuccess: () => {
                 setSubmitted(true);
