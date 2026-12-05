@@ -17,6 +17,18 @@ Cloned directly from local `main` (`git clone --branch main d:\Herd\tijum D:\tij
 
 ---
 
+## 1A. Verified Remote GitHub Actions Workflow (`origin/main`)
+
+- **Pushed Commit Verified:** `8f4ee81123e3a2930cf90e8fb58cc5ee0b07504f`
+- **GitHub Actions Run:** `https://github.com/surendra0392/tijum/actions/runs/47467776680` (Run ID `47467776680`)
+- **Overall Conclusion:** `completed` — **`success`**
+- **Jobs:**
+  - `backend-and-web`: `completed` -> **`success`** (`2026-12-05T02:28:56Z` to `2026-12-05T02:31:30Z`)
+  - `mysql-concurrency`: `completed` -> **`success`** (`2026-12-05T02:28:56Z` to `2026-12-05T02:31:06Z`)
+  - `mobile`: `completed` -> **`success`** (`2026-12-05T02:28:56Z` to `2026-12-05T02:29:37Z`)
+
+---
+
 ## 2. Interactive Browser QA (`http://127.0.0.1:8099`, Isolated Scratch SQLite DB)
 
 Executed end-to-end interactive browser QA against a clean `php artisan serve --host=127.0.0.1 --port=8099 --no-reload` process backed by an isolated scratch SQLite database seeded with realistic Customer, Partner, and Admin stays (`TIJ-QA-EXT01`, `TIJ-QA-EXT02`, `TIJ-QA-EXT03`, plus room conflict `TIJ-QA-BLOCK`). After QA verification, the server daemon and scratch DB were deleted cleanly.

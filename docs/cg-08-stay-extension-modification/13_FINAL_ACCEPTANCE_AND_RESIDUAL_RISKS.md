@@ -1,9 +1,9 @@
 # CG-08: Final Acceptance and Residual Risks
 
 **Document:** `docs/cg-08-stay-extension-modification/13_FINAL_ACCEPTANCE_AND_RESIDUAL_RISKS.md`
-**Status:** **ACCEPTED — READY FOR FAST-FORWARD PUSH TO `origin/main` (REMOTE CI VERIFICATION NEXT)**
-**CG-08 Implementation Commits (local `main`):** `21fd4ce33dca296a9878a29a4e95591c66c3327f` (initial), `5dc9ced4d5bde64d80228479b23cb6a8c410576d` (final acceptance fixes)
-**Remote `origin/main` (prior to authorized push):** `2b26d6e6ce51582345f153a26bf0043b4bf5564e` (CG-07 verified baseline)
+**Status:** **FINAL ACCEPTED & INTEGRATED INTO `origin/main` (REMOTE CI PASSED)**
+**CG-08 Commits on `origin/main`:** `87162b0ef9dd6be5e340bc187f859259b34c99a1` (CG-07 CI doc) -> `21fd4ce33dca296a9878a29a4e95591c66c3327f` (CG-08 implementation) -> `2e2fe9c4e86323ceed318c44bf2f179a25e61180` (CG-08 docs) -> `5dc9ced4d5bde64d80228479b23cb6a8c410576d` (CG-08 final acceptance fixes) -> `8f4ee81123e3a2930cf90e8fb58cc5ee0b07504f` (docs + CI run verification)
+**Remote GitHub Actions Run (CG-08 Complete Code + Docs):** https://github.com/surendra0392/tijum/actions/runs/47467776680 (`success`: `backend-and-web`, `mysql-concurrency`, `mobile`)
 
 ---
 
@@ -35,6 +35,10 @@ CG-08 Stay Extension, Continuous Accommodation & Controlled Reservation Modifica
 
 ---
 
-## 3. Authorized Git Integration Pending Verification
+## 3. Verified Git Integration & Remote CI Evidence
 
-Ready to fast-forward push `main` to `origin/main` and verify remote GitHub Actions (`backend-and-web`, `mysql-concurrency`, `mobile`).
+- **Branch Policy:** Single `main` branch maintained; fast-forward push completed without history rewrites.
+- **Verified Remote CI Run (`8f4ee81123e3a2930cf90e8fb58cc5ee0b07504f`):** https://github.com/surendra0392/tijum/actions/runs/47467776680
+  - `backend-and-web`: `success`
+  - `mysql-concurrency`: `success`
+  - `mobile`: `success`
