@@ -275,8 +275,18 @@ class AuditAndRepairRefundJournals
 
         $hasSettledConflict = PartnerSettlementItem::query()
             ->where(function (Builder $query) use ($payment): void {
-                $query->where('reservation_id', $payment->reservation_id)
-                    ->orWhere('reservation_payment_id', $payment->id);
+                if ($payment->isStayExtension()) {
+                    $query->where('reservation_payment_id', $payment->id);
+                    if ($payment->reservation_extension_id !== null) {
+                        $query->orWhere('reservation_extension_id', $payment->reservation_extension_id);
+                    }
+                } else {
+                    $query->where('reservation_payment_id', $payment->id)
+                        ->orWhere(function (Builder $base) use ($payment): void {
+                            $base->where('reservation_id', $payment->reservation_id)
+                                ->whereNull('reservation_extension_id');
+                        });
+                }
             })
             ->whereHas('settlement', function (Builder $query): void {
                 $query->whereIn('status', [

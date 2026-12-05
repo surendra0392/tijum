@@ -41,6 +41,9 @@ function formatPrice(minor: number, currency = 'INR'): string {
 
 type PaymentRow = {
     id: number;
+    payment_purpose?: string;
+    extension_reference?: string | null;
+    extension_requires_reconciliation?: boolean;
     gateway: string;
     gateway_order_id: string;
     gateway_payment_id: string | null;
@@ -339,6 +342,19 @@ export default function AdminPaymentsIndex({
                                                 {payment.gateway_payment_id ||
                                                     payment.gateway_order_id}
                                             </p>
+                                            {payment.payment_purpose ===
+                                                'stay_extension' && (
+                                                <div className="mt-1 flex flex-wrap items-center gap-1">
+                                                    <span className="inline-block rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200">
+                                                        Extension
+                                                    </span>
+                                                    {payment.extension_requires_reconciliation && (
+                                                        <span className="inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+                                                            Reconcile
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            )}
                                         </TableCell>
                                         <TableCell className="max-w-[185px] px-3 py-3">
                                             <p

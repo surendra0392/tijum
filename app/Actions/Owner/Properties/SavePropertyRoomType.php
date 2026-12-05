@@ -13,6 +13,10 @@ use App\Models\Property;
 use App\Models\PropertyRoomType;
 use App\Models\PropertyVerificationApplication;
 use App\Models\PropertyVerificationEvent;
+use App\Models\Reservation;
+use App\Models\ReservationExtension;
+use App\Services\StayTimingPolicy;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -166,6 +170,25 @@ class SavePropertyRoomType
                     throw ValidationException::withMessages([
                         'accommodation_mode' => 'Mode, sharing capacity, max occupancy, and AC configuration cannot be changed while physical rooms reference this room type. Create a new room type variant instead.',
                     ]);
+                }
+
+                if ($lockedRoomType->is_active && ! $isActive) {
+                    $today = CarbonImmutable::now(app(StayTimingPolicy::class)->timezone())->toDateString();
+                    $hasOccupancy = Reservation::query()->where('property_room_type_id', $lockedRoomType->id)
+                        ->consuming()
+                        ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) > ?', [$today])
+                        ->exists()
+                        || ReservationExtension::query()
+                            ->where('property_room_type_id', $lockedRoomType->id)
+                            ->activeHold()
+                            ->whereDate('new_checkout_date', '>', $today)
+                            ->exists();
+
+                    if ($hasOccupancy) {
+                        throw ValidationException::withMessages([
+                            'is_active' => 'Cannot deactivate a room type with pending, confirmed, or extended reservations occupying current or future dates.',
+                        ]);
+                    }
                 }
 
                 $payload = [

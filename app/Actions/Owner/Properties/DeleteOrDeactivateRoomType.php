@@ -12,6 +12,7 @@ use App\Models\PropertyRoomType;
 use App\Models\PropertyVerificationApplication;
 use App\Models\PropertyVerificationEvent;
 use App\Models\Reservation;
+use App\Models\ReservationExtension;
 use App\Models\ReservationRoomAllocation;
 use App\Services\StayTimingPolicy;
 use Carbon\CarbonImmutable;
@@ -95,7 +96,12 @@ class DeleteOrDeactivateRoomType
             $hasOccupancy = Reservation::query()->where('property_room_type_id', $lockedRoomType->id)
                 ->consuming()
                 ->whereRaw('DATE(COALESCE(effective_checkout_date, checkout_date)) > ?', [$today])
-                ->exists();
+                ->exists()
+                || ReservationExtension::query()
+                    ->where('property_room_type_id', $lockedRoomType->id)
+                    ->activeHold()
+                    ->whereDate('new_checkout_date', '>', $today)
+                    ->exists();
 
             if ($hasOccupancy) {
                 throw ValidationException::withMessages([

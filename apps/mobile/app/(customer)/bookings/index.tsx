@@ -48,7 +48,12 @@ export default function CustomerBookingsScreen() {
     const router = useRouter();
     const insets = useSafeAreaInsets();
     const isFocused = useIsFocused();
-    const { token, authState, isLoading: authLoading, sessionEpoch } = useAuth();
+    const {
+        token,
+        authState,
+        isLoading: authLoading,
+        sessionEpoch,
+    } = useAuth();
     const [reservations, setReservations] = useState<Reservation[]>([]);
     const [loading, setLoading] = useState(false);
     const [loadingMore, setLoadingMore] = useState(false);
@@ -145,13 +150,18 @@ export default function CustomerBookingsScreen() {
 
     const renderReservationCard = ({ item }: { item: Reservation }) => {
         const reference = item.reference ?? item.booking_reference;
-        const rawAmount = item.total_amount_paise / 100;
-        const nights = item.total_stay_days ?? item.duration_quantity;
+        const rawAmount =
+            (item.combined_total_amount_paise ?? item.total_amount_paise) / 100;
+        const nights =
+            item.effective_total_stay_days ??
+            item.total_stay_days ??
+            item.duration_quantity;
         const photoUrl = item.property?.cover_image_url ?? null;
         const propertyName =
             item.property_name ?? item.property?.name ?? 'Verified Stay';
         const isAwaitingPayment = canPayReservation(item);
-        const openBooking = () => router.push(resolveReservationListActionRoute(reference));
+        const openBooking = () =>
+            router.push(resolveReservationListActionRoute(reference));
 
         return (
             <View style={styles.card}>

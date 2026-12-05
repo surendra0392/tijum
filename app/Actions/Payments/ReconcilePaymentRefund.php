@@ -5,14 +5,18 @@ declare(strict_types=1);
 namespace App\Actions\Payments;
 
 use App\Contracts\PaymentGateway;
+use App\Enums\CaseCategory;
 use App\Enums\CaseStatus;
 use App\Enums\PaymentStatus;
 use App\Enums\RefundStatus;
 use App\Enums\RelocationStatus;
+use App\Enums\ReservationExtensionStatus;
+use App\Enums\ReservationStatus;
 use App\Enums\SettlementStatus;
 use App\Models\CustomerProtectionCase;
 use App\Models\PartnerSettlementItem;
 use App\Models\Reservation;
+use App\Models\ReservationExtension;
 use App\Models\ReservationPayment;
 use App\Models\ReservationRefund;
 use App\Models\ReservationRelocation;
@@ -193,6 +197,10 @@ class ReconcilePaymentRefund
                     ]);
             }
 
+            if ($status === RefundStatus::Processed) {
+                $this->resolveExtensionReconciliationIfRefunded($locked, $payment);
+            }
+
             DB::afterCommit(fn () => $this->notify($locked));
 
             return $locked->fresh() ?? $locked;
@@ -255,12 +263,124 @@ class ReconcilePaymentRefund
         );
     }
 
+    private function resolveExtensionReconciliationIfRefunded(
+        ReservationRefund $refund,
+        ReservationPayment $payment,
+    ): void {
+        if (! $payment->isStayExtension()
+            || $payment->reservation_extension_id === null
+            || $payment->totalRefundedAmount() < $payment->amount_minor) {
+            return;
+        }
+
+        $extension = ReservationExtension::query()
+            ->whereKey($payment->reservation_extension_id)
+            ->lockForUpdate()
+            ->first();
+
+        if (! $extension instanceof ReservationExtension) {
+            return;
+        }
+
+        $wasReconciliation = $extension->status === ReservationExtensionStatus::RequiresReconciliation
+            || $extension->requires_refund_review;
+
+        $metadata = is_array($extension->metadata) ? $extension->metadata : [];
+        $metadata['reconciliation_resolved_at'] = CarbonImmutable::now()->toIso8601String();
+        $metadata['reconciliation_resolution'] = 'full_refund_processed';
+        $metadata['resolved_by_refund_id'] = $refund->id;
+
+        $updates = [
+            'requires_refund_review' => false,
+            'metadata' => $metadata,
+        ];
+
+        if ($extension->status === ReservationExtensionStatus::RequiresReconciliation) {
+            if ($extension->expired_at !== null) {
+                $updates['status'] = ReservationExtensionStatus::Expired->value;
+            } else {
+                $updates['status'] = ReservationExtensionStatus::Cancelled->value;
+                $updates['cancelled_at'] = $extension->cancelled_at ?? now();
+            }
+        }
+
+        $extension->forceFill($updates)->save();
+
+        if (! $wasReconciliation && $refund->customer_protection_case_id === null) {
+            return;
+        }
+
+        $reservation = Reservation::query()
+            ->whereKey($payment->reservation_id)
+            ->lockForUpdate()
+            ->first();
+
+        if (! $reservation instanceof Reservation) {
+            return;
+        }
+
+        CustomerProtectionCase::query()
+            ->where('reservation_id', $reservation->id)
+            ->where('category', CaseCategory::PaymentProblem)
+            ->where('status', CaseStatus::RefundReview)
+            ->where(function (Builder $query) use ($extension, $refund): void {
+                $query->where('description', 'like', '%'.$extension->extension_reference.'%');
+                if ($refund->customer_protection_case_id !== null) {
+                    $query->orWhereKey($refund->customer_protection_case_id);
+                }
+            })
+            ->update([
+                'status' => CaseStatus::Resolved,
+                'resolution_type' => 'extension_refund_processed',
+                'resolved_at' => now(),
+            ]);
+
+        $otherPendingExtensionReview = $reservation->extensions()
+            ->whereKeyNot($extension->id)
+            ->where(function (Builder $query): void {
+                $query->where('status', ReservationExtensionStatus::RequiresReconciliation->value)
+                    ->orWhere('requires_refund_review', true);
+            })
+            ->exists();
+
+        $unresolvedQuarantinedOrFailedRefund = $reservation->refunds()
+            ->where(function (Builder $outer): void {
+                $outer->where(function (Builder $failed): void {
+                    $failed->where('status', RefundStatus::Failed)
+                        ->whereNull('gateway_refund_id');
+                })->orWhereNotNull('metadata->accounting_quarantine');
+            })
+            ->exists();
+
+        $cancelledUnrefundedExists = false;
+        if ($reservation->status === ReservationStatus::Cancelled) {
+            $cancelledUnrefundedExists = $reservation->capturedPayments()
+                ->with('refunds')
+                ->get()
+                ->contains(static fn (ReservationPayment $p): bool => $p->totalRefundedAmount() < $p->amount_minor);
+        }
+
+        if (! $otherPendingExtensionReview && ! $unresolvedQuarantinedOrFailedRefund && ! $cancelledUnrefundedExists) {
+            $reservation->forceFill(['requires_refund_review' => false])->save();
+        }
+    }
+
     private function hasPostSettlementConflict(ReservationPayment $payment): bool
     {
         return PartnerSettlementItem::query()
             ->where(function (Builder $query) use ($payment): void {
-                $query->where('reservation_id', $payment->reservation_id)
-                    ->orWhere('reservation_payment_id', $payment->id);
+                if ($payment->isStayExtension()) {
+                    $query->where('reservation_payment_id', $payment->id);
+                    if ($payment->reservation_extension_id !== null) {
+                        $query->orWhere('reservation_extension_id', $payment->reservation_extension_id);
+                    }
+                } else {
+                    $query->where('reservation_payment_id', $payment->id)
+                        ->orWhere(function (Builder $base) use ($payment): void {
+                            $base->where('reservation_id', $payment->reservation_id)
+                                ->whereNull('reservation_extension_id');
+                        });
+                }
             })
             ->whereHas('settlement', function (Builder $query): void {
                 $query->whereIn('status', [

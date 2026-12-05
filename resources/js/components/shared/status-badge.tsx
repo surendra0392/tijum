@@ -15,11 +15,13 @@ export type SemanticStatus =
     | 'active'
     | 'verified'
     | 'completed'
+    | 'success'
     | 'pending'
     | 'processing'
     | 'rejected'
     | 'suspended'
     | 'cancelled'
+    | 'danger'
     | 'info'
     | 'warning'
     | 'neutral';
@@ -46,6 +48,12 @@ const statusMap: Record<SemanticStatus, StatusConfig> = {
     },
     completed: {
         label: 'Completed',
+        icon: CheckCircle2,
+        className:
+            'border-status-success-border bg-status-success-bg text-status-success-fg',
+    },
+    success: {
+        label: 'Success',
         icon: CheckCircle2,
         className:
             'border-status-success-border bg-status-success-bg text-status-success-fg',
@@ -81,6 +89,12 @@ const statusMap: Record<SemanticStatus, StatusConfig> = {
         className:
             'border-status-error-border bg-status-error-bg text-status-error-fg',
     },
+    danger: {
+        label: 'Failed',
+        icon: XCircle,
+        className:
+            'border-status-error-border bg-status-error-bg text-status-error-fg',
+    },
     info: {
         label: 'Info',
         icon: Info,
@@ -108,7 +122,7 @@ type StatusBadgeProps = {
 };
 
 export function StatusBadge({ status, label, className }: StatusBadgeProps) {
-    const config = statusMap[status];
+    const config = statusMap[status] ?? statusMap.neutral;
     const Icon = config.icon;
 
     return (

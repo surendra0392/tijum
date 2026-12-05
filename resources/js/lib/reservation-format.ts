@@ -22,6 +22,38 @@ export function formatReservationMoneyCompact(
     }).format(amountMinor / 100);
 }
 
+export function formatEffectiveStayDuration(
+    reservation: Pick<
+        ReservationSummary,
+        | 'duration_label'
+        | 'effective_total_stay_days'
+        | 'confirmed_extension_days'
+    >,
+): string {
+    const extDays = reservation.confirmed_extension_days ?? 0;
+    const effectiveDays = reservation.effective_total_stay_days;
+
+    if (extDays > 0 && effectiveDays !== undefined && effectiveDays > 0) {
+        const unit = effectiveDays === 1 ? 'day' : 'days';
+
+        return `${effectiveDays} ${unit} (+${extDays}d ext.)`;
+    }
+
+    return reservation.duration_label;
+}
+
+export function getCombinedTotalAmountMinor(
+    reservation: Pick<
+        ReservationSummary,
+        'total_amount_minor' | 'combined_total_amount_minor'
+    >,
+): number {
+    return (
+        reservation.combined_total_amount_minor ??
+        reservation.total_amount_minor
+    );
+}
+
 export function formatReservationDate(value: string): string {
     return new Intl.DateTimeFormat('en-IN', {
         day: 'numeric',

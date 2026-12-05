@@ -22,6 +22,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
@@ -66,13 +67,25 @@ class SendNotificationDeliveryJob implements ShouldQueue
         PushNotificationChannel $pushChannel,
         WebPushChannel $webPushChannel
     ): void {
-        $delivery = $this->delivery->fresh();
-        if ($delivery === null || $delivery->status->isTerminal()) {
+        $claimed = NotificationDelivery::query()
+            ->whereKey($this->delivery->id)
+            ->whereIn('status', [
+                NotificationDeliveryStatus::Queued->value,
+                NotificationDeliveryStatus::Retrying->value,
+            ])
+            ->update([
+                'status' => NotificationDeliveryStatus::Sending->value,
+                'attempts' => DB::raw('attempts + 1'),
+            ]);
+
+        if ($claimed === 0) {
             return;
         }
 
-        $delivery->increment('attempts');
-        $delivery->update(['status' => NotificationDeliveryStatus::Sending]);
+        $delivery = $this->delivery->fresh();
+        if ($delivery === null) {
+            return;
+        }
 
         $template = $registry->get($delivery->template_code);
         if ($template === null) {

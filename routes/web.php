@@ -138,7 +138,7 @@ Route::middleware(['auth:web', 'verified'])->group(function () {
     Route::post('reservations/{reservation}/pay', [CustomerPaymentController::class, 'initiate'])->name('reservations.pay');
     Route::post('reservations/{reservation}/verify-payment', [CustomerPaymentController::class, 'verify'])->name('reservations.verify-payment');
     Route::get('reservations/{reservation}/receipt', [CustomerPaymentController::class, 'receipt'])->name('reservations.receipt');
-    Route::get('reservations/{reservation}/extensions/options', [StayExtensionController::class, 'options'])->name('reservations.extensions.options');
+    Route::get('reservations/{reservation}/extensions/options', [StayExtensionController::class, 'options'])->middleware('throttle:60,1')->name('reservations.extensions.options');
     Route::post('reservations/{reservation}/extensions', [StayExtensionController::class, 'store'])->middleware('throttle:20,1')->name('reservations.extensions.store');
     Route::post('reservations/{reservation}/extensions/{extension}/pay', [StayExtensionController::class, 'initiatePayment'])->middleware('throttle:20,1')->name('reservations.extensions.pay');
     Route::post('reservations/{reservation}/extensions/{extension}/verify-payment', [StayExtensionController::class, 'verifyPayment'])->middleware('throttle:30,1')->name('reservations.extensions.verify-payment');

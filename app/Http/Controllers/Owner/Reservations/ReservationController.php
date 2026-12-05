@@ -113,7 +113,8 @@ class ReservationController extends Controller
 
         $confirmedRevenueMinor = (int) (clone $scopedBaseQuery)
             ->where('status', ReservationStatus::Confirmed)
-            ->sum('total_amount_minor');
+            ->selectRaw('COALESCE(SUM(total_amount_minor + extended_total_amount_minor), 0) as combined_sum')
+            ->value('combined_sum');
 
         $query = (clone $scopedBaseQuery)
             ->with(['property', 'roomType', 'successfulPayment', 'payments', 'refunds', 'originalReservation.payments', 'review', 'user.identityVerification', 'allocations.room']);

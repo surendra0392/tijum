@@ -505,7 +505,7 @@ class ReservationLifecycle
 
             $updates = [
                 'status' => ReservationStatus::Cancelled->value,
-                'cancelled_at' => CarbonImmutable::now($this->timing->timezone()),
+                'cancelled_at' => CarbonImmutable::now(),
                 'cancellation_reason' => $reason !== null ? trim($reason) : null,
                 'requires_refund_review' => $hasCapturedPayment,
             ];

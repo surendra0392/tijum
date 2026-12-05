@@ -5,11 +5,15 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Admin\Payments;
 
 use App\Actions\Payments\InitiateAdminRefund;
+use App\Enums\CaseCategory;
+use App\Enums\CaseStatus;
 use App\Enums\PaymentStatus;
 use App\Enums\RefundStatus;
+use App\Enums\ReservationExtensionStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\Payments\CreateAdminRefundRequest;
 use App\Models\Admin;
+use App\Models\CustomerProtectionCase;
 use App\Models\ReservationPayment;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -27,7 +31,7 @@ class AdminPaymentController extends Controller
         $search = $request->query('search');
 
         $query = ReservationPayment::query()
-            ->with(['reservation.property', 'user'])
+            ->with(['reservation.property', 'user', 'extension'])
             ->latest('id');
 
         if (is_string($status) && $status !== '' && PaymentStatus::tryFrom($status) !== null) {
@@ -51,6 +55,9 @@ class AdminPaymentController extends Controller
 
         $payments = $query->paginate(15)->withQueryString()->through(fn (ReservationPayment $p): array => [
             'id' => $p->id,
+            'payment_purpose' => $p->payment_purpose->value,
+            'extension_reference' => $p->extension?->extension_reference,
+            'extension_requires_reconciliation' => $p->extension !== null && $p->extension->requires_refund_review,
             'gateway' => $p->gateway,
             'gateway_order_id' => $p->gateway_order_id,
             'gateway_payment_id' => $p->gateway_payment_id,
@@ -87,6 +94,7 @@ class AdminPaymentController extends Controller
         $payment->loadMissing([
             'reservation.property.city',
             'reservation.roomType',
+            'extension',
             'user',
             'refunds.initiatedByAdmin',
         ]);
@@ -102,6 +110,12 @@ class AdminPaymentController extends Controller
                 'id' => $payment->id,
                 'payment_purpose' => $payment->payment_purpose->value,
                 'extension_reference' => $payment->extension?->extension_reference,
+                'extension_status' => $payment->extension?->status->value,
+                'extension_status_label' => $payment->extension?->status->label(),
+                'extension_requires_reconciliation' => $payment->extension !== null
+                    && ($payment->extension->status === ReservationExtensionStatus::RequiresReconciliation
+                        || $payment->extension->requires_refund_review),
+                'extension_failure_reason' => $payment->extension?->failure_reason,
                 'gateway' => $payment->gateway,
                 'gateway_order_id' => $payment->gateway_order_id,
                 'gateway_payment_id' => $payment->gateway_payment_id,
@@ -130,6 +144,7 @@ class AdminPaymentController extends Controller
                 'checkout_date' => $payment->reservation->effectiveCheckoutDate()->toDateString(),
                 'original_checkout_date' => $payment->reservation->checkout_date->toDateString(),
                 'is_extended' => $payment->reservation->hasConfirmedExtensions(),
+                'requires_refund_review' => (bool) $payment->reservation->requires_refund_review,
                 'payment_purpose' => $payment->payment_purpose->value,
                 'extension_reference' => $payment->extension?->extension_reference,
                 'total_amount_minor' => $payment->reservation->combinedTotalAmountMinor(),
@@ -168,8 +183,20 @@ class AdminPaymentController extends Controller
         $validated = $request->validated();
         $amountMinor = (int) $validated['amount_minor'];
         $reason = (string) $validated['reason'];
+        $payment->loadMissing('extension');
 
-        $refund = $action->execute($payment, $admin, $amountMinor, $reason, $validated['idempotency_key'] ?? null);
+        $caseId = null;
+        if ($payment->isStayExtension() && $payment->extension !== null) {
+            $caseId = CustomerProtectionCase::query()
+                ->where('reservation_id', $payment->reservation_id)
+                ->where('category', CaseCategory::PaymentProblem)
+                ->where('status', CaseStatus::RefundReview)
+                ->where('description', 'like', '%'.$payment->extension->extension_reference.'%')
+                ->orderByDesc('id')
+                ->value('id');
+        }
+
+        $refund = $action->execute($payment, $admin, $amountMinor, $reason, $validated['idempotency_key'] ?? null, is_int($caseId) ? $caseId : null);
 
         return back()->with('status', match ($refund->status) {
             RefundStatus::Uncertain => 'Razorpay has not confirmed this refund. Reconcile the existing refund before trying again.',

@@ -293,6 +293,24 @@ export default function AdminReservationShow({
                 </Card>
             )}
 
+            {reservation.requires_refund_review && (
+                <Card className="border-l-4 border-l-amber-500 bg-amber-50/70 py-4 dark:bg-amber-950/25">
+                    <CardContent className="flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950 dark:text-amber-100">
+                        <div className="space-y-0.5">
+                            <p className="font-heading text-sm font-semibold">
+                                Financial / Refund Reconciliation Review Active
+                            </p>
+                            <p className="text-amber-900/90 dark:text-amber-200/90">
+                                Stay extension or payment review holds must be
+                                resolved via payment refund reconciliation
+                                before settlement payout or further stay
+                                extensions can proceed.
+                            </p>
+                        </div>
+                    </CardContent>
+                </Card>
+            )}
+
             {reservation.payment_summary && (
                 <Card className="border-l-4 border-l-tijum-coral py-5">
                     <CardContent className="flex flex-wrap items-center justify-between gap-4">
@@ -388,7 +406,7 @@ export default function AdminReservationShow({
                                             {ext.duration_label}
                                         </span>
                                     </div>
-                                    <p className="tabular-nums text-tijum-plum-muted dark:text-muted-foreground">
+                                    <p className="text-tijum-plum-muted tabular-nums dark:text-muted-foreground">
                                         {ext.previous_checkout_date} →{' '}
                                         <strong className="text-tijum-plum dark:text-foreground">
                                             {ext.new_checkout_date}

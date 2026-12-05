@@ -45,8 +45,11 @@ class StayExtensionQuoteService
         $canQuotePackages = $eval['eligible'] || $eval['reason_code'] === 'pending_extension_exists';
 
         if ($canQuotePackages) {
+            $excludingExtensionId = $eval['reason_code'] === 'pending_extension_exists'
+                ? $eval['active_extension']?->id
+                : null;
             foreach (self::SUPPORTED_PACKAGES as $durationType) {
-                $packages[] = $this->buildPackageOption($reservation, $durationType);
+                $packages[] = $this->buildPackageOption($reservation, $durationType, $excludingExtensionId);
             }
         }
 

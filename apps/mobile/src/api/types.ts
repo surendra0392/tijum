@@ -241,7 +241,7 @@ export interface OwnerReview {
 
 export interface ReservationPaymentSummary {
     id: number;
-    payment_purpose?: 'initial_booking' | 'stay_extension' | string;
+    payment_purpose?: 'initial_booking' | 'stay_extension' | (string & {});
     extension_reference?: string | null;
     gateway: string;
     gateway_order_id?: string | null;
@@ -565,7 +565,7 @@ export interface Reservation {
     can_extend?: boolean;
     extension_eligibility?: StayExtensionEligibility | null;
     extensions?: ReservationExtensionSummary[];
-    payments?: Array<{
+    payments?: {
         id: number;
         payment_purpose: string;
         extension_reference?: string | null;
@@ -578,7 +578,7 @@ export interface Reservation {
         payment_method?: string | null;
         captured_at?: string | null;
         created_at: string;
-    }>;
+    }[];
     confirmed_extensions_commission_paise?: number;
     confirmed_extensions_commission_tax_paise?: number;
     confirmed_extensions_owner_payable_paise?: number;

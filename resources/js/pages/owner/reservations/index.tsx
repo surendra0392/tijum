@@ -63,11 +63,13 @@ import {
 } from '@/components/ui/table';
 import { useInitials } from '@/hooks/use-initials';
 import {
+    formatEffectiveStayDuration,
     formatReservationDate,
     formatReservationDateShort,
     formatReservationDateTimeShort,
     formatReservationMoney,
     formatReservationMoneyCompact,
+    getCombinedTotalAmountMinor,
     getRoomTrailSummary,
     getUnifiedStayLifecycle,
 } from '@/lib/reservation-format';
@@ -356,7 +358,7 @@ export default function OwnerReservationIndex({
                         </span>
                     </div>
                     <div className="mt-2 flex items-baseline justify-between gap-2">
-                        <span className="font-heading text-2xl font-bold tabular-nums text-tijum-plum dark:text-foreground">
+                        <span className="font-heading text-2xl font-bold text-tijum-plum tabular-nums dark:text-foreground">
                             {stageCounts.awaiting_arrival}
                         </span>
                         {stageCounts.needs_room > 0 ? (
@@ -390,7 +392,7 @@ export default function OwnerReservationIndex({
                         </span>
                     </div>
                     <div className="mt-2 flex items-baseline justify-between gap-2">
-                        <span className="font-heading text-2xl font-bold tabular-nums text-tijum-plum dark:text-foreground">
+                        <span className="font-heading text-2xl font-bold text-tijum-plum tabular-nums dark:text-foreground">
                             {stageCounts.checked_in}
                         </span>
                         <span className="text-[11px] text-tijum-plum-muted dark:text-muted-foreground">
@@ -417,7 +419,7 @@ export default function OwnerReservationIndex({
                         </span>
                     </div>
                     <div className="mt-2 flex items-baseline justify-between gap-2">
-                        <span className="font-heading text-2xl font-bold tabular-nums text-tijum-plum dark:text-foreground">
+                        <span className="font-heading text-2xl font-bold text-tijum-plum tabular-nums dark:text-foreground">
                             {stageCounts.checked_out}
                         </span>
                         <span className="text-[11px] text-tijum-plum-muted dark:text-muted-foreground">
@@ -443,13 +445,13 @@ export default function OwnerReservationIndex({
                         </span>
                     </div>
                     <div className="mt-2 flex items-baseline justify-between gap-2">
-                        <span className="font-heading text-2xl font-bold tabular-nums text-tijum-plum dark:text-foreground">
+                        <span className="font-heading text-2xl font-bold text-tijum-plum tabular-nums dark:text-foreground">
                             {formatReservationMoneyCompact(
                                 metrics.confirmed_revenue_minor,
                                 metrics.currency_code,
                             )}
                         </span>
-                        <span className="text-[11px] tabular-nums text-tijum-plum-muted dark:text-muted-foreground">
+                        <span className="text-[11px] text-tijum-plum-muted tabular-nums dark:text-muted-foreground">
                             {stageCounts.all} total · {stageCounts.cancelled}{' '}
                             cancelled
                         </span>
@@ -944,9 +946,9 @@ export default function OwnerReservationIndex({
                                                                         )}
                                                                     </p>
                                                                     <p className="text-[11px] text-muted-foreground">
-                                                                        {
-                                                                            reservation.duration_label
-                                                                        }
+                                                                        {formatEffectiveStayDuration(
+                                                                            reservation,
+                                                                        )}
                                                                         {reservation.early_check_in_requested && (
                                                                             <span className="ml-1.5 inline-flex items-center gap-0.5 font-medium text-amber-700 dark:text-amber-300">
                                                                                 <Sparkles className="size-2.5" />
@@ -1060,9 +1062,11 @@ export default function OwnerReservationIndex({
                                                                             }
                                                                         </span>
                                                                     </Badge>
-                                                                    <p className="font-heading text-xs font-bold tabular-nums text-tijum-plum dark:text-foreground">
+                                                                    <p className="font-heading text-xs font-bold text-tijum-plum tabular-nums dark:text-foreground">
                                                                         {formatReservationMoney(
-                                                                            reservation.total_amount_minor,
+                                                                            getCombinedTotalAmountMinor(
+                                                                                reservation,
+                                                                            ),
                                                                             reservation.currency_code,
                                                                         )}
                                                                     </p>
@@ -1214,7 +1218,10 @@ function CustomerRecordSheet({
     const history = reservation.room_history ?? [];
 
     return (
-        <Sheet open={Boolean(reservation)} onOpenChange={(open) => !open && onClose()}>
+        <Sheet
+            open={Boolean(reservation)}
+            onOpenChange={(open) => !open && onClose()}
+        >
             <SheetContent
                 side="right"
                 className="w-full overflow-y-auto sm:max-w-md"
@@ -1334,16 +1341,17 @@ function CustomerRecordSheet({
                                 )}
                             </span>
                             <span className="font-semibold text-muted-foreground">
-                                {reservation.duration_label}
+                                {formatEffectiveStayDuration(reservation)}
                             </span>
                         </div>
                         <div className="flex items-center justify-between border-t border-tijum-surface/70 pt-2 dark:border-border">
                             <span className="text-muted-foreground">
                                 Booking Total
                             </span>
-                            <span className="font-heading text-sm font-bold tabular-nums text-tijum-plum dark:text-foreground">
+                            <span className="font-heading text-sm font-bold text-tijum-plum tabular-nums dark:text-foreground">
                                 {formatReservationMoney(
-                                    reservation.total_amount_minor,
+                                    reservation.combined_total_amount_minor ??
+                                        reservation.total_amount_minor,
                                     reservation.currency_code,
                                 )}
                             </span>
@@ -1357,7 +1365,7 @@ function CustomerRecordSheet({
                                 <DoorOpen className="size-3" />
                                 Check-In
                             </p>
-                            <p className="mt-1 font-semibold tabular-nums text-tijum-plum dark:text-foreground">
+                            <p className="mt-1 font-semibold text-tijum-plum tabular-nums dark:text-foreground">
                                 {checkedInLabel ?? 'Not checked in'}
                             </p>
                             {reservation.check_in_notes && (
@@ -1371,7 +1379,7 @@ function CustomerRecordSheet({
                                 <DoorClosed className="size-3" />
                                 Check-Out
                             </p>
-                            <p className="mt-1 font-semibold tabular-nums text-tijum-plum dark:text-foreground">
+                            <p className="mt-1 font-semibold text-tijum-plum tabular-nums dark:text-foreground">
                                 {checkedOutLabel ?? 'Not checked out'}
                             </p>
                             {reservation.checkout_notes && (
@@ -1421,7 +1429,7 @@ function CustomerRecordSheet({
                                                 {entry.status_label}
                                             </p>
                                         </div>
-                                        <span className="text-[10px] font-semibold tabular-nums text-muted-foreground">
+                                        <span className="text-[10px] font-semibold text-muted-foreground tabular-nums">
                                             {entry.allocated_quantity}{' '}
                                             {entry.allocated_quantity === 1
                                                 ? 'unit'

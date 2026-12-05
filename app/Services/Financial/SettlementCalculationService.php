@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Services\Financial;
 
 use App\Enums\CaseStatus;
+use App\Enums\PaymentPurpose;
 use App\Enums\PaymentStatus;
+use App\Enums\ProviderTransferStatus;
 use App\Enums\RefundStatus;
 use App\Enums\ReservationExtensionStatus;
 use App\Enums\ReservationFulfillmentStatus;
@@ -15,8 +17,10 @@ use App\Enums\SettlementStatus;
 use App\Models\Owner;
 use App\Models\PartnerSettlementItem;
 use App\Models\PlatformSetting;
+use App\Models\ProviderTransfer;
 use App\Models\Reservation;
 use App\Models\ReservationPayment;
+use App\Services\Payments\RazorpayRouteService;
 use App\Services\StayTimingPolicy;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -259,7 +263,7 @@ class SettlementCalculationService
                             ->filter(static fn ($refund): bool => ! $refund->payment->isStayExtension())
                             ->sum('amount_minor'));
 
-                if (! ($reservation->total_amount_minor > 0 && $completedRefunds >= $reservation->total_amount_minor && ! $reservation->hasConfirmedExtensions())) {
+                if (! ($reservation->total_amount_minor > 0 && $completedRefunds >= $reservation->total_amount_minor)) {
                     // Tax evaluation for this line (exclude this already-confirmed reservation to avoid double-counting FY turnover)
                     $resTax = $this->taxService->evaluateTaxes($owner, $profile, $bookingGross, $date, excludeReservationId: $reservation->id);
                     $tdsAmount = $resTax['tds_amount_minor'];
@@ -278,7 +282,57 @@ class SettlementCalculationService
 
                     $fundingRefunds = $completedRefunds;
                     $availablePaymentFunds = max(0, ($payment->amount_minor ?? 0) - $fundingRefunds);
-                    $lineShortfall = $lineNet > 0 ? max(0, $lineNet - $availablePaymentFunds) : 0;
+                    $secondarySplits = [];
+                    $allocatedToSecondary = 0;
+
+                    if ($reservation->is_relocated_replacement && $lineNet > $availablePaymentFunds && $fundingReservation !== null) {
+                        $sourceCandidates = $fundingReservation->payments
+                            ->filter(static fn (ReservationPayment $cand): bool => ($payment === null || $cand->id !== $payment->id)
+                                && in_array($cand->status, [PaymentStatus::Captured, PaymentStatus::PartiallyRefunded], true))
+                            ->sortBy(static fn (ReservationPayment $cand): array => [$cand->payment_purpose === PaymentPurpose::InitialBooking ? 0 : 1, $cand->id]);
+
+                        $existingTransfersByPayment = $sourceCandidates->isEmpty()
+                            ? collect()
+                            : ProviderTransfer::query()
+                                ->whereIn('reservation_payment_id', $sourceCandidates->pluck('id')->all())
+                                ->whereIn('status', [ProviderTransferStatus::Processed, ProviderTransferStatus::Pending, ProviderTransferStatus::Uncertain])
+                                ->selectRaw('reservation_payment_id, SUM(amount_minor) as total_transferred')
+                                ->groupBy('reservation_payment_id')
+                                ->pluck('total_transferred', 'reservation_payment_id');
+
+                        $maxTransferableFromSecondary = $lineNet - max(RazorpayRouteService::MINIMUM_TRANSFER_MINOR, min($lineNet, $availablePaymentFunds));
+                        $neededFromSecondary = max(0, min($maxTransferableFromSecondary, $lineNet - $availablePaymentFunds));
+
+                        foreach ($sourceCandidates as $cand) {
+                            if ($neededFromSecondary < RazorpayRouteService::MINIMUM_TRANSFER_MINOR) {
+                                break;
+                            }
+
+                            $candRefunds = (int) $cand->refunds->whereIn('status', [
+                                RefundStatus::Requested,
+                                RefundStatus::Approved,
+                                RefundStatus::Pending,
+                                RefundStatus::Processing,
+                                RefundStatus::Uncertain,
+                                RefundStatus::Processed,
+                            ])->sum('amount_minor');
+                            $candTransferred = (int) ($existingTransfersByPayment[$cand->id] ?? 0);
+                            $candAvail = max(0, $cand->amount_minor - $candRefunds - $candTransferred);
+
+                            if ($candAvail < RazorpayRouteService::MINIMUM_TRANSFER_MINOR) {
+                                continue;
+                            }
+
+                            $take = min($candAvail, $neededFromSecondary);
+                            $secondarySplits[] = ['payment' => $cand, 'amount' => $take];
+                            $allocatedToSecondary += $take;
+                            $neededFromSecondary -= $take;
+                        }
+                    }
+
+                    $primaryNet = $lineNet - $allocatedToSecondary;
+                    $primaryGross = max(0, $bookingGross - $allocatedToSecondary);
+                    $lineShortfall = $primaryNet > 0 ? max(0, $primaryNet - $availablePaymentFunds) : 0;
                     $paymentFundingShortfallTotal += $lineShortfall;
 
                     if ($lineNet > 0) {
@@ -299,14 +353,35 @@ class SettlementCalculationService
                         'settlement_scope_key' => 'base',
                         'booking_reference' => $reservation->booking_reference,
                         'item_type' => SettlementItemType::BookingPayable,
-                        'gross_amount_minor' => $bookingGross,
+                        'gross_amount_minor' => $primaryGross,
                         'commission_amount_minor' => $commAmount,
                         'commission_tax_amount_minor' => $commTax,
                         'tax_deduction_minor' => $tdsAmount,
                         'refund_deduction_minor' => $completedRefunds,
-                        'net_payable_minor' => $lineNet,
+                        'net_payable_minor' => $primaryNet,
                         'notes' => "Fulfilled stay at {$reservation->property?->name}",
                     ];
+
+                    foreach ($secondarySplits as $split) {
+                        /** @var ReservationPayment $splitPay */
+                        $splitPay = $split['payment'];
+                        $splitAmount = (int) $split['amount'];
+                        $items[] = [
+                            'reservation_id' => $reservation->id,
+                            'reservation_payment_id' => $splitPay->id,
+                            'reservation_extension_id' => null,
+                            'settlement_scope_key' => 'reloc_ext:'.$splitPay->id,
+                            'booking_reference' => $reservation->booking_reference,
+                            'item_type' => SettlementItemType::BookingPayable,
+                            'gross_amount_minor' => $splitAmount,
+                            'commission_amount_minor' => 0,
+                            'commission_tax_amount_minor' => 0,
+                            'tax_deduction_minor' => 0,
+                            'refund_deduction_minor' => 0,
+                            'net_payable_minor' => $splitAmount,
+                            'notes' => "Relocation stay funding from extended stay payment #{$splitPay->id} at {$reservation->property?->name}",
+                        ];
+                    }
                 }
             }
 
@@ -347,7 +422,7 @@ class SettlementCalculationService
                     $profile,
                     $extGross,
                     $date,
-                    excludeReservationId: $reservation->id,
+                    excludeReservationId: null,
                     excludeExtensionId: $extension->id,
                 );
                 $extTds = $extTax['tds_amount_minor'];

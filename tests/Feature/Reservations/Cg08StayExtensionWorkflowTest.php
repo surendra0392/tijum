@@ -7,24 +7,37 @@ namespace Tests\Feature\Reservations;
 use App\Actions\Financial\ApprovePartnerSettlement;
 use App\Actions\Financial\CreatePartnerSettlement;
 use App\Actions\Financial\ReleasePartnerSettlement;
+use App\Actions\Owner\Properties\DeleteOrDeactivateRoomType;
+use App\Actions\Owner\Properties\SavePropertyRoomType;
+use App\Actions\Owner\Properties\TogglePropertyOperationalStatus;
+use App\Actions\Payments\InitiateAdminRefund;
 use App\Actions\Payments\InitiateExtensionPaymentOrder;
 use App\Actions\Payments\ReconcileExpiredExtensions;
 use App\Actions\Payments\VerifyExtensionCheckoutPayment;
+use App\Actions\Protection\CreateRelocationOffer;
+use App\Actions\Protection\ProcessRelocationDecision;
 use App\Actions\Reservations\CreateStayExtension;
+use App\Actions\Reservations\ReservationLifecycle;
 use App\Contracts\PaymentGateway;
 use App\Enums\AdminRole;
 use App\Enums\FinancialOnboardingStatus;
 use App\Enums\LinkedAccountStatus;
 use App\Enums\PaymentPurpose;
+use App\Enums\PaymentStatus;
 use App\Enums\PropertyAvailabilityBlockScope;
 use App\Enums\PropertyAvailabilityBlockStatus;
+use App\Enums\PropertyOperationalStatus;
 use App\Enums\PropertyRoomTypeMode;
+use App\Enums\RefundStatus;
 use App\Enums\ReservationExtensionStatus;
 use App\Enums\ReservationFulfillmentStatus;
+use App\Enums\ReservationQuantityBasis;
+use App\Enums\ReservationRateUnit;
 use App\Enums\ReservationStatus;
 use App\Enums\SettlementItemType;
 use App\Enums\SettlementStatus;
 use App\Models\Admin;
+use App\Models\CustomerProtectionCase;
 use App\Models\Owner;
 use App\Models\OwnerFinancialProfile;
 use App\Models\Property;
@@ -36,10 +49,12 @@ use App\Models\ReservationPayment;
 use App\Models\ReservationRoomAllocation;
 use App\Models\User;
 use App\Services\Admin\AdminDashboardMetricsService;
+use App\Services\Admin\AdminOperationsQueueService;
 use App\Services\Analytics\PartnerAnalyticsService;
 use App\Services\Payments\RazorpayGateway;
 use App\Services\Payments\RazorpayRouteService;
 use App\Services\Protection\RelocationMatchingService;
+use App\Services\ReservationAvailabilityService;
 use App\Services\Reservations\ReservationFulfillmentService;
 use App\Services\Reservations\StayExtensionEligibilityService;
 use App\Services\Reservations\StayExtensionQuoteService;
@@ -197,6 +212,16 @@ class Cg08StayExtensionWorkflowTest extends TestCase
                     'currency' => $currency,
                     'notes' => $request['transfers'][0]['notes'] ?? [],
                 ]],
+            ], 200),
+            'https://api.razorpay.com/v1/payments/*/refund' => fn (HttpClientRequest $request) => Http::response([
+                'id' => 'rfnd_'.Str::lower(Str::random(10)),
+                'entity' => 'refund',
+                'payment_id' => basename(dirname($request->url())),
+                'receipt' => $request['receipt'] ?? null,
+                'amount' => $request['amount'] ?? $amountMinor,
+                'currency' => $currency,
+                'status' => 'processed',
+                'created_at' => now()->timestamp,
             ], 200),
             'https://api.razorpay.com/v1/payments/*' => function (HttpClientRequest $request) use ($currency) {
                 $pid = basename($request->url());
@@ -840,5 +865,436 @@ class Cg08StayExtensionWorkflowTest extends TestCase
         $this->actingAs($customer, 'web')
             ->get(route('reservations.receipt', $stay))
             ->assertOk();
+    }
+
+    public function test_repeated_extensions_continuity_across_checkout_boundary_and_inventory_guards(): void
+    {
+        $tz = 'Asia/Kolkata';
+        $this->travelTo(CarbonImmutable::parse('2026-12-10 11:00:00', $tz));
+
+        $owner = $this->createActiveOwner();
+        $property = $this->createBookableProperty($owner);
+        $roomType = $this->createBookableRoomType(
+            $property,
+            name: 'Continuity Suite',
+            mode: PropertyRoomTypeMode::Private,
+            maxGuests: 1,
+            dailyRate: 120000,
+            weeklyRate: 700000,
+            monthlyRate: 2800000,
+        );
+        $room101 = $this->createActiveRoom($property, $roomType, 'C-101');
+        $this->createActiveRoom($property, $roomType, 'C-102');
+        $customer = $this->createCustomerUser();
+
+        // Exact prompt scenario: Original stay 2026-12-05 -> 2026-12-12
+        $stay = Reservation::factory()->confirmed()->create([
+            'property_id' => $property->id,
+            'property_room_type_id' => $roomType->id,
+            'user_id' => $customer->id,
+            'status' => ReservationStatus::Confirmed,
+            'fulfillment_status' => ReservationFulfillmentStatus::CheckedIn,
+            'checked_in_at' => CarbonImmutable::parse('2026-12-05 12:30:00', $tz),
+            'check_in_date' => '2026-12-05',
+            'checkout_date' => '2026-12-12',
+            'effective_checkout_date' => null,
+            'duration_type' => 'weekly',
+            'duration_quantity' => 1,
+            'total_stay_days' => 7,
+            'quantity' => 1,
+            'guest_count' => 1,
+            'quantity_basis' => ReservationQuantityBasis::PrivateRooms->value,
+            'rate_unit' => ReservationRateUnit::PerPrivateRoom->value,
+            'unit_rate_minor' => 700000,
+            'original_amount_minor' => 700000,
+            'total_amount_minor' => 700000,
+        ]);
+        $this->createCapturedPayment($stay);
+        ReservationRoomAllocation::query()->create([
+            'reservation_id' => $stay->id,
+            'property_room_id' => $room101->id,
+            'allocated_quantity' => 1,
+        ]);
+
+        // 1st Extension: Weekly 2026-12-12 -> 2026-12-19
+        $ext1 = app(CreateStayExtension::class)->execute($stay, $customer, [
+            'duration_type' => 'weekly',
+            'submission_token' => (string) Str::uuid(),
+        ]);
+        $this->fakeRazorpayCheckout('ord_rep_1', 'pay_rep_1', $ext1->total_amount_minor);
+        $init1 = app(InitiateExtensionPaymentOrder::class)->execute($ext1, $customer);
+        app(VerifyExtensionCheckoutPayment::class)->execute(
+            $ext1,
+            $customer,
+            $init1['gateway_order_id'],
+            'pay_rep_1',
+            hash_hmac('sha256', $init1['gateway_order_id'].'|pay_rep_1', $this->keySecret),
+        );
+
+        // 2nd Extension: Monthly 2026-12-19 -> 2027-01-18
+        $ext2 = app(CreateStayExtension::class)->execute($stay->fresh(), $customer, [
+            'duration_type' => 'monthly',
+            'submission_token' => (string) Str::uuid(),
+        ]);
+        $this->fakeRazorpayCheckout('ord_rep_2', 'pay_rep_2', $ext2->total_amount_minor);
+        $init2 = app(InitiateExtensionPaymentOrder::class)->execute($ext2, $customer);
+        app(VerifyExtensionCheckoutPayment::class)->execute(
+            $ext2,
+            $customer,
+            $init2['gateway_order_id'],
+            'pay_rep_2',
+            hash_hmac('sha256', $init2['gateway_order_id'].'|pay_rep_2', $this->keySecret),
+        );
+
+        $stay->refresh();
+        $this->assertSame('2026-12-12', $stay->checkout_date->toDateString());
+        $this->assertSame('2027-01-18', $stay->effectiveCheckoutDate()->toDateString());
+        $this->assertSame(2, (int) $stay->confirmed_extensions_count);
+        $this->assertSame(37, (int) $stay->confirmed_extension_days);
+
+        // Continuity across 08:00 AM -> 09:00 AM boundary: zero 1-hour gap on 2026-12-12 or 2026-12-19
+        $avail = app(ReservationAvailabilityService::class);
+        $midStayCheck = $avail->stayCapacity($roomType->fresh(), '2026-12-12', '2026-12-13', 2);
+        $this->assertFalse($midStayCheck['available']);
+        $postExtensionCheck = $avail->stayCapacity($roomType->fresh(), '2027-01-18', '2027-01-19', 2);
+        $this->assertTrue($postExtensionCheck['available']);
+
+        // Inventory deactivation guard with active checkout-day extension hold
+        $this->travelTo(CarbonImmutable::parse('2027-01-18 07:30:00', $tz));
+        $ext3Hold = app(CreateStayExtension::class)->execute($stay->fresh(), $customer, [
+            'duration_type' => 'daily',
+            'submission_token' => (string) Str::uuid(),
+        ]);
+        $this->assertSame('2027-01-19', $ext3Hold->new_checkout_date->toDateString());
+
+        $this->expectException(ValidationException::class);
+        app(DeleteOrDeactivateRoomType::class)->execute($owner, $property, $roomType, deactivateOnly: true);
+    }
+
+    public function test_extension_inventory_destruction_and_room_type_toggle_guards_respect_active_hold(): void
+    {
+        $tz = 'Asia/Kolkata';
+        $this->travelTo(CarbonImmutable::parse('2026-12-12 07:30:00', $tz));
+
+        ['owner' => $owner, 'property' => $property, 'roomType' => $roomType, 'customer' => $customer, 'reservation' => $stay] = $this->createExtendedCandidateStay('+0');
+        $stay->forceFill([
+            'check_in_date' => '2026-12-10',
+            'checkout_date' => '2026-12-12',
+            'fulfillment_status' => ReservationFulfillmentStatus::CheckedIn,
+            'checked_in_at' => CarbonImmutable::parse('2026-12-10 12:00:00', $tz),
+        ])->save();
+
+        $spareRoom = $this->createActiveRoom($property, $roomType, 'SPARE-202');
+        Reservation::factory()->confirmed()->create([
+            'property_id' => $property->id,
+            'property_room_type_id' => $roomType->id,
+            'user_id' => $this->createCustomerUser()->id,
+            'status' => ReservationStatus::Confirmed,
+            'check_in_date' => '2026-12-12',
+            'checkout_date' => '2026-12-14',
+            'quantity' => 1,
+            'total_amount_minor' => 240000,
+        ]);
+
+        app(CreateStayExtension::class)->execute($stay->fresh(), $customer, [
+            'duration_type' => 'daily',
+            'submission_token' => (string) Str::uuid(),
+        ]);
+
+        $propertyBlocked = false;
+        try {
+            app(TogglePropertyOperationalStatus::class)->execute($owner, $property, PropertyOperationalStatus::TemporarilyClosed);
+        } catch (ValidationException) {
+            $propertyBlocked = true;
+        }
+        $this->assertTrue($propertyBlocked, 'Property closure must be blocked by active checkout-day extension hold.');
+
+        $roomTypeToggleBlocked = false;
+        try {
+            app(SavePropertyRoomType::class)->execute($owner, $property, [
+                'name' => $roomType->name,
+                'accommodation_mode' => $roomType->accommodation_mode->value,
+                'sharing_capacity' => $roomType->sharing_capacity,
+                'max_guests_per_room' => $roomType->max_guests_per_room,
+                'gender_policy' => $roomType->gender_policy->value,
+                'guest_composition_policy' => $roomType->guest_composition_policy,
+                'is_active' => false,
+            ], $roomType);
+        } catch (ValidationException) {
+            $roomTypeToggleBlocked = true;
+        }
+        $this->assertTrue($roomTypeToggleBlocked, 'SavePropertyRoomType deactivation must block during active occupancy/extension hold.');
+
+        // Unallocated spareRoom must also be protected against owner destroy() when capacity is needed by future unallocated stay
+        $this->actingAs($owner, 'owner')
+            ->from('/owner/properties/'.$property->id.'/rooms')
+            ->delete(route('owner.properties.rooms.destroy', [$property, $spareRoom]))
+            ->assertSessionHasErrors('room');
+    }
+
+    public function test_reconciliation_refund_resolves_hold_without_false_quarantine_and_settled_refunded_base_allows_extension_settlement(): void
+    {
+        $tz = 'Asia/Kolkata';
+        $this->travelTo(CarbonImmutable::now($tz)->startOfDay()->addHours(10));
+
+        ['owner' => $owner, 'customer' => $customer, 'reservation' => $stay] = $this->createExtendedCandidateStay('-4', 'daily', 2);
+        $admin = Admin::factory()->create(['role' => AdminRole::SuperAdmin, 'is_active' => true]);
+        OwnerFinancialProfile::create([
+            'owner_id' => $owner->id,
+            'legal_business_name' => 'Recon Fix Hostels LLP',
+            'business_constitution' => 'llp',
+            'pan_number' => 'RECON1234F',
+            'pan_verified_at' => now(),
+            'gst_registered' => false,
+            'supplier_legal_classification' => 'unregistered',
+            'onboarding_status' => FinancialOnboardingStatus::Active->value,
+            'linked_account_status' => LinkedAccountStatus::Active->value,
+            'razorpay_account_id' => 'acc_recon_fix_1',
+            'bank_beneficiary_name' => 'Recon Fix Hostels',
+            'bank_account_number_masked' => '•••• •••• 7777',
+            'bank_ifsc' => 'HDFC0001234',
+            'bank_name' => 'HDFC Bank',
+            'verified_at' => now(),
+        ]);
+
+        $stay->forceFill([
+            'checked_in_at' => now()->subDays(4),
+            'checked_out_at' => now()->subDays(2),
+            'fulfillment_status' => ReservationFulfillmentStatus::CheckedOut,
+        ])->save();
+
+        // Settle initial booking cleanly first
+        $baseSettlement = app(CreatePartnerSettlement::class)->execute($owner, $admin, [$stay->id]);
+        app(ApprovePartnerSettlement::class)->execute($baseSettlement, $admin);
+
+        // Attach a late/unfulfillable RequiresReconciliation extension + captured payment
+        $stay->forceFill([
+            'checked_out_at' => null,
+            'fulfillment_status' => ReservationFulfillmentStatus::CheckedIn,
+            'check_in_date' => CarbonImmutable::now($tz)->subDays(1)->toDateString(),
+            'checkout_date' => CarbonImmutable::now($tz)->addDays(1)->toDateString(),
+        ])->save();
+        $ext = app(CreateStayExtension::class)->execute($stay->fresh(), $customer, [
+            'duration_type' => 'daily',
+            'submission_token' => (string) Str::uuid(),
+        ]);
+        $this->fakeRazorpayCheckout('ord_rec_fix', 'pay_rec_fix', $ext->total_amount_minor);
+        $init = app(InitiateExtensionPaymentOrder::class)->execute($ext, $customer);
+        $extPayment = ReservationPayment::query()->where('reservation_extension_id', $ext->id)->firstOrFail();
+        $extPayment->forceFill([
+            'gateway_payment_id' => 'pay_rec_fix',
+            'status' => PaymentStatus::Captured,
+            'captured_at' => now()->addMinutes(30),
+        ])->save();
+        $ext->forceFill(['payment_deadline_at' => now()->subMinutes(5)])->save();
+
+        $sig = hash_hmac('sha256', $init['gateway_order_id'].'|pay_rec_fix', $this->keySecret);
+        $reconciledExt = app(VerifyExtensionCheckoutPayment::class)->execute($ext->fresh(), $customer, $init['gateway_order_id'], 'pay_rec_fix', $sig);
+        $this->assertSame(ReservationExtensionStatus::RequiresReconciliation, $reconciledExt->status);
+        $this->assertTrue((bool) $stay->fresh()->requires_refund_review);
+
+        // AdminOperationsQueueService surfaces unresolved extension payment
+        $queue = app(AdminOperationsQueueService::class)->getPaymentOperationsQueue();
+        $this->assertTrue(collect($queue)->contains(fn (array $row): bool => $row['type'] === 'extension_reconciliation' && (int) $row['id'] === $extPayment->id));
+
+        // Issue full refund via Admin -> must NOT falsely quarantine as post_settlement_refund even though base stay is settled!
+        // Uses existing fakeRazorpayCheckout() stub for /payments/*/refund.
+        $refund = app(InitiateAdminRefund::class)->execute(
+            $extPayment->fresh(),
+            $admin,
+            $ext->total_amount_minor,
+            'Full refund for late extension capture',
+            'idem_rec_fix_refund',
+        );
+
+        $this->assertSame(RefundStatus::Processed, $refund->status);
+        $this->assertArrayNotHasKey('accounting_quarantine', $refund->fresh()->metadata ?? []);
+        $this->assertSame(ReservationExtensionStatus::Cancelled, $ext->fresh()->status);
+        $this->assertFalse((bool) $ext->fresh()->requires_refund_review);
+        $this->assertFalse((bool) $stay->fresh()->requires_refund_review);
+
+        // Queue clears & customer can immediately create a fresh extension again!
+        $queueAfter = app(AdminOperationsQueueService::class)->getPaymentOperationsQueue();
+        $this->assertFalse(collect($queueAfter)->contains(fn (array $row): bool => $row['type'] === 'extension_reconciliation' && (int) $row['id'] === $extPayment->id));
+        $eval = app(StayExtensionEligibilityService::class)->evaluate($stay->fresh(), $customer);
+        $this->assertTrue($eval['eligible']);
+
+        // Part 2: Fully refunded unsettled base stay + confirmed extension settles cleanly without negative BookingPayable deadlock!
+        ['owner' => $owner2, 'customer' => $cust2, 'reservation' => $stay2] = $this->createExtendedCandidateStay('-1', 'daily', 2);
+        $stay2->forceFill([
+            'fulfillment_status' => ReservationFulfillmentStatus::CheckedIn,
+            'checked_in_at' => now()->subDay(),
+        ])->save();
+        OwnerFinancialProfile::create([
+            'owner_id' => $owner2->id,
+            'legal_business_name' => 'Base Refund Ext Settle LLP',
+            'business_constitution' => 'llp',
+            'pan_number' => 'BASRF1234F',
+            'pan_verified_at' => now(),
+            'gst_registered' => false,
+            'supplier_legal_classification' => 'unregistered',
+            'onboarding_status' => FinancialOnboardingStatus::Active->value,
+            'linked_account_status' => LinkedAccountStatus::Active->value,
+            'razorpay_account_id' => 'acc_basrf_1',
+            'bank_beneficiary_name' => 'Base Refund',
+            'bank_account_number_masked' => '•••• •••• 8888',
+            'bank_ifsc' => 'HDFC0001234',
+            'bank_name' => 'HDFC Bank',
+            'verified_at' => now(),
+        ]);
+
+        $extStay2 = app(CreateStayExtension::class)->execute($stay2, $cust2, [
+            'duration_type' => 'daily',
+            'submission_token' => (string) Str::uuid(),
+        ]);
+        $this->fakeRazorpayCheckout('ord_b2', 'pay_b2', $extStay2->total_amount_minor);
+        $initB2 = app(InitiateExtensionPaymentOrder::class)->execute($extStay2, $cust2);
+        app(VerifyExtensionCheckoutPayment::class)->execute(
+            $extStay2,
+            $cust2,
+            $initB2['gateway_order_id'],
+            'pay_b2',
+            hash_hmac('sha256', $initB2['gateway_order_id'].'|pay_b2', $this->keySecret),
+        );
+
+        $basePayment2 = $stay2->payments()->where('payment_purpose', PaymentPurpose::InitialBooking->value)->firstOrFail();
+        $basePayment2->forceFill(['status' => PaymentStatus::Refunded])->save();
+        $stay2->refunds()->create([
+            'reservation_payment_id' => $basePayment2->id,
+            'initiated_by_admin_id' => $admin->id,
+            'idempotency_key' => 'full_base_ref_b2',
+            'amount_minor' => $basePayment2->amount_minor,
+            'currency' => 'INR',
+            'status' => RefundStatus::Processed,
+            'gateway_refund_id' => 'rfnd_base_b2',
+            'gateway_processed_at' => now()->subDays(2),
+            'reason' => 'Base refund before settlement',
+        ]);
+
+        $stay2->forceFill([
+            'checked_out_at' => now()->addDays(2),
+            'fulfillment_status' => ReservationFulfillmentStatus::CheckedOut,
+        ])->save();
+        $this->travelTo(now()->addDays(4));
+
+        $settlement2 = app(CreatePartnerSettlement::class)->execute($owner2, $admin, [$stay2->id]);
+        $this->assertSame(1, $settlement2->items()->count());
+        $this->assertSame(SettlementItemType::StayExtensionPayable, $settlement2->items()->first()->item_type);
+        $approved2 = app(ApprovePartnerSettlement::class)->execute($settlement2, $admin);
+        $this->assertSame(SettlementStatus::Approved, $approved2->status);
+    }
+
+    public function test_owner_cancelled_extended_stay_relocation_prices_full_nights_and_funds_across_base_and_extension_payments(): void
+    {
+        config()->set('tijum.settlements.route_enabled', true);
+        $tz = 'Asia/Kolkata';
+        $this->travelTo(CarbonImmutable::now($tz)->startOfDay()->addHours(10));
+
+        ['owner' => $srcOwner, 'property' => $srcProp, 'customer' => $customer, 'reservation' => $srcStay] = $this->createExtendedCandidateStay('+1', 'daily', 2);
+        $srcStay->forceFill([
+            'quantity_basis' => ReservationQuantityBasis::PrivateRooms->value,
+            'rate_unit' => ReservationRateUnit::PerPrivateRoom->value,
+        ])->save();
+
+        $srcExt = app(CreateStayExtension::class)->execute($srcStay->fresh(), $customer, [
+            'duration_type' => 'weekly',
+            'submission_token' => (string) Str::uuid(),
+        ]);
+        $this->fakeRazorpayCheckout('ord_rel_ext', 'pay_rel_ext', $srcExt->total_amount_minor);
+        $initExt = app(InitiateExtensionPaymentOrder::class)->execute($srcExt, $customer);
+        app(VerifyExtensionCheckoutPayment::class)->execute(
+            $srcExt,
+            $customer,
+            $initExt['gateway_order_id'],
+            'pay_rel_ext',
+            hash_hmac('sha256', $initExt['gateway_order_id'].'|pay_rel_ext', $this->keySecret),
+        );
+
+        // Host cancels source extended stay (2d daily + 7d weekly = ₹10,100 paid)
+        app(ReservationLifecycle::class)->cancel($srcOwner, $srcStay->fresh(), 'Property water pipeline issue');
+        $srcStay->refresh();
+        $case = CustomerProtectionCase::query()->where('reservation_id', $srcStay->id)->latest('id')->firstOrFail();
+
+        // Destination property (same city, private room, ₹1200 daily / ₹7700 weekly = exact ₹10,100 for combined nights)
+        $destOwner = $this->createActiveOwner();
+        OwnerFinancialProfile::create([
+            'owner_id' => $destOwner->id,
+            'legal_business_name' => 'Dest Relocation Partner LLP',
+            'business_constitution' => 'llp',
+            'pan_number' => 'DESTP1234F',
+            'pan_verified_at' => now(),
+            'gst_registered' => false,
+            'supplier_legal_classification' => 'unregistered',
+            'onboarding_status' => FinancialOnboardingStatus::Active->value,
+            'linked_account_status' => LinkedAccountStatus::Active->value,
+            'razorpay_account_id' => 'acc_dest_reloc_1',
+            'bank_beneficiary_name' => 'Dest Relocation Partner',
+            'bank_account_number_masked' => '•••• •••• 9999',
+            'bank_ifsc' => 'HDFC0001234',
+            'bank_name' => 'HDFC Bank',
+            'verified_at' => now(),
+        ]);
+        $destProp = $this->createBookableProperty($destOwner);
+        $destProp->forceFill(['city_id' => $srcProp->city_id])->save();
+        $destType = $this->createBookableRoomType(
+            $destProp,
+            name: 'Dest Relocation Suite',
+            mode: PropertyRoomTypeMode::Private,
+            maxGuests: 1,
+            dailyRate: 120000,
+            weeklyRate: 770000,
+            monthlyRate: 3000000,
+        );
+        $this->createActiveRoom($destProp, $destType, 'D-101');
+
+        // Verify findAlternatives prices FULL combined stay (10,100 INR = 1010000 minor), NOT base-only 240000 minor!
+        $matching = app(RelocationMatchingService::class);
+        $alternatives = $matching->findAlternatives($srcStay);
+        $this->assertNotEmpty($alternatives);
+        $this->assertSame(1010000, (int) $alternatives[0]['alternative_amount_minor']);
+        $this->assertSame(0, (int) $alternatives[0]['price_difference_minor']);
+
+        $admin = Admin::factory()->create(['role' => AdminRole::SuperAdmin, 'is_active' => true]);
+        $offer = app(CreateRelocationOffer::class)->execute($srcStay, $admin, [
+            'destination_property_id' => $destProp->id,
+            'destination_room_type_id' => $destType->id,
+            'destination_owner_accepted' => true,
+        ], $case);
+        $this->assertSame(1010000, (int) $offer->alternative_amount_minor);
+
+        // Customer accepts relocation -> destination replacement stay completes
+        $accepted = app(ProcessRelocationDecision::class)->execute($offer, $customer, 'accepted');
+        $replacement = Reservation::query()->findOrFail($accepted->replacement_reservation_id);
+        $this->assertSame(9, (int) $replacement->total_stay_days);
+        $this->assertSame($srcStay->effectiveCheckoutDate()->toDateString(), $replacement->checkout_date->toDateString());
+
+        $srcStay->forceFill(['requires_refund_review' => false])->save();
+        $replacement->forceFill([
+            'checked_in_at' => now()->subDays(12),
+            'checked_out_at' => now()->subDays(2),
+            'fulfillment_status' => ReservationFulfillmentStatus::CheckedOut,
+        ])->save();
+        $this->travelTo(now()->addDays(13));
+
+        // Settlement across source InitialBooking (₹2,400) + StayExtension (₹7,700) succeeds cleanly with 2 Route transfers!
+        $relocSettlement = app(CreatePartnerSettlement::class)->execute($destOwner, $admin, [$replacement->id]);
+        $this->assertSame(2, $relocSettlement->items()->count());
+        $approvedReloc = app(ApprovePartnerSettlement::class)->execute($relocSettlement, $admin);
+        $this->assertSame(SettlementStatus::Approved, $approvedReloc->status);
+
+        config()->set('tijum.settlements.enabled', true);
+        config()->set('tijum.settlements.route_enabled', true);
+        config()->set('tijum.payments.live_enabled', false);
+        config()->set('tijum.payments.razorpay.key_id', $this->keyId);
+        config()->set('tijum.payments.razorpay.key_secret', $this->keySecret);
+        $this->app->instance(
+            RazorpayRouteService::class,
+            new RazorpayRouteService($this->keyId, $this->keySecret, routeEnabled: true, liveEnabled: false),
+        );
+
+        $this->fakeRazorpayCheckout();
+        $releasedReloc = app(ReleasePartnerSettlement::class)->execute($approvedReloc, $admin);
+        $this->assertSame(2, $releasedReloc->providerTransfers()->count());
+        $this->assertSame(SettlementStatus::Settled, $releasedReloc->fresh()->status);
     }
 }

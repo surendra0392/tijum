@@ -16,6 +16,7 @@ use App\Models\CustomerProtectionCase;
 use App\Models\Property;
 use App\Models\PropertyRoomType;
 use App\Models\Reservation;
+use App\Models\ReservationExtension;
 use App\Services\ReservationAvailabilityService;
 use App\Services\StayTimingPolicy;
 use Carbon\CarbonImmutable;
@@ -35,7 +36,7 @@ class RelocationMatchingService
      */
     public function findAlternatives(Reservation $reservation): array
     {
-        $reservation->loadMissing(['property', 'confirmedExtensions']);
+        $reservation->loadMissing(['property', 'confirmedExtensions', 'extensions']);
         $cityId = $reservation->property->city_id;
         $checkIn = $reservation->check_in_date->toDateString();
         $checkout = $reservation->effectiveCheckoutDate()->toDateString();
@@ -191,9 +192,14 @@ class RelocationMatchingService
         }
 
         $total = $base;
-        $reservation->loadMissing('confirmedExtensions');
+        $reservation->loadMissing('extensions');
 
-        foreach ($reservation->confirmedExtensions as $ext) {
+        $confirmedSegments = $reservation->extensions->filter(
+            static fn (ReservationExtension $ext): bool => $ext->status === ReservationExtensionStatus::Confirmed
+                || ($ext->status === ReservationExtensionStatus::Cancelled && $ext->confirmed_at !== null),
+        );
+
+        foreach ($confirmedSegments as $ext) {
             $extPrice = $this->calculateStayPrice(
                 $roomType,
                 $ext->duration_type,

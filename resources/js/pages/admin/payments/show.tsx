@@ -47,8 +47,12 @@ type PaymentDetailProps = {
     can_view_reservation: boolean;
     payment: {
         id: number;
-        payment_purpose?: 'initial_booking' | 'stay_extension' | string;
+        payment_purpose?: 'initial_booking' | 'stay_extension' | (string & {});
         extension_reference?: string | null;
+        extension_status?: string | null;
+        extension_status_label?: string | null;
+        extension_requires_reconciliation?: boolean;
+        extension_failure_reason?: string | null;
         gateway: string;
         gateway_order_id: string;
         gateway_payment_id: string | null;
@@ -77,6 +81,7 @@ type PaymentDetailProps = {
         checkout_date: string;
         original_checkout_date?: string;
         is_extended?: boolean;
+        requires_refund_review?: boolean;
         total_amount_minor: number;
     };
     customer: {
@@ -178,6 +183,23 @@ export default function AdminPaymentShow({
                 >
                     <AlertTitle>Gateway Update</AlertTitle>
                     <AlertDescription>{status}</AlertDescription>
+                </Alert>
+            )}
+
+            {payment.extension_requires_reconciliation && (
+                <Alert className="border-l-4 border-l-amber-500 bg-amber-50/75 text-amber-950 dark:bg-amber-950/35 dark:text-amber-100">
+                    <ShieldAlert className="size-4 text-amber-700 dark:text-amber-300" />
+                    <AlertTitle>
+                        Extension Payment Under Reconciliation Review (
+                        {payment.extension_reference})
+                    </AlertTitle>
+                    <AlertDescription>
+                        {payment.extension_failure_reason ||
+                            'This stay extension payment could not be confirmed automatically.'}{' '}
+                        {payment.refundable_balance_minor > 0
+                            ? 'Issuing a full refund below will mark this reconciliation hold resolved once processed.'
+                            : 'Refund processing has been recorded for reconciliation.'}
+                    </AlertDescription>
                 </Alert>
             )}
 
@@ -304,7 +326,8 @@ export default function AdminPaymentShow({
                                     Payment Purpose
                                 </span>
                                 <span className="font-heading font-semibold text-tijum-plum dark:text-foreground">
-                                    {payment.payment_purpose === 'stay_extension'
+                                    {payment.payment_purpose ===
+                                    'stay_extension'
                                         ? 'Stay Extension'
                                         : 'Initial Booking'}
                                 </span>

@@ -11,6 +11,7 @@ use App\Enums\PaymentStatus;
 use App\Enums\PropertyVerificationStatus;
 use App\Enums\ProviderTransferStatus;
 use App\Enums\RefundStatus;
+use App\Enums\ReservationExtensionStatus;
 use App\Enums\ReservationStatus;
 use App\Enums\ReviewStatus;
 use App\Enums\SettlementStatus;
@@ -231,7 +232,35 @@ class AdminOperationsQueueService
             ->limit(5)
             ->get();
 
+        $extensionReconciliations = ReservationPayment::query()
+            ->where('status', PaymentStatus::Captured)
+            ->whereHas('extension', function ($query): void {
+                $query->where('status', ReservationExtensionStatus::RequiresReconciliation->value)
+                    ->orWhere('requires_refund_review', true);
+            })
+            ->with(['reservation.user', 'extension'])
+            ->latest()
+            ->limit(5)
+            ->get();
+
         $items = [];
+
+        foreach ($extensionReconciliations as $payment) {
+            $ext = $payment->extension;
+            $res = $payment->reservation;
+            $extRef = $ext !== null ? $ext->extension_reference : 'Extension';
+            $bookingRef = $res->booking_reference;
+            $items[] = [
+                'id' => $payment->id,
+                'type' => 'extension_reconciliation',
+                'title' => "Reconcile Extension {$extRef} ({$bookingRef})",
+                'amount_minor' => $payment->amount_minor,
+                'amount_formatted' => '₹'.number_format($payment->amount_minor / 100, 2),
+                'customer_name' => $res->user !== null ? $res->user->name : 'Guest',
+                'reason' => $ext !== null && $ext->failure_reason !== null ? $ext->failure_reason : 'Late or conflicting extension payment requires refund review.',
+                'action_url' => "/admin/payments/{$payment->id}",
+            ];
+        }
 
         foreach ($failedRefunds as $refund) {
             $items[] = [

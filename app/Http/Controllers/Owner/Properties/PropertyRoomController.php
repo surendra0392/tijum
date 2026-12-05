@@ -17,7 +17,11 @@ use App\Models\PropertyMedia;
 use App\Models\PropertyRoom;
 use App\Models\PropertyRoomType;
 use App\Models\PropertyVerificationEvent;
+use App\Models\ReservationExtension;
+use App\Services\ReservationAvailabilityService;
+use App\Services\StayTimingPolicy;
 use App\Support\PropertyPortalData;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -221,6 +225,8 @@ class PropertyRoomController extends Controller
         Request $request,
         Property $property,
         PropertyRoom $room,
+        ReservationAvailabilityService $availability,
+        StayTimingPolicy $timing,
     ): RedirectResponse {
         $owner = $this->resolveOwner($request);
         $this->ensureSameProperty($property, $room);
@@ -234,17 +240,53 @@ class PropertyRoomController extends Controller
 
         $roomNumber = $room->room_number;
 
-        DB::transaction(function () use ($property, $room, $owner, $roomNumber): void {
+        DB::transaction(function () use ($property, $room, $owner, $roomNumber, $availability, $timing): void {
+            $lockedProperty = Property::query()->whereKey($property->id)->lockForUpdate()->firstOrFail();
+            $lockedRoomType = PropertyRoomType::query()
+                ->where('property_id', $lockedProperty->id)
+                ->whereKey($room->property_room_type_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+            $lockedRoom = PropertyRoom::query()
+                ->where('property_id', $lockedProperty->id)
+                ->whereKey($room->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $today = CarbonImmutable::now($timing->timezone())->toDateString();
+            $availability->assertRoomCanBeRemovedFromInventory($lockedRoom);
+
+            $activeHoldReferencesRoom = ReservationExtension::query()
+                ->where('property_room_type_id', $lockedRoomType->id)
+                ->activeHold()
+                ->whereDate('new_checkout_date', '>', $today)
+                ->get(['allocated_room_snapshot'])
+                ->contains(function (ReservationExtension $ext) use ($lockedRoom): bool {
+                    foreach ((array) $ext->allocated_room_snapshot as $snap) {
+                        if ((int) ($snap['property_room_id'] ?? 0) === $lockedRoom->id) {
+                            return true;
+                        }
+                    }
+
+                    return false;
+                });
+
+            if ($activeHoldReferencesRoom) {
+                throw ValidationException::withMessages([
+                    'room' => sprintf('Room %s is held for an active in-flight stay extension payment and cannot be deleted.', $lockedRoom->room_number),
+                ]);
+            }
+
             PropertyMedia::query()
-                ->where('property_id', $property->id)
-                ->where('property_room_id', $room->id)
+                ->where('property_id', $lockedProperty->id)
+                ->where('property_room_id', $lockedRoom->id)
                 ->update(['property_room_id' => null]);
 
-            $room->delete();
+            $lockedRoom->delete();
 
             PropertyVerificationEvent::record(
-                property: $property,
-                application: $property->activeVerificationApplication()->first(),
+                property: $lockedProperty,
+                application: $lockedProperty->activeVerificationApplication()->first(),
                 eventType: PropertyVerificationEventType::RoomUpdated,
                 actorType: 'owner',
                 actorId: $owner->id,

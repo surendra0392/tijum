@@ -143,7 +143,8 @@ export default function AdminReservationIndex({
         (item) => item.status === 'awaiting_payment',
     ).length;
     const pageVolumeMinor = reservations.data.reduce(
-        (sum, item) => sum + item.total_amount_minor,
+        (sum, item) =>
+            sum + (item.combined_total_amount_minor ?? item.total_amount_minor),
         0,
     );
     const currencyCode = reservations.data[0]?.currency_code ?? 'INR';

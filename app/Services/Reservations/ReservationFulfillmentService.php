@@ -724,8 +724,29 @@ class ReservationFulfillmentService
                         'no_show_confirmed_by_admin_id' => $admin->id,
                         'fulfillment_review_reason' => null,
                         'room_allocation_history' => $history !== [] ? $history : $locked->room_allocation_history,
-                    ]);
+                    ])->save();
                     $locked->allocations()->delete();
+
+                    $locked->extensions()
+                        ->where('status', ReservationExtensionStatus::AwaitingPayment->value)
+                        ->lockForUpdate()
+                        ->get()
+                        ->each(function (ReservationExtension $ext): void {
+                            $ext->forceFill([
+                                'status' => ReservationExtensionStatus::Cancelled->value,
+                                'cancelled_at' => now(),
+                                'failure_reason' => 'No-show confirmed for parent reservation.',
+                            ])->save();
+
+                            $ext->payments()
+                                ->whereIn('status', [
+                                    PaymentStatus::Created->value,
+                                    PaymentStatus::Pending->value,
+                                    PaymentStatus::Authorized->value,
+                                ])
+                                ->update(['status' => PaymentStatus::Cancelled->value]);
+                        });
+
                     $newStatus = ReservationFulfillmentStatus::NoShow;
                     $summaryLabel = 'No-show report confirmed after operations review';
                     break;

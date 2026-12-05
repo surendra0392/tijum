@@ -69,8 +69,15 @@ class SaveReservationAllocations
             }
 
             $existingAllocations = $lockedReservation->allocations()->with('room')->get();
+            $activeHold = ReservationExtension::query()
+                ->where('reservation_id', $lockedReservation->id)
+                ->activeHold()
+                ->lockForUpdate()
+                ->first();
             $checkIn = $lockedReservation->check_in_date;
-            $checkout = $lockedReservation->effectiveCheckoutDate();
+            $checkout = $activeHold instanceof ReservationExtension
+                ? $activeHold->new_checkout_date
+                : $lockedReservation->effectiveCheckoutDate();
 
             $selectedRoomIds = array_values(array_filter(
                 array_map(static fn (array $allocation): int => (int) ($allocation['property_room_id'] ?? 0), $allocations),
@@ -213,6 +220,19 @@ class SaveReservationAllocations
             }
 
             $this->recordRoomAllocationHistory($lockedReservation, $existingAllocations, $newByRoom);
+
+            if ($activeHold instanceof ReservationExtension) {
+                $updatedSnapshot = $selectedRooms
+                    ->filter(static fn (PropertyRoom $room): bool => ($byRoom[$room->id] ?? 0) >= 1)
+                    ->map(static fn (PropertyRoom $room): array => [
+                        'property_room_id' => (int) $room->id,
+                        'room_number' => (string) $room->room_number,
+                        'allocated_quantity' => (int) ($byRoom[$room->id] ?? 0),
+                    ])
+                    ->values()
+                    ->all();
+                $activeHold->forceFill(['allocated_room_snapshot' => $updatedSnapshot])->save();
+            }
         }, 3);
     }
 

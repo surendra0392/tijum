@@ -21,9 +21,11 @@ import { StatusBadge } from '@/components/shared/status-badge';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
+    formatEffectiveStayDuration,
     formatReservationDate,
     formatReservationDateTimeShort,
     formatReservationMoney,
+    getCombinedTotalAmountMinor,
     getRoomTrailSummary,
     getUnifiedStayLifecycle,
 } from '@/lib/reservation-format';
@@ -134,7 +136,10 @@ export function ReservationSummaryCard({
                             lifecycle.badgeClass,
                         )}
                     >
-                        <LifecycleIcon className="size-3.5" aria-hidden="true" />
+                        <LifecycleIcon
+                            className="size-3.5"
+                            aria-hidden="true"
+                        />
                         <span>{lifecycle.label}</span>
                     </Badge>
                 ) : (
@@ -236,14 +241,14 @@ export function ReservationSummaryCard({
                 <div className="text-xs">
                     <span className="text-muted-foreground">Duration: </span>
                     <span className="font-semibold text-tijum-plum dark:text-foreground">
-                        {reservation.duration_label}
+                        {formatEffectiveStayDuration(reservation)}
                     </span>
                 </div>
                 <div className="flex items-center justify-between gap-3">
                     <div>
-                        <p className="font-heading text-sm font-bold tabular-nums text-tijum-plum dark:text-foreground">
+                        <p className="font-heading text-sm font-bold text-tijum-plum tabular-nums dark:text-foreground">
                             {formatReservationMoney(
-                                reservation.total_amount_minor,
+                                getCombinedTotalAmountMinor(reservation),
                                 reservation.currency_code,
                             )}
                         </p>
