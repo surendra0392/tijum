@@ -49,7 +49,7 @@ None identified.
 - [x] Backup and restoration procedures prepared
 - [x] Queue and scheduler operation verified
 - [x] Independent clean-checkout verification completed
-- [x] Remote CI (GitHub Actions) passed (prior baseline)
+- [x] Remote CI (GitHub Actions) passed (run 47506304616, all 3 jobs)
 - [ ] Staging isolation verified (pending deployment)
 - [ ] Actual sandbox provider workflows verified (pending)
 - [ ] Applicable native device acceptance completed (pending)
