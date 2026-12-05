@@ -208,9 +208,10 @@ class AccountDeletionService
         ]);
 
         // Send verification email to the account's registered address only.
-        $verifyUrl = config('app.url', 'https://tijum.test')
-            .route('public.account-deletion.verify', ['reference' => $request->request_reference])
-            .'?token='.$plainToken;
+        $verifyUrl = route('public.account-deletion.verify', [
+            'reference' => $request->request_reference,
+            'token' => $plainToken,
+        ]);
 
         try {
             Mail::to($account->email)->send(new TijumTransactionalMail(

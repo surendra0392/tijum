@@ -12,6 +12,7 @@ use App\Enums\NotificationDeliveryStatus;
 use App\Enums\PaymentPurpose;
 use App\Enums\PaymentStatus;
 use App\Enums\ReservationStatus;
+use App\Mail\TijumTransactionalMail;
 use App\Models\MobileDevice;
 use App\Models\NotificationDelivery;
 use App\Models\ReservationPayment;
@@ -348,7 +349,9 @@ class NotificationAndDeviceApiTest extends TestCase
         $customer = $this->createCustomerUser();
         [, $token, $reference] = app(AccountDeletionService::class)->requestWebDeletion('customer', $customer->email, 'web');
 
-        $this->get(route('public.account-deletion.verify', ['reference' => $reference, 'token' => $token]))->assertOk();
+        $link = route('public.account-deletion.verify', ['reference' => $reference, 'token' => $token]);
+        Mail::assertSent(TijumTransactionalMail::class, fn (TijumTransactionalMail $mail): bool => $mail->hasTo($customer->email) && $mail->actionUrl === $link);
+        $this->get($link)->assertOk();
         $this->assertDatabaseHas('users', ['id' => $customer->id]);
         $this->assertDatabaseHas('account_deletion_requests', ['request_reference' => $reference, 'status' => 'pending_verification']);
 
