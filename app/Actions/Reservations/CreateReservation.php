@@ -226,32 +226,26 @@ class CreateReservation
                 $saved = $reservation->fresh() ?? $reservation;
                 $tz = $this->pricing->timezone();
 
-                DB::afterCommit(function () use ($saved, $tz): void {
-                    try {
-                        $fresh = $saved->fresh(['user', 'property.owner', 'roomType']);
-                        if ($fresh !== null && $fresh->user !== null && $fresh->property !== null) {
-                            app(NotificationDispatcher::class)->dispatch(
-                                eventType: 'reservation.submitted',
-                                recipients: $fresh->user,
-                                variables: [
-                                    'customer_name' => $fresh->user->name,
-                                    'booking_reference' => $fresh->booking_reference,
-                                    'property_name' => $fresh->property->name,
-                                    'room_type' => $fresh->snapshot_room_type_name ?: $fresh->roomType->name,
-                                    'check_in_date' => $fresh->check_in_date->format('d M Y'),
-                                    'checkout_date' => $fresh->checkout_date->format('d M Y'),
-                                    'payment_deadline' => ($fresh->payment_deadline_at?->setTimezone($tz)->format('H:i').' IST'),
-                                    'amount' => '₹'.number_format($fresh->total_amount_minor / 100, 2),
-                                    'action_url' => route('reservations.show', $fresh),
-                                ],
-                                related: $fresh,
-                                relatedReference: $fresh->booking_reference
-                            );
-                        }
-                    } catch (\Throwable) {
-                        // Notifications must never invalidate an already committed reservation.
-                    }
-                });
+                $fresh = $saved->fresh(['user', 'property.owner', 'roomType']);
+                if ($fresh !== null && $fresh->user !== null && $fresh->property !== null) {
+                    app(NotificationDispatcher::class)->dispatch(
+                        eventType: 'reservation.submitted',
+                        recipients: $fresh->user,
+                        variables: [
+                            'customer_name' => $fresh->user->name,
+                            'booking_reference' => $fresh->booking_reference,
+                            'property_name' => $fresh->property->name,
+                            'room_type' => $fresh->snapshot_room_type_name ?: $fresh->roomType->name,
+                            'check_in_date' => $fresh->check_in_date->format('d M Y'),
+                            'checkout_date' => $fresh->checkout_date->format('d M Y'),
+                            'payment_deadline' => ($fresh->payment_deadline_at?->setTimezone($tz)->format('H:i').' IST'),
+                            'amount' => '₹'.number_format($fresh->total_amount_minor / 100, 2),
+                            'action_url' => route('reservations.show', $fresh),
+                        ],
+                        related: $fresh,
+                        relatedReference: $fresh->booking_reference
+                    );
+                }
 
                 return $saved;
             }, 3);

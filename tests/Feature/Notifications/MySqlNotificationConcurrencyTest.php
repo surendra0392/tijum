@@ -12,6 +12,7 @@ use App\Jobs\SendNotificationDeliveryJob;
 use App\Models\MobileDevice;
 use App\Models\NotificationDelivery;
 use App\Services\Notifications\NotificationDispatcher;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -47,6 +48,36 @@ class MySqlNotificationConcurrencyTest extends TestCase
         );
 
         return $connName;
+    }
+
+    public function test_mysql_notification_visibility_and_queue_failure_follow_the_business_commit(): void
+    {
+        config(['tijum.notifications.channels.email.enabled' => false, 'tijum.notifications.channels.push.enabled' => false]);
+        $customer = $this->createCustomer('+919'.random_int(100000000, 999999999));
+        $observer = DB::connection($this->withSecondaryConnection());
+        $deliveryId = null;
+        $queueObservations = [];
+
+        Bus::shouldReceive('dispatch')->andReturnUsing(function (SendNotificationDeliveryJob $job) use ($observer, &$queueObservations): never {
+            $queueObservations[] = [
+                DB::transactionLevel(),
+                $observer->table('notification_deliveries')->where('id', $job->delivery->id)->exists(),
+            ];
+
+            throw new \RuntimeException('Queue unavailable immediately after commit');
+        });
+
+        DB::transaction(function () use ($customer, $observer, &$deliveryId): void {
+            $customer->update(['name' => 'Committed Customer']);
+            $deliveries = app(NotificationDispatcher::class)->dispatch('reservation.submitted', $customer, idempotencySeed: 'mysql-durable-'.Str::uuid());
+            $deliveryId = collect($deliveries)->firstWhere('channel', NotificationChannel::InApp)->id;
+            $this->assertFalse($observer->table('notification_deliveries')->where('id', $deliveryId)->exists());
+            $this->assertNotSame('Committed Customer', $observer->table('users')->where('id', $customer->id)->value('name'));
+        });
+
+        $this->assertSame([[0, true]], $queueObservations);
+        $this->assertSame('Committed Customer', $customer->refresh()->name);
+        $this->assertDatabaseHas('notification_deliveries', ['id' => $deliveryId, 'status' => 'queued', 'attempts' => 0]);
     }
 
     public function test_mysql_device_uniqueness_migrations_reconcile_existing_duplicates(): void

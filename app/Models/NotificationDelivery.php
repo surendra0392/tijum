@@ -7,10 +7,14 @@ namespace App\Models;
 use App\Enums\NotificationCategory;
 use App\Enums\NotificationChannel;
 use App\Enums\NotificationDeliveryStatus;
+use App\Jobs\SendNotificationDeliveryJob;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * @property int $id
@@ -104,6 +108,27 @@ class NotificationDelivery extends Model
             'read_at' => 'datetime',
             'failed_at' => 'datetime',
         ];
+    }
+
+    public function enqueueAfterCommit(): void
+    {
+        $enqueue = function (): void {
+            try {
+                Bus::dispatch((new SendNotificationDeliveryJob($this))->beforeCommit());
+            } catch (Throwable $exception) {
+                Log::warning('Notification could not be queued and remains eligible for recovery.', [
+                    'delivery_id' => $this->id,
+                    'exception_type' => $exception::class,
+                ]);
+            }
+        };
+
+        $connection = $this->getConnection();
+        if ($connection->transactionLevel() > 0) {
+            $connection->afterCommit($enqueue);
+        } else {
+            $enqueue();
+        }
     }
 
     /**

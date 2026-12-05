@@ -1,5 +1,13 @@
 # CG-09 — Delivery Lease, Bounded Retry & Crash Recovery Architecture
 
+## Transactional notification records
+
+`notification_deliveries` holds the durable event ID and each recipient/channel delivery. Booking submission, confirmation, cancellation and expiry, payment status and exceptions, fulfillment, stay extensions, protection cases, relocations, provider-confirmed refund submission and completion, settlement approval, and transfer confirmation persist their delivery rows in the transaction that writes the business transition. Property verification events already in the dispatcher catalogue also use the transaction that updates the application.
+
+The dispatcher preserves event templates, recipient scope, preferences, and per-delivery idempotency keys. A database error persisting a delivery propagates to the business transaction instead of silently committing an incomplete event. Rollback removes the rows and their queued callbacks. A post-commit callback submits only the job for each already-persisted eligible delivery. Failure to submit a job leaves the row available to the existing five-minute recovery scheduler. The scheduler redrives the same deliveries, and the worker's claim token fences out stale outcomes. External providers can still deliver more than once if a worker stops after the provider accepts an attempt and before TIJUM stores the outcome.
+
+Razorpay refund submission remains outside the reservation transaction. The durable refund request precedes the provider call. The refund initiation notification records provider-confirmed submission and is written along with reconciliation of that provider response. Scheduled reminders use their existing time-based source records. Legacy account and partner onboarding mail uses Laravel's notification path and is outside the booking, financial, fulfillment and protection events covered by this correction.
+
 ## 1. Schema Enhancements
 Migration: `database/migrations/2026_12_05_025745_add_delivery_lease_and_recovery_fields_to_notification_deliveries_table.php`
 Added additive nullable columns & indexes to `notification_deliveries`:

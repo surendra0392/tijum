@@ -20,7 +20,6 @@ use App\Services\Notifications\NotificationDispatcher;
 use App\Services\StayTimingPolicy;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 
 class ReservationFulfillmentService
@@ -299,7 +298,7 @@ class ReservationFulfillmentService
             $lockedId = $locked->id;
             $eventId = $event->id;
 
-            DB::afterCommit(fn () => $this->dispatchCheckInNotification($lockedId, $eventId));
+            $this->dispatchCheckInNotification($lockedId, $eventId);
 
             return ['reservation' => $locked->fresh() ?? $locked, 'replayed' => false, 'event_id' => $eventId];
         }, 3);
@@ -370,6 +369,20 @@ class ReservationFulfillmentService
                     'approved_at' => $now->toIso8601String(),
                 ],
             );
+
+            if ($locked->user !== null) {
+                $this->dispatcher->dispatch(
+                    eventType: 'reservation.early_check_in_approved',
+                    recipients: $locked->user,
+                    variables: [
+                        'booking_reference' => $locked->booking_reference,
+                        'action_url' => route('reservations.show', $locked),
+                    ],
+                    related: $locked,
+                    relatedReference: $locked->booking_reference,
+                    idempotencySeed: 'early_check_in_approved_'.$locked->id,
+                );
+            }
 
             return $locked->fresh() ?? $locked;
         }, 3);
@@ -497,7 +510,7 @@ class ReservationFulfillmentService
             $lockedId = $locked->id;
             $eventId = $event->id;
 
-            DB::afterCommit(fn () => $this->dispatchCheckOutNotification($lockedId, $eventId, $classification));
+            $this->dispatchCheckOutNotification($lockedId, $eventId, $classification);
 
             return ['reservation' => $locked->fresh() ?? $locked, 'replayed' => false];
         }, 3);
@@ -590,7 +603,7 @@ class ReservationFulfillmentService
             $lockedId = $locked->id;
             $eventId = $event->id;
 
-            DB::afterCommit(fn () => $this->dispatchNoShowNotifications($lockedId, $eventId, $cleanReason));
+            $this->dispatchNoShowNotifications($lockedId, $eventId, $cleanReason);
 
             return ['reservation' => $locked->fresh() ?? $locked, 'replayed' => false];
         }, 3);
@@ -860,7 +873,7 @@ class ReservationFulfillmentService
             $eventId = $event->id;
             $notificationSummary = $summaryLabel.': '.$cleanReason;
 
-            DB::afterCommit(fn () => $this->dispatchCorrectionNotification($lockedId, $eventId, $notificationSummary));
+            $this->dispatchCorrectionNotification($lockedId, $eventId, $notificationSummary);
 
             return $locked->fresh() ?? $locked;
         }, 3);
@@ -1069,144 +1082,120 @@ class ReservationFulfillmentService
 
     private function dispatchCheckInNotification(int $reservationId, int $eventId): void
     {
-        try {
-            $res = Reservation::query()->with(['user', 'property'])->find($reservationId);
-            if ($res === null || $res->user === null || $res->property === null || $res->checked_in_at === null) {
-                return;
-            }
-
-            $tz = $this->timing->timezone();
-
-            $this->dispatcher->dispatch(
-                eventType: 'reservation.checked_in',
-                recipients: $res->user,
-                variables: [
-                    'customer_name' => $res->user->name,
-                    'booking_reference' => $res->booking_reference,
-                    'property_name' => $res->property->name,
-                    'actual_check_in_at' => $res->checked_in_at->setTimezone($tz)->format('d M Y, H:i').' IST',
-                    'checkout_date' => $res->effectiveCheckoutDate()->format('d M Y'),
-                    'checkout_time' => $this->timing->getStandardCheckOutTime().' IST',
-                    'action_url' => route('reservations.show', $res),
-                ],
-                related: $res,
-                relatedReference: $res->booking_reference,
-                idempotencySeed: "{$res->booking_reference}:checked_in:{$eventId}",
-            );
-        } catch (\Throwable $e) {
-            Log::warning('Failed dispatching check-in notification: '.$e->getMessage(), [
-                'reservation_id' => $reservationId,
-            ]);
+        $res = Reservation::query()->with(['user', 'property'])->find($reservationId);
+        if ($res === null || $res->user === null || $res->property === null || $res->checked_in_at === null) {
+            return;
         }
+
+        $tz = $this->timing->timezone();
+
+        $this->dispatcher->dispatch(
+            eventType: 'reservation.checked_in',
+            recipients: $res->user,
+            variables: [
+                'customer_name' => $res->user->name,
+                'booking_reference' => $res->booking_reference,
+                'property_name' => $res->property->name,
+                'actual_check_in_at' => $res->checked_in_at->setTimezone($tz)->format('d M Y, H:i').' IST',
+                'checkout_date' => $res->effectiveCheckoutDate()->format('d M Y'),
+                'checkout_time' => $this->timing->getStandardCheckOutTime().' IST',
+                'action_url' => route('reservations.show', $res),
+            ],
+            related: $res,
+            relatedReference: $res->booking_reference,
+            idempotencySeed: "{$res->booking_reference}:checked_in:{$eventId}",
+        );
     }
 
     private function dispatchCheckOutNotification(int $reservationId, int $eventId, string $classification): void
     {
-        try {
-            $res = Reservation::query()->with(['user', 'property'])->find($reservationId);
-            if ($res === null || $res->user === null || $res->property === null || $res->checked_out_at === null) {
-                return;
-            }
-
-            $tz = $this->timing->timezone();
-            $departureType = match ($classification) {
-                'early_departure' => 'Early Departure',
-                'delayed_checkout' => 'Delayed Check-Out',
-                default => 'Standard Check-Out',
-            };
-
-            $this->dispatcher->dispatch(
-                eventType: 'reservation.checked_out',
-                recipients: $res->user,
-                variables: [
-                    'customer_name' => $res->user->name,
-                    'booking_reference' => $res->booking_reference,
-                    'property_name' => $res->property->name,
-                    'actual_checkout_at' => $res->checked_out_at->setTimezone($tz)->format('d M Y, H:i').' IST',
-                    'departure_type' => $departureType,
-                    'action_url' => route('reservations.show', $res),
-                ],
-                related: $res,
-                relatedReference: $res->booking_reference,
-                idempotencySeed: "{$res->booking_reference}:checked_out:{$eventId}",
-            );
-        } catch (\Throwable $e) {
-            Log::warning('Failed dispatching check-out notification: '.$e->getMessage(), [
-                'reservation_id' => $reservationId,
-            ]);
+        $res = Reservation::query()->with(['user', 'property'])->find($reservationId);
+        if ($res === null || $res->user === null || $res->property === null || $res->checked_out_at === null) {
+            return;
         }
+
+        $tz = $this->timing->timezone();
+        $departureType = match ($classification) {
+            'early_departure' => 'Early Departure',
+            'delayed_checkout' => 'Delayed Check-Out',
+            default => 'Standard Check-Out',
+        };
+
+        $this->dispatcher->dispatch(
+            eventType: 'reservation.checked_out',
+            recipients: $res->user,
+            variables: [
+                'customer_name' => $res->user->name,
+                'booking_reference' => $res->booking_reference,
+                'property_name' => $res->property->name,
+                'actual_checkout_at' => $res->checked_out_at->setTimezone($tz)->format('d M Y, H:i').' IST',
+                'departure_type' => $departureType,
+                'action_url' => route('reservations.show', $res),
+            ],
+            related: $res,
+            relatedReference: $res->booking_reference,
+            idempotencySeed: "{$res->booking_reference}:checked_out:{$eventId}",
+        );
     }
 
     private function dispatchNoShowNotifications(int $reservationId, int $eventId, string $reason): void
     {
-        try {
-            $res = Reservation::query()->with(['user', 'property'])->find($reservationId);
-            if ($res === null || $res->user === null || $res->property === null) {
-                return;
-            }
-
-            $this->dispatcher->dispatch(
-                eventType: 'reservation.no_show_reported',
-                recipients: $res->user,
-                variables: [
-                    'customer_name' => $res->user->name,
-                    'booking_reference' => $res->booking_reference,
-                    'property_name' => $res->property->name,
-                    'check_in_date' => $res->check_in_date->format('d M Y'),
-                    'no_show_reason' => $reason,
-                    'action_url' => route('reservations.show', $res),
-                ],
-                related: $res,
-                relatedReference: $res->booking_reference,
-                idempotencySeed: "{$res->booking_reference}:no_show_reported:{$eventId}",
-            );
-
-            $this->dispatcher->dispatchToAdmins(
-                eventType: 'admin.fulfillment_review_required',
-                variables: [
-                    'booking_reference' => $res->booking_reference,
-                    'property_name' => $res->property->name,
-                    'customer_name' => $res->user->name,
-                    'reason' => $reason,
-                    'action_url' => route('admin.reservations.show', $res),
-                ],
-                related: $res,
-                relatedReference: $res->booking_reference,
-                idempotencySeed: "{$res->booking_reference}:admin_no_show_review:{$eventId}",
-            );
-        } catch (\Throwable $e) {
-            Log::warning('Failed dispatching no-show notifications: '.$e->getMessage(), [
-                'reservation_id' => $reservationId,
-            ]);
+        $res = Reservation::query()->with(['user', 'property'])->find($reservationId);
+        if ($res === null || $res->user === null || $res->property === null) {
+            return;
         }
+
+        $this->dispatcher->dispatch(
+            eventType: 'reservation.no_show_reported',
+            recipients: $res->user,
+            variables: [
+                'customer_name' => $res->user->name,
+                'booking_reference' => $res->booking_reference,
+                'property_name' => $res->property->name,
+                'check_in_date' => $res->check_in_date->format('d M Y'),
+                'no_show_reason' => $reason,
+                'action_url' => route('reservations.show', $res),
+            ],
+            related: $res,
+            relatedReference: $res->booking_reference,
+            idempotencySeed: "{$res->booking_reference}:no_show_reported:{$eventId}",
+        );
+
+        $this->dispatcher->dispatchToAdmins(
+            eventType: 'admin.fulfillment_review_required',
+            variables: [
+                'booking_reference' => $res->booking_reference,
+                'property_name' => $res->property->name,
+                'customer_name' => $res->user->name,
+                'reason' => $reason,
+                'action_url' => route('admin.reservations.show', $res),
+            ],
+            related: $res,
+            relatedReference: $res->booking_reference,
+            idempotencySeed: "{$res->booking_reference}:admin_no_show_review:{$eventId}",
+        );
     }
 
     private function dispatchCorrectionNotification(int $reservationId, int $eventId, string $summary): void
     {
-        try {
-            $res = Reservation::query()->with(['user', 'property'])->find($reservationId);
-            if ($res === null || $res->user === null || $res->property === null) {
-                return;
-            }
-
-            $this->dispatcher->dispatch(
-                eventType: 'reservation.fulfillment_corrected',
-                recipients: $res->user,
-                variables: [
-                    'customer_name' => $res->user->name,
-                    'booking_reference' => $res->booking_reference,
-                    'property_name' => $res->property->name,
-                    'correction_summary' => $summary,
-                    'action_url' => route('reservations.show', $res),
-                ],
-                related: $res,
-                relatedReference: $res->booking_reference,
-                idempotencySeed: "{$res->booking_reference}:fulfillment_corrected:{$eventId}",
-            );
-        } catch (\Throwable $e) {
-            Log::warning('Failed dispatching fulfillment correction notification: '.$e->getMessage(), [
-                'reservation_id' => $reservationId,
-            ]);
+        $res = Reservation::query()->with(['user', 'property'])->find($reservationId);
+        if ($res === null || $res->user === null || $res->property === null) {
+            return;
         }
+
+        $this->dispatcher->dispatch(
+            eventType: 'reservation.fulfillment_corrected',
+            recipients: $res->user,
+            variables: [
+                'customer_name' => $res->user->name,
+                'booking_reference' => $res->booking_reference,
+                'property_name' => $res->property->name,
+                'correction_summary' => $summary,
+                'action_url' => route('reservations.show', $res),
+            ],
+            related: $res,
+            relatedReference: $res->booking_reference,
+            idempotencySeed: "{$res->booking_reference}:fulfillment_corrected:{$eventId}",
+        );
     }
 }

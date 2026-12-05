@@ -141,6 +141,14 @@ class NotificationEventCatalogue
                 'description' => 'Sent 24 hours prior to 09:00 AM check-in date.',
                 'requires_consent' => true,
             ],
+            'reservation.early_check_in_approved' => [
+                'name' => 'Early Check-In Approved',
+                'recipient_role' => 'customer',
+                'category' => NotificationCategory::EssentialTransactional,
+                'channels' => [NotificationChannel::InApp],
+                'description' => 'Notifies the guest when a requested early arrival is approved.',
+                'requires_consent' => false,
+            ],
             'reservation.checked_in' => [
                 'name' => 'Guest Check-In Recorded',
                 'recipient_role' => 'customer',

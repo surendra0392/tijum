@@ -216,36 +216,29 @@ class ReconcileExpiredExtensions
 
     private function dispatchExpiredNotification(int $extensionId): void
     {
-        try {
-            $ext = ReservationExtension::query()->with(['reservation.user', 'reservation.property'])->find($extensionId);
-            if ($ext === null || $ext->reservation->user === null || $ext->reservation->property === null) {
-                return;
-            }
-
-            $res = $ext->reservation;
-            app(NotificationDispatcher::class)->dispatch(
-                eventType: 'reservation.extension_expired',
-                recipients: $res->user,
-                variables: [
-                    'customer_name' => $res->user->name,
-                    'booking_reference' => $res->booking_reference,
-                    'extension_reference' => $ext->extension_reference,
-                    'property_name' => $res->property->name,
-                    'previous_checkout_date' => $ext->previous_checkout_date->format('d M Y'),
-                    'new_checkout_date' => $ext->new_checkout_date->format('d M Y'),
-                    'additional_days' => (string) $ext->additional_days,
-                    'expired_at' => ($ext->expired_at ?? now())->setTimezone($this->timing->timezone())->format('d M Y, H:i T'),
-                    'action_url' => route('reservations.show', $res),
-                ],
-                related: $res,
-                relatedReference: $ext->extension_reference,
-                idempotencySeed: 'extension_expired_'.$ext->id,
-            );
-        } catch (\Throwable $e) {
-            Log::warning('Extension expiration notification failed.', [
-                'extension_id' => $extensionId,
-                'exception' => $e,
-            ]);
+        $ext = ReservationExtension::query()->with(['reservation.user', 'reservation.property'])->find($extensionId);
+        if ($ext === null || $ext->reservation->user === null || $ext->reservation->property === null) {
+            return;
         }
+
+        $res = $ext->reservation;
+        app(NotificationDispatcher::class)->dispatch(
+            eventType: 'reservation.extension_expired',
+            recipients: $res->user,
+            variables: [
+                'customer_name' => $res->user->name,
+                'booking_reference' => $res->booking_reference,
+                'extension_reference' => $ext->extension_reference,
+                'property_name' => $res->property->name,
+                'previous_checkout_date' => $ext->previous_checkout_date->format('d M Y'),
+                'new_checkout_date' => $ext->new_checkout_date->format('d M Y'),
+                'additional_days' => (string) $ext->additional_days,
+                'expired_at' => ($ext->expired_at ?? now())->setTimezone($this->timing->timezone())->format('d M Y, H:i T'),
+                'action_url' => route('reservations.show', $res),
+            ],
+            related: $res,
+            relatedReference: $ext->extension_reference,
+            idempotencySeed: 'extension_expired_'.$ext->id,
+        );
     }
 }

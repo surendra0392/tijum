@@ -27,7 +27,6 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
-use Throwable;
 
 class ReconcilePaymentRefund
 {
@@ -458,53 +457,49 @@ class ReconcilePaymentRefund
 
     private function notify(ReservationRefund $refund): void
     {
-        try {
-            $reservation = $refund->reservation;
+        $reservation = $refund->reservation;
 
-            if ($reservation->user === null) {
-                return;
-            }
-
-            $reference = $refund->gateway_refund_id ?? 'REF-'.$refund->id;
-            $variables = [
-                'booking_reference' => $reservation->booking_reference,
-                'refund_reference' => $reference,
-                'amount' => '₹'.number_format($refund->amount_minor / 100, 2),
-            ];
-
-            if ($refund->status === RefundStatus::Failed) {
-                $this->notifications->dispatchToAdmins(
-                    eventType: 'admin.refund_exception',
-                    variables: $variables + [
-                        'error_description' => $refund->failure_reason ?? '',
-                        'created_at' => now()->setTimezone('Asia/Kolkata')->format('d M Y, H:i').' IST',
-                        'action_url' => route('admin.reservations.show', $reservation),
-                    ],
-                    related: $refund,
-                    relatedReference: $reference,
-                    idempotencySeed: 'refund_failed_'.$refund->id,
-                );
-
-                return;
-            }
-
-            $completed = $refund->status === RefundStatus::Processed;
-            $timestamp = ($refund->gateway_processed_at ?? now())->setTimezone('Asia/Kolkata')->format('d M Y, H:i').' IST';
-
-            $this->notifications->dispatch(
-                eventType: $completed ? 'refund.completed' : 'refund.initiated',
-                recipients: $reservation->user,
-                variables: $variables + [
-                    'customer_name' => $reservation->user->name,
-                    $completed ? 'completed_at' : 'initiated_at' => $timestamp,
-                    'action_url' => route('reservations.show', $reservation),
-                ],
-                related: $reservation,
-                relatedReference: $reservation->booking_reference,
-                idempotencySeed: ($completed ? 'refund_complete_' : 'refund_initiated_').$refund->id,
-            );
-        } catch (Throwable $exception) {
-            Log::warning('Refund notification could not be sent.', ['refund_id' => $refund->id, 'exception_type' => $exception::class]);
+        if ($reservation->user === null) {
+            return;
         }
+
+        $reference = $refund->gateway_refund_id ?? 'REF-'.$refund->id;
+        $variables = [
+            'booking_reference' => $reservation->booking_reference,
+            'refund_reference' => $reference,
+            'amount' => '₹'.number_format($refund->amount_minor / 100, 2),
+        ];
+
+        if ($refund->status === RefundStatus::Failed) {
+            $this->notifications->dispatchToAdmins(
+                eventType: 'admin.refund_exception',
+                variables: $variables + [
+                    'error_description' => $refund->failure_reason ?? '',
+                    'created_at' => now()->setTimezone('Asia/Kolkata')->format('d M Y, H:i').' IST',
+                    'action_url' => route('admin.reservations.show', $reservation),
+                ],
+                related: $refund,
+                relatedReference: $reference,
+                idempotencySeed: 'refund_failed_'.$refund->id,
+            );
+
+            return;
+        }
+
+        $completed = $refund->status === RefundStatus::Processed;
+        $timestamp = ($refund->gateway_processed_at ?? now())->setTimezone('Asia/Kolkata')->format('d M Y, H:i').' IST';
+
+        $this->notifications->dispatch(
+            eventType: $completed ? 'refund.completed' : 'refund.initiated',
+            recipients: $reservation->user,
+            variables: $variables + [
+                'customer_name' => $reservation->user->name,
+                $completed ? 'completed_at' : 'initiated_at' => $timestamp,
+                'action_url' => route('reservations.show', $reservation),
+            ],
+            related: $reservation,
+            relatedReference: $reservation->booking_reference,
+            idempotencySeed: ($completed ? 'refund_complete_' : 'refund_initiated_').$refund->id,
+        );
     }
 }

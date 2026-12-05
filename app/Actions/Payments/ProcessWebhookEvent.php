@@ -332,28 +332,22 @@ class ProcessWebhookEvent
         if ($reservation !== null && $reservation->user !== null && $reservation->property !== null) {
             $user = $reservation->user;
             $property = $reservation->property;
-            DB::afterCommit(function () use ($payment, $reservation, $user, $property, $errorDescription, $updatedTimestamp): void {
-                try {
-                    $dispatcher = $this->notificationDispatcher ?? app(NotificationDispatcher::class);
-                    $dispatcher->dispatch(
-                        eventType: 'payment.failed',
-                        recipients: $user,
-                        variables: [
-                            'customer_name' => $user->name,
-                            'booking_reference' => $reservation->booking_reference,
-                            'property_name' => $reservation->snapshot_property_name ?: $property->name,
-                            'amount' => '₹'.number_format(($payment->amount_minor ?: $reservation->total_amount_minor) / 100, 2),
-                            'failure_reason' => Str::limit($errorDescription, 180),
-                            'action_url' => route('reservations.show', $reservation),
-                        ],
-                        related: $reservation,
-                        relatedReference: $reservation->booking_reference,
-                        idempotencySeed: 'pay_fail_'.$payment->id.'_'.$updatedTimestamp
-                    );
-                } catch (\Throwable $e) {
-                    Log::warning('Failed to dispatch payment.failed notification: '.$e->getMessage());
-                }
-            });
+            $dispatcher = $this->notificationDispatcher ?? app(NotificationDispatcher::class);
+            $dispatcher->dispatch(
+                eventType: 'payment.failed',
+                recipients: $user,
+                variables: [
+                    'customer_name' => $user->name,
+                    'booking_reference' => $reservation->booking_reference,
+                    'property_name' => $reservation->snapshot_property_name ?: $property->name,
+                    'amount' => '₹'.number_format(($payment->amount_minor ?: $reservation->total_amount_minor) / 100, 2),
+                    'failure_reason' => Str::limit($errorDescription, 180),
+                    'action_url' => route('reservations.show', $reservation),
+                ],
+                related: $reservation,
+                relatedReference: $reservation->booking_reference,
+                idempotencySeed: 'pay_fail_'.$payment->id.'_'.$updatedTimestamp
+            );
         }
 
         return true;

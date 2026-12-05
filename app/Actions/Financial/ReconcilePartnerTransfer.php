@@ -15,10 +15,8 @@ use App\Services\Notifications\NotificationDispatcher;
 use App\Services\Payments\RazorpayRouteService;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
-use Throwable;
 
 class ReconcilePartnerTransfer
 {
@@ -191,37 +189,33 @@ class ReconcilePartnerTransfer
 
     private function notify(ProviderTransfer $transfer, PartnerSettlement $settlement): void
     {
-        try {
-            $owner = $settlement->owner;
-            if ($owner === null) {
-                return;
-            }
-
-            $processed = $transfer->status === ProviderTransferStatus::Processed;
-            $variables = [
-                'owner_name' => $owner->name,
-                'amount' => '₹'.number_format($transfer->amount_minor / 100, 2),
-                'settlement_reference' => $settlement->settlement_reference,
-                'transfer_reference' => $transfer->gateway_transfer_id ?: $transfer->transfer_reference,
-                'action_url' => route('owner.settlements.show', $settlement),
-            ];
-
-            if ($processed) {
-                $variables['completed_at'] = ($transfer->processed_at ?? now())->setTimezone('Asia/Kolkata')->format('d M Y, H:i').' IST';
-            } else {
-                $variables['failure_reason'] = Str::limit($transfer->error_description ?? 'Provider transfer failed.', 180);
-            }
-
-            app(NotificationDispatcher::class)->dispatch(
-                eventType: $processed ? 'partner.transfer_completed' : 'partner.transfer_failed',
-                recipients: $owner,
-                variables: $variables,
-                related: $settlement,
-                relatedReference: $settlement->settlement_reference,
-                idempotencySeed: "transfer_{$transfer->status->value}_{$transfer->id}",
-            );
-        } catch (Throwable $exception) {
-            Log::warning('Failed to dispatch partner transfer notification: '.$exception->getMessage());
+        $owner = $settlement->owner;
+        if ($owner === null) {
+            return;
         }
+
+        $processed = $transfer->status === ProviderTransferStatus::Processed;
+        $variables = [
+            'owner_name' => $owner->name,
+            'amount' => '₹'.number_format($transfer->amount_minor / 100, 2),
+            'settlement_reference' => $settlement->settlement_reference,
+            'transfer_reference' => $transfer->gateway_transfer_id ?: $transfer->transfer_reference,
+            'action_url' => route('owner.settlements.show', $settlement),
+        ];
+
+        if ($processed) {
+            $variables['completed_at'] = ($transfer->processed_at ?? now())->setTimezone('Asia/Kolkata')->format('d M Y, H:i').' IST';
+        } else {
+            $variables['failure_reason'] = Str::limit($transfer->error_description ?? 'Provider transfer failed.', 180);
+        }
+
+        app(NotificationDispatcher::class)->dispatch(
+            eventType: $processed ? 'partner.transfer_completed' : 'partner.transfer_failed',
+            recipients: $owner,
+            variables: $variables,
+            related: $settlement,
+            relatedReference: $settlement->settlement_reference,
+            idempotencySeed: "transfer_{$transfer->status->value}_{$transfer->id}",
+        );
     }
 }

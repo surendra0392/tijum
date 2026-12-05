@@ -29,8 +29,6 @@ use App\Services\Notifications\NotificationDispatcher;
 use App\Services\ReservationAvailabilityService;
 use App\Services\StayTimingPolicy;
 use Carbon\CarbonImmutable;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -282,140 +280,116 @@ class ConfirmStayExtension
             ]);
         }
 
-        $resId = $lockedReservation->id;
-        $extId = $lockedExtension->id;
-        $payId = $lockedPayment->id;
+        $res = $lockedReservation->loadMissing(['user', 'property']);
+        $ext = $lockedExtension;
+        $pay = $lockedPayment;
 
-        DB::afterCommit(function () use ($resId, $extId, $payId, $reason): void {
-            try {
-                $res = Reservation::query()->with(['user', 'property'])->find($resId);
-                $ext = ReservationExtension::query()->find($extId);
-                $pay = ReservationPayment::query()->find($payId);
-                if ($res === null || $ext === null || $pay === null) {
-                    return;
-                }
+        $dispatcher = app(NotificationDispatcher::class);
+        $tz = $this->timing->timezone();
 
-                $dispatcher = app(NotificationDispatcher::class);
-                $tz = $this->timing->timezone();
+        $dispatcher->dispatchToAdmins(
+            eventType: 'admin.payment_exception',
+            variables: [
+                'booking_reference' => $res->booking_reference,
+                'payment_reference' => $pay->gateway_payment_id ?? $pay->gateway_order_id,
+                'exception_type' => 'Extension Captured Payment Requires Review',
+                'error_description' => sprintf('[%s] %s Manual refund review required.', $ext->extension_reference, $reason),
+                'created_at' => now()->setTimezone($tz)->format('d M Y, H:i T'),
+                'action_url' => route('admin.reservations.show', $res),
+            ],
+            related: $res,
+            relatedReference: $ext->extension_reference,
+            idempotencySeed: 'extension_reconciliation_admin_'.$ext->id.'_'.$pay->id,
+        );
 
-                $dispatcher->dispatchToAdmins(
-                    eventType: 'admin.payment_exception',
-                    variables: [
-                        'booking_reference' => $res->booking_reference,
-                        'payment_reference' => $pay->gateway_payment_id ?? $pay->gateway_order_id,
-                        'exception_type' => 'Extension Captured Payment Requires Review',
-                        'error_description' => sprintf('[%s] %s Manual refund review required.', $ext->extension_reference, $reason),
-                        'created_at' => now()->setTimezone($tz)->format('d M Y, H:i T'),
-                        'action_url' => route('admin.reservations.show', $res),
-                    ],
-                    related: $res,
-                    relatedReference: $ext->extension_reference,
-                    idempotencySeed: 'extension_reconciliation_admin_'.$ext->id.'_'.$pay->id,
-                );
-
-                if ($res->user !== null && $res->property !== null) {
-                    $dispatcher->dispatch(
-                        eventType: 'reservation.extension_reconciliation_required',
-                        recipients: $res->user,
-                        variables: [
-                            'customer_name' => $res->user->name,
-                            'booking_reference' => $res->booking_reference,
-                            'extension_reference' => $ext->extension_reference,
-                            'property_name' => $res->property->name,
-                            'amount' => '₹'.number_format($pay->amount_minor / 100, 2),
-                            'previous_checkout_date' => $ext->previous_checkout_date->format('d M Y'),
-                            'new_checkout_date' => $ext->new_checkout_date->format('d M Y'),
-                            'additional_days' => (string) $ext->additional_days,
-                            'reason' => $reason,
-                            'action_url' => route('reservations.show', $res),
-                        ],
-                        related: $res,
-                        relatedReference: $ext->extension_reference,
-                        idempotencySeed: 'extension_reconciliation_customer_'.$ext->id.'_'.$pay->id,
-                    );
-                }
-            } catch (\Throwable $e) {
-                Log::warning('Failed dispatching extension reconciliation notifications.', [
-                    'reservation_id' => $resId,
-                    'extension_id' => $extId,
-                    'exception' => $e,
-                ]);
-            }
-        });
-
-        return $lockedExtension->fresh() ?? $lockedExtension;
-    }
-
-    private function dispatchConfirmedNotifications(int $extensionId, int $paymentId): void
-    {
-        try {
-            $ext = ReservationExtension::query()->with(['reservation.user', 'reservation.property.owner', 'roomType'])->find($extensionId);
-            if ($ext === null || $ext->reservation->user === null || $ext->reservation->property === null) {
-                return;
-            }
-
-            $res = $ext->reservation;
-            $tz = $this->timing->timezone();
-            $dispatcher = app(NotificationDispatcher::class);
-            $checkoutTime = $this->timing->getStandardCheckOutTime().' IST';
-            $amountFormatted = '₹'.number_format($ext->total_amount_minor / 100, 2);
-            $payment = ReservationPayment::query()->find($paymentId);
-            $paymentRef = $payment !== null
-                ? ($payment->gateway_payment_id ?: $payment->gateway_order_id)
-                : $ext->extension_reference;
-
+        if ($res->user !== null && $res->property !== null) {
             $dispatcher->dispatch(
-                eventType: 'reservation.extension_confirmed',
+                eventType: 'reservation.extension_reconciliation_required',
                 recipients: $res->user,
                 variables: [
                     'customer_name' => $res->user->name,
                     'booking_reference' => $res->booking_reference,
                     'extension_reference' => $ext->extension_reference,
                     'property_name' => $res->property->name,
-                    'room_type' => $ext->roomType->name ?: $res->snapshot_room_type_name,
+                    'amount' => '₹'.number_format($pay->amount_minor / 100, 2),
+                    'previous_checkout_date' => $ext->previous_checkout_date->format('d M Y'),
+                    'new_checkout_date' => $ext->new_checkout_date->format('d M Y'),
+                    'additional_days' => (string) $ext->additional_days,
+                    'reason' => $reason,
+                    'action_url' => route('reservations.show', $res),
+                ],
+                related: $res,
+                relatedReference: $ext->extension_reference,
+                idempotencySeed: 'extension_reconciliation_customer_'.$ext->id.'_'.$pay->id,
+            );
+        }
+
+        return $lockedExtension->fresh() ?? $lockedExtension;
+    }
+
+    private function dispatchConfirmedNotifications(int $extensionId, int $paymentId): void
+    {
+        $ext = ReservationExtension::query()->with(['reservation.user', 'reservation.property.owner', 'roomType'])->find($extensionId);
+        if ($ext === null || $ext->reservation->user === null || $ext->reservation->property === null) {
+            return;
+        }
+
+        $res = $ext->reservation;
+        $tz = $this->timing->timezone();
+        $dispatcher = app(NotificationDispatcher::class);
+        $checkoutTime = $this->timing->getStandardCheckOutTime().' IST';
+        $amountFormatted = '₹'.number_format($ext->total_amount_minor / 100, 2);
+        $payment = ReservationPayment::query()->find($paymentId);
+        $paymentRef = $payment !== null
+            ? ($payment->gateway_payment_id ?: $payment->gateway_order_id)
+            : $ext->extension_reference;
+
+        $dispatcher->dispatch(
+            eventType: 'reservation.extension_confirmed',
+            recipients: $res->user,
+            variables: [
+                'customer_name' => $res->user->name,
+                'booking_reference' => $res->booking_reference,
+                'extension_reference' => $ext->extension_reference,
+                'property_name' => $res->property->name,
+                'room_type' => $ext->roomType->name ?: $res->snapshot_room_type_name,
+                'previous_checkout_date' => $ext->previous_checkout_date->format('d M Y'),
+                'new_checkout_date' => $ext->new_checkout_date->format('d M Y'),
+                'checkout_time' => $checkoutTime,
+                'additional_days' => (string) $ext->additional_days,
+                'extension_duration_label' => $ext->durationLabel(),
+                'amount' => $amountFormatted,
+                'payment_reference' => $paymentRef,
+                'confirmed_at' => ($ext->confirmed_at ?? now())->setTimezone($tz)->format('d M Y, H:i T'),
+                'action_url' => route('reservations.show', $res),
+            ],
+            related: $res,
+            relatedReference: $ext->extension_reference,
+            idempotencySeed: 'extension_confirmed_customer_'.$ext->id,
+        );
+
+        if ($res->property->owner !== null) {
+            $dispatcher->dispatch(
+                eventType: 'partner.reservation_extension_confirmed',
+                recipients: $res->property->owner,
+                variables: [
+                    'owner_name' => $res->property->owner->name,
+                    'booking_reference' => $res->booking_reference,
+                    'extension_reference' => $ext->extension_reference,
+                    'property_name' => $res->property->name,
+                    'guest_name' => $res->contact_name,
                     'previous_checkout_date' => $ext->previous_checkout_date->format('d M Y'),
                     'new_checkout_date' => $ext->new_checkout_date->format('d M Y'),
                     'checkout_time' => $checkoutTime,
                     'additional_days' => (string) $ext->additional_days,
                     'extension_duration_label' => $ext->durationLabel(),
                     'amount' => $amountFormatted,
-                    'payment_reference' => $paymentRef,
-                    'confirmed_at' => ($ext->confirmed_at ?? now())->setTimezone($tz)->format('d M Y, H:i T'),
-                    'action_url' => route('reservations.show', $res),
+                    'action_url' => route('owner.reservations.show', $res),
                 ],
                 related: $res,
                 relatedReference: $ext->extension_reference,
-                idempotencySeed: 'extension_confirmed_customer_'.$ext->id,
+                idempotencySeed: 'extension_confirmed_partner_'.$ext->id,
             );
-
-            if ($res->property->owner !== null) {
-                $dispatcher->dispatch(
-                    eventType: 'partner.reservation_extension_confirmed',
-                    recipients: $res->property->owner,
-                    variables: [
-                        'owner_name' => $res->property->owner->name,
-                        'booking_reference' => $res->booking_reference,
-                        'extension_reference' => $ext->extension_reference,
-                        'property_name' => $res->property->name,
-                        'guest_name' => $res->contact_name,
-                        'previous_checkout_date' => $ext->previous_checkout_date->format('d M Y'),
-                        'new_checkout_date' => $ext->new_checkout_date->format('d M Y'),
-                        'checkout_time' => $checkoutTime,
-                        'additional_days' => (string) $ext->additional_days,
-                        'extension_duration_label' => $ext->durationLabel(),
-                        'amount' => $amountFormatted,
-                        'action_url' => route('owner.reservations.show', $res),
-                    ],
-                    related: $res,
-                    relatedReference: $ext->extension_reference,
-                    idempotencySeed: 'extension_confirmed_partner_'.$ext->id,
-                );
-            }
-        } catch (\Throwable $e) {
-            Log::warning('Extension confirmation notifications failed: '.$e->getMessage(), [
-                'extension_id' => $extensionId,
-                'exception' => $e,
-            ]);
         }
     }
 }

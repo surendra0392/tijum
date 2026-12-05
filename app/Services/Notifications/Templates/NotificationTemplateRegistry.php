@@ -1544,6 +1544,15 @@ class NotificationTemplateRegistry
             // Stay Fulfillment & Attendance (CG-03)
             // ==========================================
             new TemplateDefinition(
+                code: 'customer.reservation.early_check_in_approved.in_app',
+                eventType: 'reservation.early_check_in_approved',
+                channel: NotificationChannel::InApp,
+                category: NotificationCategory::EssentialTransactional,
+                title: 'Early Check-In Approved',
+                bodyTemplate: 'Your requested early check-in for {booking_reference} was approved.',
+                approvedVariables: ['booking_reference', 'action_url'],
+            ),
+            new TemplateDefinition(
                 code: 'customer.reservation.checked_in.in_app',
                 eventType: 'reservation.checked_in',
                 channel: NotificationChannel::InApp,

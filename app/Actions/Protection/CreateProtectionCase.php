@@ -15,7 +15,6 @@ use App\Services\Notifications\NotificationDispatcher;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -64,7 +63,7 @@ class CreateProtectionCase
         $slaDue = $now->addDays((int) config('tijum.customer_protection.sla.resolution_days', 30));
         $reference = 'TPC-'.$now->format('Y').'-'.strtoupper(Str::ulid()->toBase32());
 
-        $createdCase = DB::transaction(function () use (
+        return DB::transaction(function () use (
             $reservation,
             $user,
             $category,
@@ -121,15 +120,12 @@ class CreateProtectionCase
                 $lockedReservation->forceFill(['requires_refund_review' => true])->save();
             }
 
-            return $case->fresh() ?? $case;
-        }, 3);
+            $createdCase = $case->fresh() ?? $case;
+            $createdCase->loadMissing(['reservation.property']);
+            $propertyName = $reservation->snapshot_property_name
+                ?: $createdCase->reservation->property->name;
+            $dispatcher = app(NotificationDispatcher::class);
 
-        $createdCase->loadMissing(['reservation.property']);
-        $propertyName = $reservation->snapshot_property_name
-            ?: $createdCase->reservation->property->name;
-        $dispatcher = app(NotificationDispatcher::class);
-
-        try {
             $dispatcher->dispatch(
                 eventType: 'grievance.acknowledged',
                 recipients: $user,
@@ -148,14 +144,8 @@ class CreateProtectionCase
                 relatedReference: $createdCase->case_reference,
                 idempotencySeed: 'grievance_ack_'.$createdCase->id
             );
-        } catch (\Throwable $e) {
-            Log::warning('Failed to dispatch grievance.acknowledged notification: '.$e->getMessage(), [
-                'case_id' => $createdCase->id,
-            ]);
-        }
 
-        if ($createdCase->priority === CasePriority::Urgent) {
-            try {
+            if ($createdCase->priority === CasePriority::Urgent) {
                 $dispatcher->dispatchToAdmins(
                     eventType: 'admin.customer_protection_urgent',
                     variables: [
@@ -169,13 +159,9 @@ class CreateProtectionCase
                     relatedReference: $createdCase->case_reference,
                     idempotencySeed: 'urgent_case_'.$createdCase->id
                 );
-            } catch (\Throwable $e) {
-                Log::warning('Failed to dispatch admin.customer_protection_urgent notification: '.$e->getMessage(), [
-                    'case_id' => $createdCase->id,
-                ]);
             }
-        }
 
-        return $createdCase;
+            return $createdCase;
+        }, 3);
     }
 }

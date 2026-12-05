@@ -15,7 +15,6 @@ use App\Notifications\Owner\PropertyApplicationRejectedNotification;
 use App\Services\Notifications\NotificationDispatcher;
 use App\Services\PropertyMediaProcessor;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -109,6 +108,29 @@ class RejectPropertyApplication
 
             $appId = $lockedApp->id;
 
+            $app = $lockedApp->loadMissing('property.owner');
+            if ($app->property?->owner !== null) {
+                $owner = $app->property->owner;
+                $decisionText = is_string($app->decision_reason) && $app->decision_reason !== ''
+                    ? $app->decision_reason
+                    : 'Verification application could not be approved.';
+
+                app(NotificationDispatcher::class)->dispatch(
+                    eventType: 'partner.property.changes_requested',
+                    recipients: $owner,
+                    variables: [
+                        'owner_name' => $owner->name,
+                        'property_name' => $app->property->name,
+                        'review_reason' => Str::limit($decisionText, 120),
+                        'requested_changes' => Str::limit($decisionText, 240),
+                        'action_url' => route('owner.properties.verification.show', $app->property_id),
+                    ],
+                    related: $app,
+                    relatedReference: $app->application_number,
+                    idempotencySeed: 'partner_property_rejected_'.$app->id.'_'.($app->reviewed_at !== null ? $app->reviewed_at->timestamp : 0)
+                );
+            }
+
             DB::afterCommit(function () use ($appId, $mediaToUnpublish): void {
                 foreach ($mediaToUnpublish as $mediaId) {
                     $this->mediaProcessor->scheduleUnpublication((int) $mediaId);
@@ -119,30 +141,6 @@ class RejectPropertyApplication
                     $owner = $app->property->owner;
                     $owner->notify(new PropertyApplicationRejectedNotification($app));
 
-                    try {
-                        $decisionText = is_string($app->decision_reason) && $app->decision_reason !== ''
-                            ? $app->decision_reason
-                            : 'Verification application could not be approved.';
-
-                        app(NotificationDispatcher::class)->dispatch(
-                            eventType: 'partner.property.changes_requested',
-                            recipients: $owner,
-                            variables: [
-                                'owner_name' => $owner->name,
-                                'property_name' => $app->property->name,
-                                'review_reason' => Str::limit($decisionText, 120),
-                                'requested_changes' => Str::limit($decisionText, 240),
-                                'action_url' => route('owner.properties.verification.show', $app->property_id),
-                            ],
-                            related: $app,
-                            relatedReference: $app->application_number,
-                            idempotencySeed: 'partner_property_rejected_'.$app->id.'_'.($app->reviewed_at !== null ? $app->reviewed_at->timestamp : 0)
-                        );
-                    } catch (\Throwable $e) {
-                        Log::warning('Failed to dispatch partner.property.changes_requested notification: '.$e->getMessage(), [
-                            'application_id' => $app->id,
-                        ]);
-                    }
                 }
             });
 

@@ -379,6 +379,11 @@ class Cg08StayExtensionWorkflowTest extends TestCase
         $confirmed1 = app(VerifyExtensionCheckoutPayment::class)->execute($ext1, $customer, $order1['gateway_order_id'], 'pay_ext_1', $sig1);
 
         $this->assertSame(ReservationExtensionStatus::Confirmed, $confirmed1->status);
+        $this->assertDatabaseHas('notification_deliveries', [
+            'related_reference' => $ext1->extension_reference,
+            'notifiable_id' => $customer->id,
+            'template_code' => 'customer.reservation.extension_confirmed.in_app',
+        ]);
 
         $stay->refresh();
         $this->assertSame($originalCheckout, $stay->checkout_date->toDateString()); // original immutable!

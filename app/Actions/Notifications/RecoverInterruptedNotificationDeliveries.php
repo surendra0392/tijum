@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Actions\Notifications;
 
 use App\Enums\NotificationDeliveryStatus;
-use App\Jobs\SendNotificationDeliveryJob;
 use App\Models\NotificationDelivery;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -138,7 +137,7 @@ class RecoverInterruptedNotificationDeliveries
         }, 3);
 
         foreach ($toDispatch as $delivery) {
-            SendNotificationDeliveryJob::dispatch($delivery);
+            $delivery->enqueueAfterCommit();
         }
 
         return [

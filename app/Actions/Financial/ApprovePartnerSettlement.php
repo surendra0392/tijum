@@ -24,7 +24,6 @@ use App\Services\Notifications\NotificationDispatcher;
 use App\Services\Payments\RazorpayRouteService;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 
 class ApprovePartnerSettlement
@@ -38,7 +37,7 @@ class ApprovePartnerSettlement
     {
         abort_unless($admin->hasPermission('settlements.manage'), 403);
 
-        $approved = DB::transaction(function () use ($settlement, $admin): PartnerSettlement {
+        return DB::transaction(function () use ($settlement, $admin): PartnerSettlement {
             /** @var PartnerSettlement $locked */
             $locked = PartnerSettlement::query()->whereKey($settlement->id)->lockForUpdate()->firstOrFail();
 
@@ -184,10 +183,7 @@ class ApprovePartnerSettlement
             // Post balanced journal entries
             $this->ledgerService->recordSettlementApproved($locked);
 
-            return $locked;
-        }, 3);
-
-        try {
+            $approved = $locked;
             $approved->loadMissing('owner');
             if ($approved->owner !== null) {
                 app(NotificationDispatcher::class)->dispatch(
@@ -206,13 +202,9 @@ class ApprovePartnerSettlement
                     idempotencySeed: 'settlement_available_'.$approved->id
                 );
             }
-        } catch (\Throwable $e) {
-            Log::warning('Failed to dispatch partner.settlement_available notification: '.$e->getMessage(), [
-                'settlement_id' => $approved->id,
-            ]);
-        }
 
-        return $approved;
+            return $approved;
+        }, 3);
     }
 
     private function availablePaymentFunds(?ReservationPayment $payment): int

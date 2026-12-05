@@ -13,7 +13,6 @@ use App\Models\User;
 use App\Services\Notifications\NotificationDispatcher;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -62,7 +61,7 @@ class AddCaseMessage
             $isInternal = false;
         }
 
-        $caseMessage = DB::transaction(function () use ($case, $sender, $senderType, $message, $isInternal, $data): CustomerProtectionCaseMessage {
+        return DB::transaction(function () use ($case, $sender, $senderType, $message, $isInternal, $data): CustomerProtectionCaseMessage {
             $lockedCase = CustomerProtectionCase::query()->whereKey($case->id)->lockForUpdate()->firstOrFail();
 
             if (! $isInternal && in_array($lockedCase->status, [CaseStatus::Resolved, CaseStatus::Closed], true)) {
@@ -108,11 +107,7 @@ class AddCaseMessage
                 }
             }
 
-            return $caseMessage;
-        }, 3);
-
-        if (! $isInternal && in_array($senderType, ['admin', 'owner'], true)) {
-            try {
+            if (! $isInternal && in_array($senderType, ['admin', 'owner'], true)) {
                 $freshCase = $case->fresh(['user', 'property', 'reservation']);
                 if ($freshCase !== null) {
                     app(NotificationDispatcher::class)->dispatch(
@@ -132,14 +127,9 @@ class AddCaseMessage
                         idempotencySeed: 'grievance_msg_'.$caseMessage->id
                     );
                 }
-            } catch (\Throwable $e) {
-                Log::warning('Failed to dispatch grievance message notification: '.$e->getMessage(), [
-                    'case_id' => $case->id,
-                    'message_id' => $caseMessage->id,
-                ]);
             }
-        }
 
-        return $caseMessage;
+            return $caseMessage;
+        }, 3);
     }
 }

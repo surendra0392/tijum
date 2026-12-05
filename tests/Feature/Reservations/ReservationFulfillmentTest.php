@@ -41,6 +41,7 @@ use App\Services\Reservations\ReservationFulfillmentService;
 use App\Services\Reviews\ReviewEligibilityService;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Testing\AssertableInertia;
@@ -177,6 +178,11 @@ class ReservationFulfillmentTest extends TestCase
         $this->travelTo(CarbonImmutable::parse($today.' 06:30:00', $tz));
         $approved = $service->approveEarlyCheckIn($unpaid->fresh(), 'owner', $owner->id, 'Room ready from 07:30 IST.');
         $this->assertNotNull($approved->early_check_in_approved_at);
+        $this->assertDatabaseHas('notification_deliveries', [
+            'related_id' => $approved->id,
+            'notifiable_id' => $approved->user_id,
+            'template_code' => 'customer.reservation.early_check_in_approved.in_app',
+        ]);
         $this->assertNull($approved->checked_in_at, 'Approving early check-in must NOT auto-check-in the guest.');
 
         try {
@@ -197,11 +203,22 @@ class ReservationFulfillmentTest extends TestCase
         }
 
         // 5. Permits approved early check-in at 07:45 IST with idempotency deduplication
-        $result1 = $service->confirmCheckIn($approved->fresh(), 'owner', $owner->id, 'ID verified at 07:45.', 'checkin-key-1');
+        $result1 = DB::transaction(function () use ($service, $approved, $owner): array {
+            $result = $service->confirmCheckIn($approved->fresh(), 'owner', $owner->id, 'ID verified at 07:45.', 'checkin-key-1');
+            $this->assertDatabaseHas('notification_deliveries', [
+                'related_id' => $approved->id,
+                'notifiable_id' => $approved->user_id,
+                'template_code' => 'customer.reservation.checked_in.in_app',
+            ]);
+
+            return $result;
+        });
         $result2 = $service->confirmCheckIn($approved->fresh(), 'owner', $owner->id, 'Duplicate click', 'checkin-key-1');
 
         $this->assertFalse($result1['replayed']);
         $this->assertTrue($result2['replayed']);
+        $this->assertSame(1, NotificationDelivery::query()->where('related_id', $approved->id)
+            ->where('template_code', 'customer.reservation.checked_in.in_app')->count());
         $this->assertSame(ReservationFulfillmentStatus::CheckedIn, $result2['reservation']->fulfillment_status);
         $this->assertSame('ID verified at 07:45.', $result2['reservation']->check_in_notes);
         $this->assertSame(

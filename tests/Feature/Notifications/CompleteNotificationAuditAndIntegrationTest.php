@@ -195,7 +195,7 @@ class CompleteNotificationAuditAndIntegrationTest extends TestCase
         $events = $catalogue->all();
         $sampleVars = $this->completeSampleVariables();
 
-        $this->assertCount(62, $events);
+        $this->assertCount(63, $events);
         foreach ([
             'kyc.initiated',
             'kyc.completed',
@@ -203,6 +203,7 @@ class CompleteNotificationAuditAndIntegrationTest extends TestCase
             'kyc.manual_review_required',
             'kyc.revoked',
             'kyc.reverification_requested',
+            'reservation.early_check_in_approved',
             'reservation.checked_in',
             'reservation.checked_out',
             'reservation.no_show_reported',
@@ -386,7 +387,12 @@ class CompleteNotificationAuditAndIntegrationTest extends TestCase
 
     public function test_reservation_lifecycle_dispatches_payment_points_expiry_and_cancellation_notifications(): void
     {
-        Mail::fake();
+        $providerTransactionLevels = [];
+        Mail::shouldReceive('to')->andReturnUsing(function () use (&$providerTransactionLevels): never {
+            $providerTransactionLevels[] = DB::transactionLevel();
+
+            throw new RuntimeException('Synthetic SMTP rejection');
+        });
         Config::set('tijum.notifications.enabled', true);
         Config::set('tijum.notifications.channels.email.enabled', true);
         Config::set('tijum.notifications.channels.in_app.enabled', true);
@@ -447,6 +453,15 @@ class CompleteNotificationAuditAndIntegrationTest extends TestCase
             return $confirmed;
         });
         $this->assertSame(ReservationStatus::Confirmed, $confirmed->status);
+        $this->assertSame(PaymentStatus::Captured, $payment->refresh()->status);
+        $this->assertNotEmpty($providerTransactionLevels);
+        $this->assertSame([1], array_values(array_unique($providerTransactionLevels))); // RefreshDatabase's outer transaction.
+        $this->assertDatabaseHas('notification_deliveries', [
+            'template_code' => 'customer.payment.captured.email',
+            'notifiable_id' => $customer->id,
+            'related_reference' => $confirmed->booking_reference,
+            'error_code' => 'MAIL_TRANSPORT_ERROR',
+        ]);
 
         $this->assertDeliveryExists($customer, 'customer.reservation.confirmed.email', $confirmed->booking_reference);
         $this->assertDeliveryExists($customer, 'customer.payment.captured.email', $confirmed->booking_reference);

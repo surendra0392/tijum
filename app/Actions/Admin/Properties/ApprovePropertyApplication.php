@@ -23,7 +23,6 @@ use App\Services\Notifications\NotificationDispatcher;
 use App\Services\PropertyMediaProcessor;
 use App\Services\PropertyVerificationChecklist;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -289,6 +288,24 @@ class ApprovePropertyApplication
 
             $appId = $lockedApp->id;
 
+            $app = $lockedApp->loadMissing('property.owner');
+            if ($app->property?->owner !== null) {
+                $owner = $app->property->owner;
+                app(NotificationDispatcher::class)->dispatch(
+                    eventType: 'partner.property.approved',
+                    recipients: $owner,
+                    variables: [
+                        'owner_name' => $owner->name,
+                        'property_name' => $app->property->name,
+                        'approved_at' => ($app->approved_at ?? now())->setTimezone('Asia/Kolkata')->format('d M Y, H:i').' IST',
+                        'action_url' => route('owner.properties.show', $app->property_id),
+                    ],
+                    related: $app,
+                    relatedReference: $app->application_number,
+                    idempotencySeed: 'partner_property_approved_'.$app->id
+                );
+            }
+
             DB::afterCommit(function () use ($appId, $mediaIdsToUnpublish, $mediaIdsToPublish, $nextOperationalStatus): void {
                 foreach ($mediaIdsToUnpublish as $mediaId) {
                     $this->mediaProcessor->scheduleUnpublication((int) $mediaId);
@@ -305,25 +322,6 @@ class ApprovePropertyApplication
                     $owner = $app->property->owner;
                     $owner->notify(new PropertyApplicationApprovedNotification($app));
 
-                    try {
-                        app(NotificationDispatcher::class)->dispatch(
-                            eventType: 'partner.property.approved',
-                            recipients: $owner,
-                            variables: [
-                                'owner_name' => $owner->name,
-                                'property_name' => $app->property->name,
-                                'approved_at' => ($app->approved_at ?? now())->setTimezone('Asia/Kolkata')->format('d M Y, H:i').' IST',
-                                'action_url' => route('owner.properties.show', $app->property_id),
-                            ],
-                            related: $app,
-                            relatedReference: $app->application_number,
-                            idempotencySeed: 'partner_property_approved_'.$app->id
-                        );
-                    } catch (\Throwable $e) {
-                        Log::warning('Failed to dispatch partner.property.approved notification: '.$e->getMessage(), [
-                            'application_id' => $app->id,
-                        ]);
-                    }
                 }
             });
 

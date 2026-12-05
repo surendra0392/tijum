@@ -4,10 +4,14 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Notifications;
 
+use App\Actions\Notifications\RecoverInterruptedNotificationDeliveries;
 use App\Enums\NotificationChannel;
+use App\Enums\NotificationDeliveryStatus;
+use App\Jobs\SendNotificationDeliveryJob;
 use App\Models\NotificationDelivery;
 use App\Services\Notifications\NotificationDispatcher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\NotificationTestHelpers;
@@ -102,27 +106,64 @@ class NotificationDispatcherTest extends TestCase
         ]);
     }
 
-    public function test_transaction_safety_does_not_rollback_business_transaction_on_failure(): void
+    public function test_commit_keeps_notification_evidence_when_queue_dispatch_fails_and_recovery_requeues_it(): void
     {
         Config::set('tijum.notifications.enabled', true);
         $customer = $this->createCustomer();
 
-        // Simulate business transaction
+        $queueObservations = [];
+        Bus::shouldReceive('dispatch')->andReturnUsing(function (SendNotificationDeliveryJob $job) use (&$queueObservations): never {
+            $queueObservations[$job->delivery->id] = DB::transactionLevel();
+
+            throw new \RuntimeException('Queue unavailable after business commit');
+        });
+
         DB::transaction(function () use ($customer): void {
             $customer->update(['name' => 'Updated Name In Tx']);
 
-            // Dispatch notification inside transaction
             app(NotificationDispatcher::class)->dispatch(
                 eventType: 'reservation.submitted',
                 notifiable: $customer,
                 variables: ['reservation_code' => 'TIJ-TX-SAFE'],
                 idempotencyKey: 'tx_safe_key'
             );
+            $this->assertDatabaseHas('notification_deliveries', ['template_code' => 'customer.reservation.submitted.in_app']);
         });
 
         $this->assertSame('Updated Name In Tx', $customer->fresh()->name);
-        $this->assertDatabaseHas('notification_deliveries', [
-            'template_code' => 'customer.reservation.submitted.in_app',
-        ]);
+        $delivery = NotificationDelivery::query()->where('template_code', 'customer.reservation.submitted.in_app')->sole();
+        $this->assertSame(1, $queueObservations[$delivery->id] ?? null); // RefreshDatabase's outer transaction.
+        $this->assertSame(NotificationDeliveryStatus::Queued, $delivery->status);
+        $this->assertSame(0, $delivery->attempts);
+
+        Bus::fake();
+        $this->travel(6)->minutes();
+        $recovery = app(RecoverInterruptedNotificationDeliveries::class);
+        $this->assertGreaterThanOrEqual(1, $recovery->execute()['orphaned_redispatched']);
+        Bus::assertDispatchedTimes(SendNotificationDeliveryJob::class, NotificationDelivery::query()->where('status', NotificationDeliveryStatus::Queued)->count());
+        Bus::assertDispatched(SendNotificationDeliveryJob::class, fn (SendNotificationDeliveryJob $job): bool => $job->delivery->id === $delivery->id);
+        $this->assertSame(0, $recovery->execute()['orphaned_redispatched']);
+    }
+
+    public function test_business_rollback_discards_deliveries_and_pending_queue_callbacks(): void
+    {
+        Config::set('tijum.notifications.enabled', true);
+        Bus::fake();
+        $customer = $this->createCustomer();
+        $originalName = $customer->name;
+
+        DB::beginTransaction();
+        try {
+            $customer->update(['name' => 'Pending Change']);
+            app(NotificationDispatcher::class)->dispatch('reservation.submitted', $customer, idempotencySeed: 'rolled-back-event');
+            $this->assertDatabaseHas('notification_deliveries', ['notifiable_id' => $customer->id]);
+            Bus::assertNothingDispatched();
+        } finally {
+            DB::rollBack();
+        }
+
+        $this->assertSame($originalName, $customer->refresh()->name);
+        $this->assertDatabaseMissing('notification_deliveries', ['notifiable_id' => $customer->id]);
+        Bus::assertNothingDispatched();
     }
 }

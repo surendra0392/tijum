@@ -13,7 +13,6 @@ use App\Models\CustomerProtectionCase;
 use App\Services\Notifications\NotificationDispatcher;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -40,11 +39,10 @@ class UpdateCaseStatus
             ]);
         }
 
-        $previousStatus = $case->status;
-        $previousPriority = $case->priority;
-
-        $updated = DB::transaction(function () use ($case, $admin, $attributes): CustomerProtectionCase {
+        return DB::transaction(function () use ($case, $admin, $attributes): CustomerProtectionCase {
             $locked = CustomerProtectionCase::query()->whereKey($case->id)->lockForUpdate()->firstOrFail();
+            $previousStatus = $locked->status;
+            $previousPriority = $locked->priority;
             $now = CarbonImmutable::now();
 
             $updates = [];
@@ -120,10 +118,7 @@ class UpdateCaseStatus
 
             $locked->forceFill($updates)->save();
 
-            return $locked->fresh() ?? $locked;
-        }, 3);
-
-        try {
+            $updated = $locked->fresh() ?? $locked;
             $updated->loadMissing(['user', 'property', 'reservation']);
             $dispatcher = app(NotificationDispatcher::class);
             $propertyName = $updated->reservation->snapshot_property_name
@@ -193,12 +188,8 @@ class UpdateCaseStatus
                     idempotencySeed: 'grievance_status_'.$updated->id.'_'.$updated->status->value.'_'.$updated->updated_at->timestamp
                 );
             }
-        } catch (\Throwable $e) {
-            Log::warning('Failed to dispatch grievance status notification: '.$e->getMessage(), [
-                'case_id' => $updated->id,
-            ]);
-        }
 
-        return $updated;
+            return $updated;
+        }, 3);
     }
 }

@@ -229,46 +229,104 @@ class ReservationLifecycle
         int $pointsHeldAmount,
         int $pointsDiscountAmount,
     ): void {
-        try {
-            $confirmed = Reservation::query()->with(['user', 'property.owner', 'roomType', 'payments'])->find($savedId);
-            if ($confirmed === null || $confirmed->user === null || $confirmed->property === null) {
-                return;
-            }
+        $confirmed = Reservation::query()->with(['user', 'property.owner', 'roomType', 'payments'])->find($savedId);
+        if ($confirmed === null || $confirmed->user === null || $confirmed->property === null) {
+            return;
+        }
 
-            $dispatcher = app(NotificationDispatcher::class);
-            $timezone = $this->timing->timezone();
-            $roomTypeName = $confirmed->snapshot_room_type_name ?: $confirmed->roomType->name;
-            $amountFormatted = '₹'.number_format($confirmed->total_amount_minor / 100, 2);
-            $checkInDateFormatted = $confirmed->check_in_date->format('d M Y');
-            $checkoutDateFormatted = $confirmed->checkout_date->format('d M Y');
-            $checkInTime = $this->timing->getStandardCheckInTime().' IST';
-            $checkoutTime = $this->timing->getStandardCheckOutTime().' IST';
-            $capturedPayment = $paymentId !== null
-                ? (ReservationPayment::query()->find($paymentId)
-                    ?? $confirmed->payments->where('status', PaymentStatus::Captured)->sortByDesc('id')->first())
-                : null;
-            $paymentReference = $capturedPayment !== null
-                ? ($capturedPayment->gateway_payment_id ?: $capturedPayment->gateway_order_id)
-                : 'PAY-'.$confirmed->booking_reference;
-            $paymentMethod = Str::headline((string) data_get($capturedPayment?->metadata, 'method', 'Razorpay'));
-            $capturedAtFormatted = ($capturedPayment !== null && $capturedPayment->captured_at !== null ? $capturedPayment->captured_at : ($confirmed->confirmed_at ?? now()))
-                ->setTimezone($timezone)
-                ->format('d M Y, H:i T');
+        $dispatcher = app(NotificationDispatcher::class);
+        $timezone = $this->timing->timezone();
+        $roomTypeName = $confirmed->snapshot_room_type_name ?: $confirmed->roomType->name;
+        $amountFormatted = '₹'.number_format($confirmed->total_amount_minor / 100, 2);
+        $checkInDateFormatted = $confirmed->check_in_date->format('d M Y');
+        $checkoutDateFormatted = $confirmed->checkout_date->format('d M Y');
+        $checkInTime = $this->timing->getStandardCheckInTime().' IST';
+        $checkoutTime = $this->timing->getStandardCheckOutTime().' IST';
+        $capturedPayment = $paymentId !== null
+            ? (ReservationPayment::query()->find($paymentId)
+                ?? $confirmed->payments->where('status', PaymentStatus::Captured)->sortByDesc('id')->first())
+            : null;
+        $paymentReference = $capturedPayment !== null
+            ? ($capturedPayment->gateway_payment_id ?: $capturedPayment->gateway_order_id)
+            : 'PAY-'.$confirmed->booking_reference;
+        $paymentMethod = Str::headline((string) data_get($capturedPayment?->metadata, 'method', 'Razorpay'));
+        $capturedAtFormatted = ($capturedPayment !== null && $capturedPayment->captured_at !== null ? $capturedPayment->captured_at : ($confirmed->confirmed_at ?? now()))
+            ->setTimezone($timezone)
+            ->format('d M Y, H:i T');
 
+        $dispatcher->dispatch(
+            eventType: 'reservation.confirmed',
+            recipients: $confirmed->user,
+            variables: [
+                'customer_name' => $confirmed->user->name,
+                'booking_reference' => $confirmed->booking_reference,
+                'property_name' => $confirmed->property->name,
+                'room_type' => $roomTypeName,
+                'check_in_date' => $checkInDateFormatted,
+                'checkout_date' => $checkoutDateFormatted,
+                'check_in_time' => $checkInTime,
+                'checkout_time' => $checkoutTime,
+                'amount' => $amountFormatted,
+                'action_url' => route('reservations.show', $confirmed),
+            ],
+            related: $confirmed,
+            relatedReference: $confirmed->booking_reference
+        );
+
+        if ($capturedPayment !== null) {
             $dispatcher->dispatch(
-                eventType: 'reservation.confirmed',
+                eventType: 'payment.captured',
                 recipients: $confirmed->user,
                 variables: [
                     'customer_name' => $confirmed->user->name,
                     'booking_reference' => $confirmed->booking_reference,
                     'property_name' => $confirmed->property->name,
+                    'amount' => $amountFormatted,
+                    'payment_reference' => $paymentReference,
+                    'payment_method' => $paymentMethod,
+                    'captured_at' => $capturedAtFormatted,
+                    'action_url' => route('reservations.show', $confirmed),
+                ],
+                related: $confirmed,
+                relatedReference: $confirmed->booking_reference,
+                idempotencySeed: 'payment_captured_'.$confirmed->id.'_'.$capturedPayment->id
+            );
+        }
+
+        if ($pointsCommitted && $pointsHeldAmount > 0) {
+            $wallet = app(LoyaltyPointsService::class)->getOrCreateWallet($confirmed->user);
+            $dispatcher->dispatch(
+                eventType: 'rewards.points_redeemed',
+                recipients: $confirmed->user,
+                variables: [
+                    'customer_name' => $confirmed->user->name,
+                    'booking_reference' => $confirmed->booking_reference,
+                    'property_name' => $confirmed->property->name,
+                    'points_redeemed' => number_format($pointsHeldAmount),
+                    'points_balance' => number_format($wallet->available_points),
+                    'monetary_value' => '₹'.number_format($pointsDiscountAmount / 100, 2),
+                    'action_url' => url('/rewards'),
+                ],
+                related: $confirmed,
+                relatedReference: $confirmed->booking_reference,
+                idempotencySeed: 'points_redeemed_'.$confirmed->id
+            );
+        }
+
+        if ($confirmed->property->owner !== null) {
+            $dispatcher->dispatch(
+                eventType: 'partner.reservation_confirmed',
+                recipients: $confirmed->property->owner,
+                variables: [
+                    'owner_name' => $confirmed->property->owner->name,
+                    'booking_reference' => $confirmed->booking_reference,
+                    'property_name' => $confirmed->property->name,
                     'room_type' => $roomTypeName,
                     'check_in_date' => $checkInDateFormatted,
                     'checkout_date' => $checkoutDateFormatted,
-                    'check_in_time' => $checkInTime,
-                    'checkout_time' => $checkoutTime,
+                    'guest_count' => (string) $confirmed->guest_count,
                     'amount' => $amountFormatted,
-                    'action_url' => route('reservations.show', $confirmed),
+                    'action_url' => route('owner.reservations.show', $confirmed),
                 ],
                 related: $confirmed,
                 relatedReference: $confirmed->booking_reference
@@ -276,87 +334,22 @@ class ReservationLifecycle
 
             if ($capturedPayment !== null) {
                 $dispatcher->dispatch(
-                    eventType: 'payment.captured',
-                    recipients: $confirmed->user,
-                    variables: [
-                        'customer_name' => $confirmed->user->name,
-                        'booking_reference' => $confirmed->booking_reference,
-                        'property_name' => $confirmed->property->name,
-                        'amount' => $amountFormatted,
-                        'payment_reference' => $paymentReference,
-                        'payment_method' => $paymentMethod,
-                        'captured_at' => $capturedAtFormatted,
-                        'action_url' => route('reservations.show', $confirmed),
-                    ],
-                    related: $confirmed,
-                    relatedReference: $confirmed->booking_reference,
-                    idempotencySeed: 'payment_captured_'.$confirmed->id.'_'.$capturedPayment->id
-                );
-            }
-
-            if ($pointsCommitted && $pointsHeldAmount > 0) {
-                $wallet = app(LoyaltyPointsService::class)->getOrCreateWallet($confirmed->user);
-                $dispatcher->dispatch(
-                    eventType: 'rewards.points_redeemed',
-                    recipients: $confirmed->user,
-                    variables: [
-                        'customer_name' => $confirmed->user->name,
-                        'booking_reference' => $confirmed->booking_reference,
-                        'property_name' => $confirmed->property->name,
-                        'points_redeemed' => number_format($pointsHeldAmount),
-                        'points_balance' => number_format($wallet->available_points),
-                        'monetary_value' => '₹'.number_format($pointsDiscountAmount / 100, 2),
-                        'action_url' => url('/rewards'),
-                    ],
-                    related: $confirmed,
-                    relatedReference: $confirmed->booking_reference,
-                    idempotencySeed: 'points_redeemed_'.$confirmed->id
-                );
-            }
-
-            if ($confirmed->property->owner !== null) {
-                $dispatcher->dispatch(
-                    eventType: 'partner.reservation_confirmed',
+                    eventType: 'partner.payment_confirmed',
                     recipients: $confirmed->property->owner,
                     variables: [
                         'owner_name' => $confirmed->property->owner->name,
                         'booking_reference' => $confirmed->booking_reference,
                         'property_name' => $confirmed->property->name,
-                        'room_type' => $roomTypeName,
-                        'check_in_date' => $checkInDateFormatted,
-                        'checkout_date' => $checkoutDateFormatted,
-                        'guest_count' => (string) $confirmed->guest_count,
                         'amount' => $amountFormatted,
+                        'payment_reference' => $paymentReference,
+                        'captured_at' => $capturedAtFormatted,
                         'action_url' => route('owner.reservations.show', $confirmed),
                     ],
                     related: $confirmed,
-                    relatedReference: $confirmed->booking_reference
+                    relatedReference: $confirmed->booking_reference,
+                    idempotencySeed: 'partner_payment_confirmed_'.$confirmed->id
                 );
-
-                if ($capturedPayment !== null) {
-                    $dispatcher->dispatch(
-                        eventType: 'partner.payment_confirmed',
-                        recipients: $confirmed->property->owner,
-                        variables: [
-                            'owner_name' => $confirmed->property->owner->name,
-                            'booking_reference' => $confirmed->booking_reference,
-                            'property_name' => $confirmed->property->name,
-                            'amount' => $amountFormatted,
-                            'payment_reference' => $paymentReference,
-                            'captured_at' => $capturedAtFormatted,
-                            'action_url' => route('owner.reservations.show', $confirmed),
-                        ],
-                        related: $confirmed,
-                        relatedReference: $confirmed->booking_reference,
-                        idempotencySeed: 'partner_payment_confirmed_'.$confirmed->id
-                    );
-                }
             }
-        } catch (\Throwable $e) {
-            Log::warning('Reservation confirmation notification dispatch failed: '.$e->getMessage(), [
-                'exception' => $e,
-                'reservation_id' => $savedId,
-            ]);
         }
     }
 
@@ -364,26 +357,20 @@ class ReservationLifecycle
     {
         $reservation->forceFill(['requires_refund_review' => true])->save();
 
-        DB::afterCommit(function () use ($reservation, $payment, $reason): void {
-            try {
-                app(NotificationDispatcher::class)->dispatchToAdmins(
-                    eventType: 'admin.payment_exception',
-                    variables: [
-                        'booking_reference' => $reservation->booking_reference,
-                        'payment_reference' => $payment->gateway_payment_id ?? $payment->gateway_order_id,
-                        'exception_type' => 'Captured Payment Requires Review',
-                        'error_description' => $reason.' Manual refund review required.',
-                        'created_at' => now()->setTimezone($this->timing->timezone())->format('d M Y, H:i T'),
-                        'action_url' => route('admin.reservations.show', $reservation),
-                    ],
-                    related: $reservation,
-                    relatedReference: $reservation->booking_reference,
-                    idempotencySeed: 'late_payment_exception_'.$reservation->id.'_'.$payment->id,
-                );
-            } catch (\Throwable $e) {
-                Log::warning('Failed to dispatch admin.payment_exception.', ['reservation_id' => $reservation->id, 'exception' => $e]);
-            }
-        });
+        app(NotificationDispatcher::class)->dispatchToAdmins(
+            eventType: 'admin.payment_exception',
+            variables: [
+                'booking_reference' => $reservation->booking_reference,
+                'payment_reference' => $payment->gateway_payment_id ?? $payment->gateway_order_id,
+                'exception_type' => 'Captured Payment Requires Review',
+                'error_description' => $reason.' Manual refund review required.',
+                'created_at' => now()->setTimezone($this->timing->timezone())->format('d M Y, H:i T'),
+                'action_url' => route('admin.reservations.show', $reservation),
+            ],
+            related: $reservation,
+            relatedReference: $reservation->booking_reference,
+            idempotencySeed: 'late_payment_exception_'.$reservation->id.'_'.$payment->id,
+        );
 
         return $reservation;
     }
@@ -434,31 +421,23 @@ class ReservationLifecycle
                 return $saved;
             }
 
-            DB::afterCommit(function () use ($saved): void {
-                try {
-                    $fresh = $saved->fresh(['user', 'property']);
-                    if ($fresh !== null && $fresh->user !== null && $fresh->property !== null) {
-                        app(NotificationDispatcher::class)->dispatch(
-                            eventType: 'reservation.payment_expired',
-                            recipients: $fresh->user,
-                            variables: [
-                                'customer_name' => $fresh->user->name,
-                                'booking_reference' => $fresh->booking_reference,
-                                'property_name' => $fresh->property->name,
-                                'expired_at' => ($fresh->expired_at ?? now())->setTimezone($this->timing->timezone())->format('d M Y, H:i T'),
-                                'action_url' => route('reservations.show', $fresh),
-                            ],
-                            related: $fresh,
-                            relatedReference: $fresh->booking_reference,
-                            idempotencySeed: 'payment_expired_'.$fresh->id
-                        );
-                    }
-                } catch (\Throwable $e) {
-                    Log::warning('Reservation expiry notification dispatch failed: '.$e->getMessage(), [
-                        'reservation_id' => $saved->id,
-                    ]);
-                }
-            });
+            $fresh = $saved->fresh(['user', 'property']);
+            if ($fresh !== null && $fresh->user !== null && $fresh->property !== null) {
+                app(NotificationDispatcher::class)->dispatch(
+                    eventType: 'reservation.payment_expired',
+                    recipients: $fresh->user,
+                    variables: [
+                        'customer_name' => $fresh->user->name,
+                        'booking_reference' => $fresh->booking_reference,
+                        'property_name' => $fresh->property->name,
+                        'expired_at' => ($fresh->expired_at ?? now())->setTimezone($this->timing->timezone())->format('d M Y, H:i T'),
+                        'action_url' => route('reservations.show', $fresh),
+                    ],
+                    related: $fresh,
+                    relatedReference: $fresh->booking_reference,
+                    idempotencySeed: 'payment_expired_'.$fresh->id
+                );
+            }
 
             return $saved;
         }, 3);
@@ -615,62 +594,54 @@ class ReservationLifecycle
 
             $saved = $locked->fresh() ?? $locked;
 
-            DB::afterCommit(function () use ($saved, $previousStatus, $hasCapturedPayment): void {
-                try {
-                    $fresh = $saved->fresh(['user', 'property.owner', 'payments', 'refunds']);
-                    if ($fresh !== null && $fresh->user !== null && $fresh->property !== null) {
-                        $dispatcher = app(NotificationDispatcher::class);
-                        $cancelledAt = ($fresh->cancelled_at ?? now())->setTimezone($this->timing->timezone())->format('d M Y, H:i T');
-                        $cancellationReason = filled($fresh->cancellation_reason) ? (string) $fresh->cancellation_reason : 'Cancelled upon request';
-                        $latestRefund = $fresh->refunds->sortByDesc('id')->first();
-                        $refundStatus = match (true) {
-                            $latestRefund !== null => Str::headline($latestRefund->status->value),
-                            $hasCapturedPayment => 'Eligible for refund review',
-                            default => 'No payment captured',
-                        };
+            $fresh = $saved->fresh(['user', 'property.owner', 'payments', 'refunds']);
+            if ($fresh !== null && $fresh->user !== null && $fresh->property !== null) {
+                $dispatcher = app(NotificationDispatcher::class);
+                $cancelledAt = ($fresh->cancelled_at ?? now())->setTimezone($this->timing->timezone())->format('d M Y, H:i T');
+                $cancellationReason = filled($fresh->cancellation_reason) ? (string) $fresh->cancellation_reason : 'Cancelled upon request';
+                $latestRefund = $fresh->refunds->sortByDesc('id')->first();
+                $refundStatus = match (true) {
+                    $latestRefund !== null => Str::headline($latestRefund->status->value),
+                    $hasCapturedPayment => 'Eligible for refund review',
+                    default => 'No payment captured',
+                };
 
-                        $dispatcher->dispatch(
-                            eventType: 'reservation.cancelled',
-                            recipients: $fresh->user,
-                            variables: [
-                                'customer_name' => $fresh->user->name,
-                                'booking_reference' => $fresh->booking_reference,
-                                'property_name' => $fresh->property->name,
-                                'cancellation_reason' => $cancellationReason,
-                                'cancelled_at' => $cancelledAt,
-                                'refund_status' => $refundStatus,
-                                'action_url' => route('reservations.show', $fresh),
-                            ],
-                            related: $fresh,
-                            relatedReference: $fresh->booking_reference,
-                            idempotencySeed: 'reservation_cancelled_'.$fresh->id
-                        );
+                $dispatcher->dispatch(
+                    eventType: 'reservation.cancelled',
+                    recipients: $fresh->user,
+                    variables: [
+                        'customer_name' => $fresh->user->name,
+                        'booking_reference' => $fresh->booking_reference,
+                        'property_name' => $fresh->property->name,
+                        'cancellation_reason' => $cancellationReason,
+                        'cancelled_at' => $cancelledAt,
+                        'refund_status' => $refundStatus,
+                        'action_url' => route('reservations.show', $fresh),
+                    ],
+                    related: $fresh,
+                    relatedReference: $fresh->booking_reference,
+                    idempotencySeed: 'reservation_cancelled_'.$fresh->id
+                );
 
-                        if ($fresh->property->owner !== null && ($previousStatus === ReservationStatus::Confirmed || $hasCapturedPayment)) {
-                            $dispatcher->dispatch(
-                                eventType: 'partner.reservation_cancelled',
-                                recipients: $fresh->property->owner,
-                                variables: [
-                                    'owner_name' => $fresh->property->owner->name,
-                                    'booking_reference' => $fresh->booking_reference,
-                                    'property_name' => $fresh->property->name,
-                                    'cancelled_at' => $cancelledAt,
-                                    'cancellation_reason' => $cancellationReason,
-                                    'inventory_release_status' => 'Room inventory released',
-                                    'action_url' => route('owner.reservations.show', $fresh),
-                                ],
-                                related: $fresh,
-                                relatedReference: $fresh->booking_reference,
-                                idempotencySeed: 'partner_reservation_cancelled_'.$fresh->id
-                            );
-                        }
-                    }
-                } catch (\Throwable $e) {
-                    Log::warning('Reservation cancellation notification dispatch failed: '.$e->getMessage(), [
-                        'reservation_id' => $saved->id,
-                    ]);
+                if ($fresh->property->owner !== null && ($previousStatus === ReservationStatus::Confirmed || $hasCapturedPayment)) {
+                    $dispatcher->dispatch(
+                        eventType: 'partner.reservation_cancelled',
+                        recipients: $fresh->property->owner,
+                        variables: [
+                            'owner_name' => $fresh->property->owner->name,
+                            'booking_reference' => $fresh->booking_reference,
+                            'property_name' => $fresh->property->name,
+                            'cancelled_at' => $cancelledAt,
+                            'cancellation_reason' => $cancellationReason,
+                            'inventory_release_status' => 'Room inventory released',
+                            'action_url' => route('owner.reservations.show', $fresh),
+                        ],
+                        related: $fresh,
+                        relatedReference: $fresh->booking_reference,
+                        idempotencySeed: 'partner_reservation_cancelled_'.$fresh->id
+                    );
                 }
-            });
+            }
 
             return $saved;
         }, 3);

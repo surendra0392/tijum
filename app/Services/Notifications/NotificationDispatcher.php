@@ -7,11 +7,11 @@ namespace App\Services\Notifications;
 use App\Enums\AdminRole;
 use App\Enums\NotificationChannel;
 use App\Enums\NotificationDeliveryStatus;
-use App\Jobs\SendNotificationDeliveryJob;
 use App\Models\Admin;
 use App\Models\NotificationDelivery;
 use App\Services\Notifications\Templates\NotificationTemplateRegistry;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
@@ -113,14 +113,17 @@ class NotificationDispatcher
 
                     // Only dispatch the job for newly created (not pre-existing) eligible deliveries.
                     if ($isEligible && $delivery->wasRecentlyCreated) {
-                        SendNotificationDeliveryJob::dispatch($delivery)->afterCommit();
+                        $delivery->enqueueAfterCommit();
                     }
                 }
             }
 
             return $deliveries;
         } catch (Throwable $e) {
-            // Absolute transaction safety: notification failures NEVER roll back business transactions
+            if (DB::transactionLevel() > 0) {
+                throw $e;
+            }
+
             Log::error('NotificationDispatcher dispatch failed: '.$e->getMessage(), [
                 'event' => $eventType,
                 'exception' => $e,
