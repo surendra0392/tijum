@@ -9,7 +9,7 @@
 ### Web Customer Endpoints (`routes/web.php`, auth + verified customer guard)
 | HTTP | URI | Route Name | Action |
 | --- | --- | --- | --- |
-| `GET` | `/reservations/{reservation}/extensions/options` | `reservations.extensions.options` | `StayExtensionController@options` |
+| `GET` | `/reservations/{reservation}/extensions/options` | `reservations.extensions.options` (`throttle:60,1`) | `StayExtensionController@options` |
 | `POST` | `/reservations/{reservation}/extensions` | `reservations.extensions.store` | `StayExtensionController@store` |
 | `POST` | `/reservations/{reservation}/extensions/{extension}/pay` | `reservations.extensions.pay` | `StayExtensionController@initiatePayment` |
 | `POST` | `/reservations/{reservation}/extensions/{extension}/verify-payment` | `reservations.extensions.verifyPayment` | `StayExtensionController@verifyPayment` |
@@ -50,16 +50,16 @@ Both Web Inertia props (`ReservationData`) and API v1 payloads (`ReservationReso
   - `resources/js/pages/reservations/show.tsx` & `reservation-detail-grid.tsx`: Shows `Extended (+Nd)` badges, original vs. effective checkout, combined paid amount, and confirmed extension history.
   - `resources/js/pages/reservations/receipt.tsx`: Displays base stay charges, itemized confirmed stay extensions, and combined total paid.
 - **Partner UI (Strict Read-Only Continuity):**
-  - `resources/js/pages/owner/reservations/show.tsx` & `owner/front-desk/index.tsx`: Shows original vs. effective checkout (`Orig. ...`), `Extended (+Nd)` badges, and read-only `Instant Stay Extensions` section explicitly noting no partner approval is required (`0` approve/reject extension controls).
+  - `resources/js/pages/owner/reservations/index.tsx`, `show.tsx`, and `owner/front-desk/index.tsx`: Shows original vs. effective checkout (`Orig. ...`), `Extended (+Nd)` badges, combined reservation total (`base + confirmed extensions`), effective stay duration (`N days (+Kd ext.)`) across list rows/cards/quick-view modals, and read-only `Instant Stay Extensions` section explicitly noting no partner approval is required (`0` approve/reject extension controls).
 - **Admin UI:**
-  - `resources/js/pages/admin/reservations/show.tsx`: Renders `Stay Extensions & Reconciliation Audit` highlighting `Requires Reconciliation` / `Payment Under Review` rows and reconciliation reason.
-  - `resources/js/pages/admin/payments/show.tsx`: Renders `Stay Extension` / `Initial Booking` purpose badge in `PageHeader` alongside Gateway Transaction Audit `Payment Purpose` + `Extension Reference` rows and Linked Reservation metadata.
+  - `resources/js/pages/admin/reservations/index.tsx` & `show.tsx`: Renders `StatusBadge` `'success'`/`'danger'` semantics cleanly, `Stay Extensions & Reconciliation Audit` highlighting `Requires Reconciliation` / `Payment Under Review` rows, Financial/Refund Review alert banner, and combined reservation revenue across index/detail views.
+  - `resources/js/pages/admin/payments/index.tsx` & `show.tsx`: Renders `Stay Extension` / `Initial Booking` purpose badges, amber `Reconcile` badge + `Extension Payment Under Reconciliation Review` banner with extension reference/reason, and auto-linked refund workflow.
 
 ---
 
 ## 4. Mobile App Parity (`apps/mobile/`)
 
 - **Types & API Client:** `apps/mobile/src/api/types.ts`, `apps/mobile/src/api/customer.ts`, `apps/mobile/src/utils/reservationState.ts` (`shouldDisableCustomerExtension`, Ist formatting, package state).
-- **Customer Booking Detail (`apps/mobile/app/(customer)/bookings/[reference].tsx`):** Extend Stay CTA, live packages modal with unavailable feedback, duplicate-tap lock during order initiation, Razorpay native SDK checkout + verify, `AppState` foreground resume polling (`paymentStatus`), pending hold resume/cancel, and confirmed extension timeline.
+- **Customer Booking Detail & List (`apps/mobile/app/(customer)/bookings/[reference].tsx`, `index.tsx`):** Extend Stay CTA, live packages modal with unavailable feedback, in-flight duplicate-tap/cancel locks (`useRef`), Razorpay native SDK checkout + verify, `AppState` foreground resume polling (`paymentStatus`), pending hold resume/cancel, confirmed extension timeline, and combined stay totals/effective duration on customer booking list cards.
 - **Partner Reservation Detail & List (`apps/mobile/app/(partner)/reservations/[reference].tsx`, `index.tsx`):** Shows extended status pill, original vs. effective checkout dates, and read-only extension breakdown with zero approval buttons.
 - **Automated Parity Tests:** `apps/mobile/__tests__/cg08StayExtensionParity.test.ts` verified alongside full suite (`230/230` tests across `88` suites).
