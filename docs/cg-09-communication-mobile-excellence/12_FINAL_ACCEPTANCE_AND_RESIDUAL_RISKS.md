@@ -1,11 +1,10 @@
 # CG-09 — Final Acceptance & Residual Risks
 
 ## 1. Acceptance Summary
-All confirmed CG-09 notification delivery reliability, device token lifecycle, push privacy, deep-linking, Customer & Partner mobile workflow parity, security hardening, and dependency remediation gaps have been resolved, verified across automated SQLite + MySQL 8 concurrency + Mobile test suites + Interactive Browser QA, and documented under `docs/cg-09-communication-mobile-excellence/`.
+All confirmed CG-09 notification durability, transactional delivery outbox persistence, lease recovery, device token lifecycle, push privacy, deep-linking, Customer & Partner mobile workflow parity, security hardening, and dependency remediation gaps have been resolved, verified across detached clean-checkout SQLite (`1,016/1,065`, `49` MySQL-only skipped) + real MySQL 8 concurrency (`49/49`) + Mobile (`236/236`) + Interactive Browser QA, and documented under `docs/cg-09-communication-mobile-excellence/`.
 
 ## 2. Guardrails & Boundaries Preserved
-- **Single-Main-Branch Policy:** All local work stays strictly on `main`.
-- **No Unauthorized Deployment / Push:** Not pushed to `origin/main` and not deployed to staging/production pending project owner authorization.
+- **Single-Main-Branch Policy:** All commits stay strictly on `main`; ready for authorized fast-forward push to `origin/main` and remote GitHub Actions CI verification without deploying to staging/production.
 - **No Unrequested Scope:** Zero chat/messaging/WhatsApp calling/enquiries added; zero partner booking approval gates; CG-02, CG-05, CG-06, CG-10 untouched.
 - **Customer Digital KYC (CG-01):** Remains strictly disabled (`CUSTOMER_KYC_ENABLED=false`, `CUSTOMER_KYC_REQUIRED_FOR_BOOKING=false`, `CUSTOMER_KYC_PROVIDER=disabled`, `CUSTOMER_KYC_TEST_MODE=false`).
 
