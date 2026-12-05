@@ -11,6 +11,7 @@ use App\Actions\Payments\VerifyCheckoutPayment;
 use App\Actions\Reservations\CreateReservation;
 use App\Actions\Reservations\ReservationLifecycle;
 use App\Contracts\PaymentGateway;
+use App\Enums\NotificationDeliveryStatus;
 use App\Enums\PaymentStatus;
 use App\Enums\PropertyRoomStatus;
 use App\Enums\PropertyRoomTypeMode;
@@ -23,8 +24,10 @@ use App\Services\Notifications\NotificationDispatcher;
 use App\Services\ReservationAvailabilityService;
 use App\Services\ReservationData;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Validation\ValidationException;
 use Mockery;
 use Tests\Support\ReservationTestHelpers;
@@ -199,28 +202,50 @@ class AutomaticBookingConfirmationTest extends TestCase
 
     public function test_a4_notification_failure_resilience(): void
     {
+        Config::set('tijum.notifications.enabled', true);
+        Config::set('tijum.notifications.channels.in_app.enabled', true);
+        Config::set('tijum.notifications.channels.email.enabled', true);
+
         $owner = $this->createActiveOwner();
         $property = $this->createBookableProperty($owner);
         $roomType = $this->createBookableRoomType($property);
         $this->createActiveRoom($property, $roomType);
         $user = $this->createCustomerUser();
 
-        // Notification dispatcher throws an unexpected network error
-        $brokenDispatcher = Mockery::mock(NotificationDispatcher::class);
-        $brokenDispatcher->shouldReceive('dispatch')
-            ->andThrow(new \RuntimeException('Notification service unavailable'));
-        $this->app->instance(NotificationDispatcher::class, $brokenDispatcher);
+        $originalBus = Bus::getFacadeRoot();
+
+        // Downstream queue submission fails right after booking commit: booking still commits and records stay queued.
+        Bus::shouldReceive('dispatch')->andThrow(new \RuntimeException('Notification service unavailable'));
 
         $payload = $this->validReservationPayload($property, $roomType);
         $reservation = app(CreateReservation::class)->execute($user, $payload);
         $this->assertSame(ReservationStatus::AwaitingPayment, $reservation->status);
+        $this->assertDatabaseHas('notification_deliveries', [
+            'related_reference' => $reservation->booking_reference,
+            'template_code' => 'customer.reservation.submitted.in_app',
+            'status' => NotificationDeliveryStatus::Queued->value,
+        ]);
+
+        // Restore real Bus dispatcher and simulate downstream Mail transport outage during sync dispatch.
+        Bus::swap($originalBus);
+        Mail::shouldReceive('to')->andThrow(new \RuntimeException('Notification service unavailable'));
 
         $this->setupMockGateway($reservation->total_amount_minor, 'order_a4', 'pay_a4');
         app(InitiatePaymentOrder::class)->execute($reservation, $user);
 
-        // Payment verification must succeed even if downstream notifications throw
+        // Payment verification must succeed even if downstream notification transport throws
         $confirmed = app(VerifyCheckoutPayment::class)->execute($reservation, $user, 'order_a4', 'pay_a4', 'sig_a4');
         $this->assertSame(ReservationStatus::Confirmed, $confirmed->status);
+        $this->assertDatabaseHas('notification_deliveries', [
+            'related_reference' => $confirmed->booking_reference,
+            'template_code' => 'customer.reservation.confirmed.in_app',
+            'status' => NotificationDeliveryStatus::Delivered->value,
+        ]);
+        $this->assertDatabaseHas('notification_deliveries', [
+            'related_reference' => $confirmed->booking_reference,
+            'template_code' => 'customer.reservation.confirmed.email',
+            'error_code' => 'MAIL_TRANSPORT_ERROR',
+        ]);
     }
 
     // ==========================================
