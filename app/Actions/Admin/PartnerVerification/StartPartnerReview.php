@@ -12,6 +12,7 @@ use App\Models\OwnerVerificationApplication;
 use App\Models\OwnerVerificationEvent;
 use App\Notifications\Owner\PartnerApplicationUnderReviewNotification;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 
 class StartPartnerReview
@@ -56,7 +57,14 @@ class StartPartnerReview
             DB::afterCommit(static function () use ($applicationId): void {
                 $committedApp = OwnerVerificationApplication::query()->with('owner')->find($applicationId);
                 if ($committedApp instanceof OwnerVerificationApplication && $committedApp->owner instanceof Owner) {
-                    $committedApp->owner->notify(new PartnerApplicationUnderReviewNotification($committedApp));
+                    try {
+                        $committedApp->owner->notify(new PartnerApplicationUnderReviewNotification($committedApp));
+                    } catch (\Throwable $exception) {
+                        Log::warning('Legacy partner review notification dispatch failed.', [
+                            'application_id' => $applicationId,
+                            'exception' => $exception->getMessage(),
+                        ]);
+                    }
                 }
             });
 

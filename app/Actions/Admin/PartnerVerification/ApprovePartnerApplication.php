@@ -16,6 +16,7 @@ use App\Models\OwnerVerificationEvent;
 use App\Notifications\Owner\PartnerApplicationApprovedNotification;
 use App\Services\PartnerVerificationChecklist;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 
 class ApprovePartnerApplication
@@ -120,7 +121,14 @@ class ApprovePartnerApplication
             DB::afterCommit(static function () use ($applicationId): void {
                 $committedApp = OwnerVerificationApplication::query()->with('owner')->find($applicationId);
                 if ($committedApp instanceof OwnerVerificationApplication && $committedApp->owner instanceof Owner) {
-                    $committedApp->owner->notify(new PartnerApplicationApprovedNotification($committedApp));
+                    try {
+                        $committedApp->owner->notify(new PartnerApplicationApprovedNotification($committedApp));
+                    } catch (\Throwable $exception) {
+                        Log::warning('Legacy partner approval notification dispatch failed.', [
+                            'application_id' => $applicationId,
+                            'exception' => $exception->getMessage(),
+                        ]);
+                    }
                 }
             });
 
