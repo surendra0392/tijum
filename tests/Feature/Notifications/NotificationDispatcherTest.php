@@ -5,15 +5,24 @@ declare(strict_types=1);
 namespace Tests\Feature\Notifications;
 
 use App\Actions\Notifications\RecoverInterruptedNotificationDeliveries;
+use App\Actions\Reservations\ReservationLifecycle;
 use App\Enums\NotificationChannel;
 use App\Enums\NotificationDeliveryStatus;
+use App\Enums\PaymentStatus;
+use App\Enums\ReservationFulfillmentStatus;
+use App\Enums\ReservationStatus;
 use App\Jobs\SendNotificationDeliveryJob;
 use App\Models\NotificationDelivery;
+use App\Models\Reservation;
+use App\Models\ReservationPayment;
 use App\Services\Notifications\NotificationDispatcher;
+use App\Services\Reservations\ReservationFulfillmentService;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\Support\NotificationTestHelpers;
 use Tests\TestCase;
 
@@ -165,5 +174,111 @@ class NotificationDispatcherTest extends TestCase
         $this->assertSame($originalName, $customer->refresh()->name);
         $this->assertDatabaseMissing('notification_deliveries', ['notifiable_id' => $customer->id]);
         Bus::assertNothingDispatched();
+    }
+
+    public function test_real_booking_and_fulfillment_workflows_retain_deliveries_when_queue_fails_and_recover(): void
+    {
+        Config::set('tijum.notifications.enabled', true);
+        Config::set('tijum.notifications.channels.in_app.enabled', true);
+        Config::set('tijum.notifications.channels.email.enabled', false);
+        Config::set('tijum.notifications.channels.push.enabled', false);
+
+        Bus::shouldReceive('dispatch')->andThrow(new \RuntimeException('Queue broker offline'));
+
+        $owner = $this->createPartner('+919800001201');
+        $customer = $this->createCustomer('+919800001202');
+        $property = $this->createBookableProperty($owner);
+        $roomType = $this->createBookableRoomType($property, earlyCheckIn: true);
+        $room = $this->createActiveRoom($property, $roomType);
+
+        $today = CarbonImmutable::now('Asia/Kolkata')->toDateString();
+        $this->travelTo(CarbonImmutable::parse($today.' 08:00:00', 'Asia/Kolkata'));
+        $reservation = Reservation::factory()->create([
+            'user_id' => $customer->id,
+            'property_id' => $property->id,
+            'property_room_type_id' => $roomType->id,
+            'status' => ReservationStatus::AwaitingPayment,
+            'check_in_date' => $today,
+            'checkout_date' => CarbonImmutable::parse($today, 'Asia/Kolkata')->addDays(2)->toDateString(),
+            'early_check_in_requested' => true,
+            'requested_arrival_time' => '07:30:00',
+            'quantity' => 1,
+            'total_amount_minor' => 240000,
+        ]);
+
+        $payment = ReservationPayment::query()->create([
+            'reservation_id' => $reservation->id,
+            'user_id' => $customer->id,
+            'gateway' => 'razorpay',
+            'gateway_order_id' => 'order_dur_'.$reservation->id,
+            'gateway_payment_id' => 'pay_dur_'.$reservation->id,
+            'idempotency_key' => 'idem_dur_'.$reservation->id,
+            'amount_minor' => $reservation->total_amount_minor,
+            'currency' => 'INR',
+            'status' => PaymentStatus::Captured,
+            'captured_at' => now(),
+            'metadata' => ['method' => 'upi'],
+        ]);
+
+        $confirmed = app(ReservationLifecycle::class)->confirmPaid($reservation, $payment);
+        $this->assertSame(ReservationStatus::Confirmed, $confirmed->status);
+
+        $confirmed->allocations()->create([
+            'property_room_id' => $room->id,
+            'allocated_quantity' => 1,
+        ]);
+
+        $fulfillment = app(ReservationFulfillmentService::class);
+        $approvedEarly = $fulfillment->approveEarlyCheckIn($confirmed->fresh(), 'owner', $owner->id, 'Room prepared early.');
+        $this->assertNotNull($approvedEarly->early_check_in_approved_at);
+
+        $checkedIn = $fulfillment->confirmCheckIn($approvedEarly->fresh(), 'owner', $owner->id, 'Verified arrival.');
+        $this->assertSame(ReservationFulfillmentStatus::CheckedIn, $checkedIn['reservation']->fulfillment_status);
+
+        $cancelledRes = Reservation::factory()->create([
+            'user_id' => $customer->id,
+            'property_id' => $property->id,
+            'property_room_type_id' => $roomType->id,
+            'status' => ReservationStatus::Confirmed,
+            'confirmed_at' => now(),
+            'check_in_date' => CarbonImmutable::parse($today, 'Asia/Kolkata')->addDays(5)->toDateString(),
+            'checkout_date' => CarbonImmutable::parse($today, 'Asia/Kolkata')->addDays(7)->toDateString(),
+            'total_amount_minor' => 180000,
+        ]);
+        app(ReservationLifecycle::class)->cancel($customer, $cancelledRes, 'Travel plan updated '.Str::random(4));
+        $this->assertSame(ReservationStatus::Cancelled, $cancelledRes->fresh()->status);
+
+        $expectedTemplates = [
+            ['notifiable_type' => $customer->getMorphClass(), 'notifiable_id' => $customer->id, 'template_code' => 'customer.reservation.confirmed.in_app', 'related_id' => $confirmed->id],
+            ['notifiable_type' => $customer->getMorphClass(), 'notifiable_id' => $customer->id, 'template_code' => 'customer.payment.captured.in_app', 'related_id' => $confirmed->id],
+            ['notifiable_type' => $owner->getMorphClass(), 'notifiable_id' => $owner->id, 'template_code' => 'partner.reservation_confirmed.in_app', 'related_id' => $confirmed->id],
+            ['notifiable_type' => $owner->getMorphClass(), 'notifiable_id' => $owner->id, 'template_code' => 'partner.payment_confirmed.in_app', 'related_id' => $confirmed->id],
+            ['notifiable_type' => $customer->getMorphClass(), 'notifiable_id' => $customer->id, 'template_code' => 'customer.reservation.early_check_in_approved.in_app', 'related_id' => $confirmed->id],
+            ['notifiable_type' => $customer->getMorphClass(), 'notifiable_id' => $customer->id, 'template_code' => 'customer.reservation.checked_in.in_app', 'related_id' => $confirmed->id],
+            ['notifiable_type' => $customer->getMorphClass(), 'notifiable_id' => $customer->id, 'template_code' => 'customer.reservation.cancelled.in_app', 'related_id' => $cancelledRes->id],
+            ['notifiable_type' => $owner->getMorphClass(), 'notifiable_id' => $owner->id, 'template_code' => 'partner.reservation_cancelled.in_app', 'related_id' => $cancelledRes->id],
+        ];
+
+        foreach ($expectedTemplates as $row) {
+            $this->assertDatabaseHas('notification_deliveries', $row + [
+                'status' => NotificationDeliveryStatus::Queued->value,
+                'attempts' => 0,
+            ]);
+        }
+
+        Bus::fake();
+        $this->travel(6)->minutes();
+        $this->artisan('tijum:recover-notification-deliveries')->assertExitCode(0);
+
+        $queuedIds = NotificationDelivery::query()
+            ->whereIn('related_id', [$confirmed->id, $cancelledRes->id])
+            ->where('status', NotificationDeliveryStatus::Queued->value)
+            ->pluck('id')
+            ->all();
+
+        $this->assertCount(count($expectedTemplates), $queuedIds);
+        foreach ($queuedIds as $queuedId) {
+            Bus::assertDispatched(SendNotificationDeliveryJob::class, fn (SendNotificationDeliveryJob $job): bool => $job->delivery->id === $queuedId);
+        }
     }
 }
