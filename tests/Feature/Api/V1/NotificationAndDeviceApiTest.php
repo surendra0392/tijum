@@ -6,6 +6,7 @@ namespace Tests\Feature\Api\V1;
 
 use App\Actions\Reservations\CreateReservation;
 use App\Contracts\PaymentGateway;
+use App\Enums\AccountDeletionStatus;
 use App\Enums\NotificationCategory;
 use App\Enums\NotificationChannel;
 use App\Enums\NotificationDeliveryStatus;
@@ -13,6 +14,7 @@ use App\Enums\PaymentPurpose;
 use App\Enums\PaymentStatus;
 use App\Enums\ReservationStatus;
 use App\Mail\TijumTransactionalMail;
+use App\Models\AccountDeletionRequest;
 use App\Models\MobileDevice;
 use App\Models\NotificationDelivery;
 use App\Models\ReservationPayment;
@@ -358,6 +360,29 @@ class NotificationAndDeviceApiTest extends TestCase
         $this->post(route('public.account-deletion.confirm', ['reference' => $reference]), ['token' => $token])->assertOk();
         $this->assertDatabaseMissing('users', ['id' => $customer->id]);
         $this->assertDatabaseHas('account_deletion_requests', ['request_reference' => $reference, 'status' => 'completed']);
+    }
+
+    public function test_scheduler_cannot_close_an_unverified_web_deletion_request_after_obligations_clear(): void
+    {
+        Mail::fake();
+        $customer = $this->createCustomerUser();
+        $property = $this->createBookableProperty($this->createActiveOwner());
+        $roomType = $this->createBookableRoomType($property);
+        $this->createRoom($property, $roomType, 'D1');
+        $reservation = app(CreateReservation::class)->execute($customer, $this->validReservationPayload($property, $roomType));
+        [, $token, $reference] = app(AccountDeletionService::class)->requestWebDeletion('customer', $customer->email, 'web');
+        $deletion = AccountDeletionRequest::query()->where('request_reference', $reference)->firstOrFail();
+        $this->assertSame(AccountDeletionStatus::PendingVerification, $deletion->status);
+
+        $deletion->update(['status' => AccountDeletionStatus::PendingObligations]);
+        $reservation->update(['status' => ReservationStatus::Cancelled, 'cancelled_at' => now()]);
+        $this->artisan('tijum:process-account-deletion-requests')->assertSuccessful();
+        $this->assertNull($customer->refresh()->account_closed_at);
+        $this->assertNull($deletion->refresh()->verified_at);
+
+        $this->post(route('public.account-deletion.confirm', ['reference' => $reference]), ['token' => $token])->assertOk();
+        $this->assertNotNull($customer->refresh()->account_closed_at);
+        $this->assertSame(AccountDeletionStatus::Completed, $deletion->refresh()->status);
     }
 
     public function test_customer_clean_account_deletion_hard_deletes_without_history(): void

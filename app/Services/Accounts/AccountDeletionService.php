@@ -187,10 +187,6 @@ class AccountDeletionService
             $blockers = $this->activeOwnerBlockers($account);
         }
 
-        $status = $blockers !== []
-            ? AccountDeletionStatus::PendingObligations
-            : AccountDeletionStatus::PendingVerification;
-
         $plainToken = Str::random(48);
         $tokenHash = hash('sha256', $plainToken);
 
@@ -200,7 +196,7 @@ class AccountDeletionService
             'account_id' => $account->id,
             'requester_email' => $account->email,
             'source' => $source,
-            'status' => $status,
+            'status' => AccountDeletionStatus::PendingVerification,
             'blocking_reasons' => $blockers,
             'verification_token_hash' => $tokenHash,
             'verification_expires_at' => CarbonImmutable::now()->addHours(24),
@@ -365,6 +361,8 @@ class AccountDeletionService
 
         $requests = AccountDeletionRequest::query()
             ->where('status', AccountDeletionStatus::PendingObligations)
+            ->where(fn (Builder $query) => $query
+                ->whereNull('verification_token_hash')->orWhereNotNull('verified_at'))
             ->get();
 
         $processed = 0;
@@ -424,7 +422,8 @@ class AccountDeletionService
         $now = CarbonImmutable::now();
 
         return AccountDeletionRequest::query()
-            ->where('status', AccountDeletionStatus::PendingVerification)
+            ->whereIn('status', [AccountDeletionStatus::PendingVerification, AccountDeletionStatus::PendingObligations])
+            ->whereNull('verified_at')
             ->whereNotNull('verification_expires_at')
             ->where('verification_expires_at', '<=', $now)
             ->update(['status' => AccountDeletionStatus::Expired]);
