@@ -20,10 +20,12 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import AdminLayout from '@/layouts/admin-layout';
+import { retry } from '@/routes/admin/notifications';
 import type { NotificationDeliveryItem } from '@/types/notifications';
 
 interface Props {
     delivery: NotificationDeliveryItem;
+    canRetry: boolean;
 }
 
 function getDeliverySemanticStatus(status: string): SemanticStatus {
@@ -43,7 +45,7 @@ function getDeliverySemanticStatus(status: string): SemanticStatus {
     }
 }
 
-export default function AdminNotificationDeliveryShow({ delivery }: Props) {
+export default function AdminNotificationDeliveryShow({ delivery, canRetry }: Props) {
     const [retryDialogOpen, setRetryDialogOpen] = useState(false);
     const [retrying, setRetrying] = useState(false);
 
@@ -54,7 +56,7 @@ export default function AdminNotificationDeliveryShow({ delivery }: Props) {
     const confirmRetry = () => {
         setRetrying(true);
         router.post(
-            `/admin/notifications/${delivery.id}/retry`,
+            retry.url(delivery.id),
             {},
             {
                 preserveScroll: true,
@@ -65,8 +67,6 @@ export default function AdminNotificationDeliveryShow({ delivery }: Props) {
             },
         );
     };
-
-    const canRetry = ['failed', 'suppressed'].includes(delivery.status);
 
     return (
         <AdminLayout

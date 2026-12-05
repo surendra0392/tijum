@@ -150,6 +150,7 @@ class AdminNotificationController extends Controller
         }
 
         return Inertia::render('admin/notifications/show', [
+            'canRetry' => self::canRetry($delivery, CarbonImmutable::now()->subSeconds(300)),
             'delivery' => [
                 'id' => $delivery->id,
                 'event_id' => $delivery->event_id,
@@ -195,15 +196,7 @@ class AdminNotificationController extends Controller
                 return 'missing';
             }
 
-            $isRetriableTerminal = in_array($locked->status, [NotificationDeliveryStatus::Failed, NotificationDeliveryStatus::Suppressed], true);
-            $isStuckSending = $locked->status === NotificationDeliveryStatus::Sending
-                && (($locked->claimed_at !== null && $locked->claimed_at <= $staleCutoff)
-                    || ($locked->claimed_at === null && $locked->updated_at !== null && $locked->updated_at <= $staleCutoff));
-            $isOrphanedQueued = $locked->status === NotificationDeliveryStatus::Queued
-                && $locked->created_at !== null
-                && $locked->created_at <= $staleCutoff;
-
-            if (! $isRetriableTerminal && ! $isStuckSending && ! $isOrphanedQueued) {
+            if (! self::canRetry($locked, $staleCutoff)) {
                 return 'ineligible';
             }
 
@@ -229,5 +222,18 @@ class AdminNotificationController extends Controller
         SendNotificationDeliveryJob::dispatch($delivery->fresh() ?? $delivery);
 
         return back()->with('success', "Notification delivery #{$delivery->id} has been queued for immediate retry.");
+    }
+
+    private static function canRetry(NotificationDelivery $delivery, CarbonImmutable $staleCutoff): bool
+    {
+        $updated = $delivery->updated_at ?? $delivery->created_at;
+        $claimed = $delivery->claimed_at ?? $updated;
+
+        return match ($delivery->status) {
+            NotificationDeliveryStatus::Failed, NotificationDeliveryStatus::Suppressed => true,
+            NotificationDeliveryStatus::Sending => $claimed !== null && $claimed <= $staleCutoff,
+            NotificationDeliveryStatus::Queued => $updated !== null && $updated <= $staleCutoff,
+            default => false,
+        };
     }
 }

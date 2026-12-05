@@ -37,6 +37,7 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
+use Inertia\Testing\AssertableInertia;
 use Tests\Support\NotificationTestHelpers;
 use Tests\TestCase;
 
@@ -620,13 +621,17 @@ class Cg09NotificationHardeningTest extends TestCase
         ]);
 
         $this->actingAs($admin, 'admin')
-            ->post("/admin/notifications/{$staleSending->id}/retry")
-            ->assertRedirect();
+            ->get(route('admin.notifications.show', $staleSending))
+            ->assertInertia(fn (AssertableInertia $page): AssertableInertia => $page
+                ->component('admin/notifications/show')->where('canRetry', true));
+        $this->post(route('admin.notifications.retry', $staleSending))->assertRedirect();
 
         $fresh = $staleSending->fresh();
         $this->assertSame(NotificationDeliveryStatus::Queued, $fresh->status);
         $this->assertSame(0, (int) $fresh->attempts);
         $this->assertNull($fresh->claim_token);
+        $this->get(route('admin.notifications.show', $staleSending))
+            ->assertInertia(fn (AssertableInertia $page): AssertableInertia => $page->where('canRetry', false));
 
         Queue::assertPushed(SendNotificationDeliveryJob::class, 1);
     }
