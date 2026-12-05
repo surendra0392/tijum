@@ -53,6 +53,15 @@ class ReconcilePaymentRefunds extends Command
         foreach ($refunds->lazyById() as $refund) {
             try {
                 $result = $reconciliation->lookup($refund);
+
+                if ($result === null
+                    && $refund->status === RefundStatus::Uncertain
+                    && $refund->gateway_refund_id === null
+                    && $refund->created_at->lte(now()->subMinutes(2))
+                    && (int) ($refund->metadata['reconciliation_retry_count'] ?? 0) < 3) {
+                    $result = $reconciliation->reconcileOrRetrySubmission($refund, allowResubmit: true);
+                }
+
                 if ($result === null || ! in_array($result->status, [RefundStatus::Processed, RefundStatus::Failed], true)) {
                     $unresolved++;
                     $this->warn("Refund {$refund->id} awaits authoritative provider confirmation.");

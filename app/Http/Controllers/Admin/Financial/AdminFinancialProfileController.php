@@ -19,6 +19,9 @@ class AdminFinancialProfileController extends Controller
 {
     public function index(Request $request): Response
     {
+        $admin = $request->user('admin');
+        abort_unless($admin instanceof Admin && $admin->hasPermission('partners.financial.view'), 403);
+
         $query = Owner::query()->with(['financialProfile']);
 
         if ($status = $request->query('status')) {
@@ -71,8 +74,11 @@ class AdminFinancialProfileController extends Controller
         ]);
     }
 
-    public function show(Owner $owner): Response
+    public function show(Request $request, Owner $owner): Response
     {
+        $admin = $request->user('admin');
+        abort_unless($admin instanceof Admin && $admin->hasPermission('partners.financial.view'), 403);
+
         $owner->loadMissing(['financialProfile.verifiedByAdmin', 'commissionAgreements', 'properties']);
 
         $profile = $owner->financialProfile;

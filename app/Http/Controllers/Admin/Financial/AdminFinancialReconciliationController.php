@@ -18,8 +18,12 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AdminFinancialReconciliationController extends Controller
 {
-    public function index(FinancialReconciliationService $reconciliationService): Response
+    public function index(Request $request, FinancialReconciliationService $reconciliationService): Response
     {
+        /** @var Admin|null $admin */
+        $admin = $request->user('admin');
+        abort_unless($admin instanceof Admin && $admin->hasPermission('financial.reconciliation'), 403);
+
         $exceptions = $reconciliationService->getUnreconciledExceptions();
         $ledgerAudit = $reconciliationService->getLedgerAuditSummary();
 
@@ -62,8 +66,12 @@ class AdminFinancialReconciliationController extends Controller
         return back()->with('success', "Settlement {$settlement->settlement_reference} marked as manually reconciled.");
     }
 
-    public function export(): StreamedResponse
+    public function export(Request $request): StreamedResponse
     {
+        /** @var Admin|null $admin */
+        $admin = $request->user('admin');
+        abort_unless($admin instanceof Admin && $admin->hasPermission('financial.reconciliation'), 403);
+
         $filename = 'tijum_financial_settlements_export_'.now()->format('Y_m_d_His').'.csv';
 
         return response()->streamDownload(function (): void {

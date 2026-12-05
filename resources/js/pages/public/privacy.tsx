@@ -20,7 +20,7 @@ const privacySections = [
         intro: 'We collect information necessary to provide safe stay discovery, reservations, and property partner operations:',
         bullets: [
             'Account Information: Full name, valid mobile number, email address, password hash, and preferences.',
-            'Mobile Phone Verification: Mobile numbers are verified via SMS OTP for dual-identifier sign-in and critical booking alerts.',
+            'Mobile Phone Information: Mobile numbers are collected for booking coordination and optional dual-identifier password sign-in; SMS/WhatsApp alerts remain disabled unless explicitly enabled.',
             'Property Partner Details: Owner name, contact phone, trade name, accommodation category, physical location, photos, inventories, and settlement banking details.',
             'Booking & Transaction Data: Reservation history, room types, immutable pricing snapshots, gateway payment references (Razorpay), and check-in preferences.',
             'Technical & Device Data: IP address, browser details, device tokens, and search preferences used for relevant discovery.',
@@ -47,7 +47,7 @@ const privacySections = [
         bullets: [
             'Property Partners: On booking confirmation, the host receives guest name, mobile contact, check-in date, and room type solely to prepare check-in and allocate a physical room.',
             'Payment Processors: Card and UPI checkouts run directly through PCI-DSS compliant gateways (Razorpay). TIJUM never stores card numbers or bank PINs.',
-            'Communications Infrastructure: Verified SMS/email providers deliver time-critical booking confirmations and OTP alerts.',
+            'Communications Infrastructure: Verified transactional email and push notification providers deliver time-critical booking, payment, and stay alerts (SMS and WhatsApp remain disabled unless explicitly enabled).',
             'Legal Mandates: Information may be disclosed when legally compelled under applicable Indian laws or judicial orders.',
         ],
     },

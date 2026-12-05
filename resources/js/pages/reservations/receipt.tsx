@@ -195,11 +195,8 @@ export default function ReservationReceipt({
                             <p className="text-xs text-tijum-plum-muted dark:text-muted-foreground">
                                 Food Package
                             </p>
-                            <p className="font-heading text-sm font-semibold text-tijum-plum dark:text-foreground">
-                                Meals Included
-                            </p>
-                            <p className="text-[11px] text-tijum-plum-muted dark:text-muted-foreground">
-                                {[
+                            {(() => {
+                                const meals = [
                                     reservation.breakfast_included
                                         ? 'Breakfast'
                                         : null,
@@ -207,10 +204,26 @@ export default function ReservationReceipt({
                                     reservation.dinner_included
                                         ? 'Dinner'
                                         : null,
-                                ]
-                                    .filter(Boolean)
-                                    .join(', ')}
-                            </p>
+                                ].filter(Boolean);
+                                const hasMeals =
+                                    reservation.food_provided !== false &&
+                                    meals.length > 0;
+
+                                return (
+                                    <>
+                                        <p className="font-heading text-sm font-semibold text-tijum-plum dark:text-foreground">
+                                            {hasMeals
+                                                ? 'Meals Included'
+                                                : 'Accommodation Only'}
+                                        </p>
+                                        <p className="text-[11px] text-tijum-plum-muted dark:text-muted-foreground">
+                                            {hasMeals
+                                                ? meals.join(', ')
+                                                : 'Meals not included'}
+                                        </p>
+                                    </>
+                                );
+                            })()}
                         </div>
                     </div>
 
@@ -372,8 +385,14 @@ export default function ReservationReceipt({
                                     Total Amount Paid
                                 </p>
                                 <p className="text-[11px] text-tijum-plum-muted dark:text-muted-foreground print:text-neutral-600">
-                                    Includes accommodation, daily meals, and
-                                    applicable platform service fee
+                                    Includes accommodation
+                                    {reservation.food_provided !== false &&
+                                    (reservation.breakfast_included ||
+                                        reservation.lunch_included ||
+                                        reservation.dinner_included)
+                                        ? ', property-specified meals'
+                                        : ''}
+                                    , and applicable platform service fee
                                 </p>
                             </div>
                             <span className="font-heading text-2xl font-bold tabular-nums text-tijum-plum dark:text-foreground print:text-neutral-950">

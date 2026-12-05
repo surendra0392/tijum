@@ -157,10 +157,13 @@ class PropertySearchController extends Controller
      */
     private function buildSeo(string $title, string $description, ?string $canonical = null): array
     {
+        $hasQueryFilters = request()->query() !== [];
+
         return [
             'title' => $title,
             'description' => $description,
             'canonical' => $canonical ?? route('public.search'),
+            'robots' => (app()->isProduction() && ! $hasQueryFilters) ? 'index, follow' : 'noindex, follow',
             'ogType' => 'website',
             'ogImage' => url('/images/public/og-tijum-cover.jpg'),
             'structuredData' => [

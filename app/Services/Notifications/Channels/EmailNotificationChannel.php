@@ -10,6 +10,7 @@ use App\Enums\NotificationDeliveryStatus;
 use App\Exceptions\RetryableNotificationException;
 use App\Mail\TijumTransactionalMail;
 use App\Models\NotificationDelivery;
+use App\Models\Owner;
 use App\Services\Notifications\NotificationDispatcher;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
@@ -46,7 +47,8 @@ class EmailNotificationChannel
         // Include List-Unsubscribe for operational update emails
         $unsubscribeUrl = null;
         if ($delivery->category === NotificationCategory::OperationalUpdate && $delivery->notifiable_id) {
-            $unsubscribeUrl = url('/account/notifications/preferences');
+            $isOwner = in_array($delivery->notifiable_type, [Owner::class, 'owner'], true);
+            $unsubscribeUrl = url($isOwner ? '/owner/settings/notifications' : '/settings/notifications');
         }
 
         $mailable = new TijumTransactionalMail(

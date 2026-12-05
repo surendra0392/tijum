@@ -24,6 +24,9 @@ class AdminCommissionAgreementController extends Controller
 {
     public function index(Request $request): Response
     {
+        $admin = $request->user('admin');
+        abort_unless($admin instanceof Admin && $admin->hasPermission('commissions.view'), 403);
+
         $query = PartnerCommissionAgreement::query()->with(['owner', 'property', 'createdByAdmin']);
 
         if ($status = $request->query('status')) {
@@ -64,8 +67,11 @@ class AdminCommissionAgreementController extends Controller
         ]);
     }
 
-    public function create(): Response
+    public function create(Request $request): Response
     {
+        $admin = $request->user('admin');
+        abort_unless($admin instanceof Admin && $admin->hasPermission('commissions.manage'), 403);
+
         $partners = Owner::query()
             ->orderBy('name')
             ->get(['id', 'name', 'email']);

@@ -486,7 +486,7 @@ function AdminLayoutShell({ children, breadcrumbs = [] }: AdminLayoutProps) {
                         </header>
 
                         <div className="flex flex-1 flex-col justify-between">
-                            <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+                            <div className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
                                 {activeWorkspace &&
                                     activeWorkspace.visibleTabs.length > 1 && (
                                         <AdminSectionTabs
@@ -496,7 +496,7 @@ function AdminLayoutShell({ children, breadcrumbs = [] }: AdminLayoutProps) {
                                         />
                                     )}
                                 {children}
-                            </main>
+                            </div>
 
                             <footer className="border-t border-tijum-surface/80 bg-white/90 px-6 py-3 text-xs text-tijum-plum-muted dark:border-border dark:bg-card/90 dark:text-muted-foreground">
                                 TIJUM Administration Console — Protected by

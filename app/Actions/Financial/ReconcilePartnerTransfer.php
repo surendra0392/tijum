@@ -101,10 +101,15 @@ class ReconcilePartnerTransfer
             $settlement = $attempt->settlement()->lockForUpdate()->firstOrFail();
             $transfer = ProviderTransfer::query()->lockForUpdate()->findOrFail($attempt->id);
 
+            $expectedSource = $transfer->gateway_payment_id ?? $transfer->gateway_source_account_id;
+            $sourceMatches = array_key_exists('source', $response)
+                ? $response['source'] === $expectedSource
+                : $transfer->platform_relocation_subsidy_id !== null;
+
             if (! $transfer->hasRouteProvenance($mode)
                 || ! ProviderTransfer::isRazorpayTransferId($providerId)
                 || ($transfer->gateway_transfer_id !== null && $providerId !== $transfer->gateway_transfer_id)
-                || ($response['source'] ?? null) !== ($transfer->gateway_payment_id ?? $transfer->gateway_source_account_id)
+                || ! $sourceMatches
                 || ($response['recipient'] ?? null) !== $transfer->destination_account_id
                 || ($response['amount'] ?? null) !== $transfer->amount_minor
                 || ($response['currency'] ?? null) !== $transfer->currency

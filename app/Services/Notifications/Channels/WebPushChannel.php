@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace App\Services\Notifications\Channels;
 
 use App\Enums\NotificationDeliveryStatus;
+use App\Exceptions\RetryableNotificationException;
 use App\Models\NotificationDelivery;
 use App\Models\WebPushSubscription;
 use App\Support\WebPushEndpoint;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -23,7 +25,7 @@ class WebPushChannel
      *
      * @param  array{title: string, body: string, subject: ?string, safe_variables: array<string, string>}  $rendered
      */
-    public function send(NotificationDelivery $delivery, array $rendered, bool $updateDeliveryStatus = true): bool
+    public function send(NotificationDelivery $delivery, array $rendered, bool $updateDeliveryStatus = true, bool $throwOnRetryable = false): bool
     {
         if (! (bool) config('tijum.notifications.channels.web_push.enabled', false)) {
             if ($updateDeliveryStatus) {
@@ -64,8 +66,7 @@ class WebPushChannel
             return false;
         }
 
-        $safeData = $delivery->payload ?? [];
-        unset($safeData['otp_code'], $safeData['password'], $safeData['token'], $safeData['secret']);
+        $safeData = $this->sanitizePushData($delivery);
 
         $payloadJson = json_encode([
             'title' => $rendered['title'],
@@ -73,16 +74,13 @@ class WebPushChannel
             'icon' => '/pwa/icon-192x192.png',
             'badge' => '/brand/app/notification-icon.png',
             'tag' => $delivery->template_code ?: 'tijum-notification',
-            'data' => array_merge($safeData, [
-                'delivery_id' => $delivery->id,
-                'event_id' => $delivery->event_id,
-                'action_url' => $delivery->payload['action_url'] ?? '/',
-            ]),
+            'data' => $safeData,
         ], JSON_THROW_ON_ERROR);
 
         $ttl = (int) config('tijum.notifications.channels.web_push.ttl', 2419200);
         $sentAny = false;
         $lastError = null;
+        $transientFailure = false;
 
         foreach ($subscriptions as $subscription) {
             if (! WebPushEndpoint::isAllowed($subscription->endpoint)) {
@@ -119,8 +117,18 @@ class WebPushChannel
                     $subscription->markRevoked();
                     $lastError = "Subscription expired ({$response->status()}) and revoked.";
                 } else {
+                    if ($response->status() === 429 || $response->status() >= 500) {
+                        $transientFailure = true;
+                    }
                     $lastError = 'Push service HTTP '.$response->status();
                 }
+            } catch (ConnectionException $e) {
+                $transientFailure = true;
+                $lastError = substr($e->getMessage(), 0, 240);
+                Log::warning('WebPushChannel connection error: '.$lastError, [
+                    'delivery_id' => $delivery->id,
+                    'subscription_id' => $subscription->id,
+                ]);
             } catch (Throwable $e) {
                 $lastError = substr($e->getMessage(), 0, 240);
                 Log::warning('WebPushChannel delivery error: '.$lastError, [
@@ -138,6 +146,12 @@ class WebPushChannel
                     'provider_message_id' => 'wp_'.substr(md5($delivery->idempotency_key), 0, 16),
                     'submitted_at' => now(),
                 ]);
+            } elseif ($throwOnRetryable && $transientFailure) {
+                throw new RetryableNotificationException(
+                    errorCode: 'WEB_PUSH_TRANSIENT_FAILURE',
+                    errorDescription: $lastError ?? 'Web push service temporarily unavailable.',
+                    provider: 'web_push',
+                );
             } else {
                 $delivery->applyOutcome([
                     'status' => NotificationDeliveryStatus::Failed,
@@ -150,6 +164,41 @@ class WebPushChannel
         }
 
         return $sentAny;
+    }
+
+    /**
+     * Restrict Web Push payload metadata strictly to non-PII navigation identifiers.
+     *
+     * @return array<string, int|string>
+     */
+    private function sanitizePushData(NotificationDelivery $delivery): array
+    {
+        $payload = $delivery->payload ?? [];
+        $bookingRef = $payload['booking_reference']
+            ?? $payload['reservation_code']
+            ?? ($delivery->related_reference ?: null);
+
+        $raw = [
+            'delivery_id' => $delivery->id,
+            'event_id' => $delivery->event_id,
+            'template_code' => $delivery->template_code,
+            'action_url' => $payload['action_url'] ?? '/',
+            'booking_reference' => $bookingRef,
+            'extension_reference' => $payload['extension_reference'] ?? null,
+            'case_reference' => $payload['case_reference'] ?? null,
+            'ticket_reference' => $payload['ticket_reference'] ?? null,
+            'settlement_reference' => $payload['settlement_reference'] ?? null,
+            'review_id' => $payload['review_id'] ?? null,
+        ];
+
+        $safe = [];
+        foreach ($raw as $key => $value) {
+            if ((is_string($value) && $value !== '') || is_int($value)) {
+                $safe[$key] = $value;
+            }
+        }
+
+        return $safe;
     }
 
     /**

@@ -622,7 +622,7 @@ class PublicPageController extends Controller
             'title' => $title,
             'description' => $description,
             'canonical' => $canonical,
-            'robots' => $seoSettings->default_robots ?: 'index, follow',
+            'robots' => app()->isProduction() ? ($seoSettings->default_robots ?: 'index, follow') : 'noindex, nofollow',
             'ogType' => 'website',
             'ogImage' => url($ogImagePath),
             'ogSiteName' => $seoSettings->site_name ?: 'TIJUM',

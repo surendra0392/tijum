@@ -39,6 +39,7 @@ use App\Models\WebPushSubscription;
 use App\Services\Kyc\CustomerKycOrchestrator;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
@@ -501,6 +502,7 @@ class AccountDeletionService
         $this->redactReservationContactFields($user->id);
         $this->redactPropertyReviews($user->id);
         $this->revokeCustomerDevicesAndTokens($user);
+        DB::table(config('session.table', 'sessions'))->where('user_id', $user->id)->delete();
         $this->withdrawCustomerMarketing($user);
         $this->purgeCustomerKyc($user);
         $this->deleteCustomerWishlists($user);
@@ -764,7 +766,7 @@ class AccountDeletionService
             ];
         }
 
-        // Future/active bookings on owned properties.
+        // Future/active bookings (including confirmed extensions and checked-in overstays) on owned properties.
         $futureBooking = Reservation::query()
             ->where('property_id', '!=', null)
             ->whereHas('property', function (Builder $q) use ($owner): void {
@@ -774,7 +776,10 @@ class AccountDeletionService
                 ReservationStatus::AwaitingPayment->value,
                 ReservationStatus::Confirmed->value,
             ])
-            ->where('checkout_date', '>=', now()->toDateString())
+            ->where(function (Builder $q): void {
+                $q->where('fulfillment_status', ReservationFulfillmentStatus::CheckedIn)
+                    ->orWhereRaw('COALESCE(effective_checkout_date, checkout_date) >= ?', [now()->toDateString()]);
+            })
             ->first();
 
         if ($futureBooking instanceof Reservation) {

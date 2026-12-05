@@ -25,11 +25,14 @@ class WellKnownLinksController extends Controller
             '/owner/*',
             '/customer/*',
             '/my-support/*',
+            '/support/tickets/*',
             '/support-tickets/*',
             '/rewards/*',
             '/r/*',
             '/help',
             '/legal/*',
+            '/identity-verification*',
+            '/settings/*',
         ];
 
         return response()->json([

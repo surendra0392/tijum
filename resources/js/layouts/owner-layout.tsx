@@ -330,9 +330,9 @@ export default function OwnerLayout({
                 </header>
 
                 <div className="flex flex-1 flex-col justify-between">
-                    <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+                    <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
                         {children}
-                    </main>
+                    </div>
 
                     <footer className="border-t border-tijum-surface/80 bg-white/90 px-6 py-3 text-xs text-tijum-plum-muted dark:border-border dark:bg-card/90 dark:text-muted-foreground print:hidden">
                         TIJUM Partner Portal — Stay easy. Eat well. Spend less.

@@ -74,6 +74,13 @@ export function resolveDeepLinkPath(path: string): string {
             return `/(customer)/explore/property/${propertyMatch[1]}${suffix}`;
         }
 
+        const staysPropertyMatch = pathname.match(
+            /^\/stays\/[^/]+\/([^/]+)\/?$/,
+        );
+        if (staysPropertyMatch) {
+            return `/(customer)/explore/property/${staysPropertyMatch[1]}${suffix}`;
+        }
+
         const reservationReviewMatch = pathname.match(
             /^\/reservations\/([^/]+)\/review\/?$/,
         );
@@ -139,7 +146,7 @@ export function resolveDeepLinkPath(path: string): string {
         }
 
         const supportTicketMatch = pathname.match(
-            /^\/support-tickets\/([^/]+)\/?$/,
+            /^\/(?:support\/tickets|support-tickets)\/([^/]+)\/?$/,
         );
         if (supportTicketMatch) {
             return `/(customer)/support/ticket/${supportTicketMatch[1]}${suffix}`;

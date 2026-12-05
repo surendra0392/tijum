@@ -221,8 +221,8 @@ class SendNotificationDeliveryJob implements ShouldQueue
             ->exists();
 
         if ($hasWebPush) {
-            // Web push always reports its own status independently of Expo.
-            $webPushChannel->send($delivery, $rendered, updateDeliveryStatus: true);
+            // Preserve Expo ticket/status tracking when mobile push devices also exist for this delivery.
+            $webPushChannel->send($delivery, $rendered, updateDeliveryStatus: ! $hasExpoDevices, throwOnRetryable: $throwOnRetryable);
         }
 
         if (! $hasExpoDevices && ! $hasWebPush) {

@@ -212,39 +212,71 @@ class ProcessRelocationDecision
                 'customer_decision_at' => $now,
             ])->save();
 
-            // 5. If alternative is cheaper, trigger difference refund against payment with sufficient refundable balance
+            // 5. If alternative is cheaper, distribute difference refunds across eligible captured payments
             $refundNeedsReview = false;
             $sourceCombinedTotal = $source->combinedTotalAmountMinor();
             if ($lockedRelocation->price_difference_minor > 0) {
                 $refundNeedsReview = true;
-                $diffNeeded = (int) $lockedRelocation->price_difference_minor;
-                $capturedPayment = $source->payments()
+                $remainingDiff = (int) $lockedRelocation->price_difference_minor;
+                $capturedPayments = $source->payments()
                     ->whereIn('status', [PaymentStatus::Captured, PaymentStatus::PartiallyRefunded])
                     ->orderBy('id')
                     ->get()
-                    ->first(static fn (ReservationPayment $p): bool => $p->remainingRefundableAmount() >= $diffNeeded)
-                    ?? $source->payments()->whereIn('status', [PaymentStatus::Captured, PaymentStatus::PartiallyRefunded])->first();
-                if ($capturedPayment !== null && $this->refundAction !== null) {
+                    ->sortByDesc(static fn (ReservationPayment $p): int => $p->remainingRefundableAmount() >= $remainingDiff ? 1 : 0)
+                    ->values();
+
+                if ($capturedPayments->isNotEmpty() && $this->refundAction !== null) {
                     $systemAdmin = Admin::query()->where('is_active', true)->where('role', 'super_admin')->first();
                     if ($systemAdmin !== null) {
-                        try {
-                            $refund = $this->refundAction->execute(
-                                $capturedPayment,
-                                $systemAdmin,
-                                $diffNeeded,
-                                "Relocation price difference refund for {$source->booking_reference}",
-                                'relocation-'.$lockedRelocation->id,
-                                $lockedRelocation->customer_protection_case_id,
-                            );
-                            $lockedRelocation->forceFill(['difference_refund_id' => $refund->id])->save();
-                            $refundNeedsReview = $refund->status !== RefundStatus::Processed;
-                        } catch (\Throwable $e) {
-                            Log::error('Relocation price difference refund failed and requires admin follow-up: '.$e->getMessage(), [
-                                'exception' => $e,
-                                'relocation_id' => $lockedRelocation->id,
-                                'source_reservation_id' => $source->id,
-                            ]);
+                        $refundIndex = 0;
+                        $allProcessed = true;
+
+                        foreach ($capturedPayments as $candidatePayment) {
+                            if ($remainingDiff <= 0) {
+                                break;
+                            }
+
+                            $portion = min($remainingDiff, $candidatePayment->remainingRefundableAmount());
+                            if ($portion <= 0) {
+                                continue;
+                            }
+
+                            $refundIndex++;
+                            $idemKey = $refundIndex === 1
+                                ? 'relocation-'.$lockedRelocation->id
+                                : 'relocation-'.$lockedRelocation->id.'-'.$candidatePayment->id;
+
+                            try {
+                                $refund = $this->refundAction->execute(
+                                    $candidatePayment,
+                                    $systemAdmin,
+                                    $portion,
+                                    "Relocation price difference refund for {$source->booking_reference}",
+                                    $idemKey,
+                                    $lockedRelocation->customer_protection_case_id,
+                                );
+
+                                if ($lockedRelocation->difference_refund_id === null) {
+                                    $lockedRelocation->forceFill(['difference_refund_id' => $refund->id])->save();
+                                }
+
+                                if ($refund->status !== RefundStatus::Processed) {
+                                    $allProcessed = false;
+                                }
+
+                                $remainingDiff -= $portion;
+                            } catch (\Throwable $e) {
+                                $allProcessed = false;
+                                Log::error('Relocation price difference refund failed and requires admin follow-up: '.$e->getMessage(), [
+                                    'exception' => $e,
+                                    'relocation_id' => $lockedRelocation->id,
+                                    'source_reservation_id' => $source->id,
+                                    'payment_id' => $candidatePayment->id,
+                                ]);
+                            }
                         }
+
+                        $refundNeedsReview = $remainingDiff > 0 || ! $allProcessed || $refundIndex === 0;
                     }
                 }
             } elseif ($replacement->total_amount_minor > $sourceCombinedTotal) {

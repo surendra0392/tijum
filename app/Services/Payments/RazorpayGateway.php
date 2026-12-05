@@ -69,7 +69,7 @@ class RazorpayGateway implements PaymentGateway
 
         if (! $response->successful()) {
             $error = $response->json('error.description') ?? 'Failed to create Razorpay order.';
-            throw new RuntimeException("Gateway Order Error: {$error}", 500);
+            throw new RuntimeException("Gateway Order Error: {$error}", $response->status());
         }
 
         /** @var array<string, mixed> $data */
@@ -230,7 +230,7 @@ class RazorpayGateway implements PaymentGateway
 
         if (! $response->successful()) {
             $error = $response->json('error.description') ?? 'Failed to process refund.';
-            throw new RuntimeException("Gateway Refund Error: {$error}");
+            throw new RuntimeException("Gateway Refund Error: {$error}", $response->status());
         }
 
         /** @var array<string, mixed> $data */

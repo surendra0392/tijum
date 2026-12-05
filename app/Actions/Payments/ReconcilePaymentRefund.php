@@ -103,6 +103,101 @@ class ReconcilePaymentRefund
     }
 
     /**
+     * Reconcile an unresolved refund against Razorpay first, and safely resubmit with the same receipt if missing.
+     */
+    public function reconcileOrRetrySubmission(ReservationRefund $refund, bool $allowResubmit = true): ?ReservationRefund
+    {
+        if (DB::transactionLevel() !== 0) {
+            throw new RuntimeException('Refund reconciliation/resubmission must run outside active DB transactions.');
+        }
+
+        $matched = $this->lookup($refund);
+        if ($matched !== null) {
+            return $matched;
+        }
+
+        if (! $allowResubmit) {
+            return null;
+        }
+
+        $locked = DB::transaction(function () use ($refund): ?ReservationRefund {
+            $current = ReservationRefund::query()->with('payment')->whereKey($refund->id)->lockForUpdate()->first();
+            if (! $current instanceof ReservationRefund
+                || $current->gateway_refund_id !== null
+                || ! in_array($current->status, [RefundStatus::Uncertain, RefundStatus::Pending], true)) {
+                return null;
+            }
+
+            $meta = is_array($current->metadata) ? $current->metadata : [];
+            if (! is_string($meta['request_receipt'] ?? null)) {
+                return null;
+            }
+
+            $meta['reconciliation_retry_count'] = ((int) ($meta['reconciliation_retry_count'] ?? 0)) + 1;
+            $meta['last_reconciled_at'] = CarbonImmutable::now()->toIso8601String();
+            $current->forceFill(['metadata' => $meta])->save();
+
+            return $current;
+        }, 3);
+
+        if ($locked === null) {
+            return $refund->fresh();
+        }
+
+        try {
+            $response = $this->gateway->createRefund(
+                $locked->payment,
+                $locked->amount_minor,
+                (string) ($locked->reason ?? 'Admin refund'),
+                $locked->idempotency_key,
+            );
+
+            return $this->apply($locked, $response);
+        } catch (RuntimeException $exception) {
+            $code = (int) $exception->getCode();
+            if ($code >= 400 && $code < 500 && $code !== 429) {
+                return DB::transaction(function () use ($locked, $exception): ReservationRefund {
+                    $payment = ReservationPayment::query()->whereKey($locked->reservation_payment_id)->lockForUpdate()->firstOrFail();
+                    $freshRefund = $payment->refunds()->whereKey($locked->id)->lockForUpdate()->firstOrFail();
+
+                    if ($freshRefund->gateway_refund_id === null && in_array($freshRefund->status, [RefundStatus::Uncertain, RefundStatus::Pending], true)) {
+                        $freshRefund->forceFill([
+                            'status' => RefundStatus::Failed,
+                            'failure_reason' => mb_substr($exception->getMessage(), 0, 250),
+                        ])->save();
+
+                        $refunded = $payment->totalRefundedAmount();
+                        $payment->update(['status' => match (true) {
+                            $refunded >= $payment->amount_minor => PaymentStatus::Refunded,
+                            $refunded > 0 => PaymentStatus::PartiallyRefunded,
+                            $payment->pendingRefundAmount() > 0 => PaymentStatus::RefundPending,
+                            default => PaymentStatus::Captured,
+                        }]);
+
+                        $this->notify($freshRefund);
+                    }
+
+                    return $freshRefund->fresh() ?? $freshRefund;
+                }, 3);
+            }
+
+            ReservationRefund::query()->whereKey($locked->id)
+                ->whereNull('gateway_refund_id')
+                ->where('status', RefundStatus::Uncertain)
+                ->update(['failure_reason' => 'Awaiting authoritative Razorpay reconciliation.']);
+
+            return $locked->fresh();
+        } catch (\Throwable) {
+            ReservationRefund::query()->whereKey($locked->id)
+                ->whereNull('gateway_refund_id')
+                ->where('status', RefundStatus::Uncertain)
+                ->update(['failure_reason' => 'Awaiting authoritative Razorpay reconciliation.']);
+
+            return $locked->fresh();
+        }
+    }
+
+    /**
      * Apply only an authenticated Razorpay API response.
      *
      * @param  array<string, mixed>  $response
@@ -194,6 +289,8 @@ class ReconcilePaymentRefund
                         'resolution_type' => 'relocation_completed',
                         'resolved_at' => now(),
                     ]);
+
+                $this->clearReservationRefundReviewIfResolved($payment->reservation_id);
             }
 
             if ($status === RefundStatus::Processed) {
@@ -334,17 +431,41 @@ class ReconcilePaymentRefund
                 'resolved_at' => now(),
             ]);
 
+        $this->clearReservationRefundReviewIfResolved($reservation->id, excludingExtensionId: $extension->id);
+    }
+
+    private function clearReservationRefundReviewIfResolved(int $reservationId, ?int $excludingExtensionId = null): void
+    {
+        $reservation = Reservation::query()
+            ->whereKey($reservationId)
+            ->lockForUpdate()
+            ->first();
+
+        if (! $reservation instanceof Reservation || ! $reservation->requires_refund_review) {
+            return;
+        }
+
         $otherPendingExtensionReview = $reservation->extensions()
-            ->whereKeyNot($extension->id)
+            ->when($excludingExtensionId !== null, fn (Builder $query) => $query->whereKeyNot($excludingExtensionId))
             ->where(function (Builder $query): void {
                 $query->where('status', ReservationExtensionStatus::RequiresReconciliation->value)
                     ->orWhere('requires_refund_review', true);
             })
             ->exists();
 
-        $unresolvedQuarantinedOrFailedRefund = $reservation->refunds()
+        $openProtectionCases = $reservation->cases()
+            ->whereNotIn('status', [CaseStatus::Resolved, CaseStatus::Closed])
+            ->exists();
+
+        $unresolvedRefundExists = $reservation->refunds()
             ->where(function (Builder $outer): void {
-                $outer->where(function (Builder $failed): void {
+                $outer->whereIn('status', [
+                    RefundStatus::Requested,
+                    RefundStatus::Approved,
+                    RefundStatus::Pending,
+                    RefundStatus::Processing,
+                    RefundStatus::Uncertain,
+                ])->orWhere(function (Builder $failed): void {
                     $failed->where('status', RefundStatus::Failed)
                         ->whereNull('gateway_refund_id');
                 })->orWhereNotNull('metadata->accounting_quarantine');
@@ -359,7 +480,7 @@ class ReconcilePaymentRefund
                 ->contains(static fn (ReservationPayment $p): bool => $p->totalRefundedAmount() < $p->amount_minor);
         }
 
-        if (! $otherPendingExtensionReview && ! $unresolvedQuarantinedOrFailedRefund && ! $cancelledUnrefundedExists) {
+        if (! $otherPendingExtensionReview && ! $openProtectionCases && ! $unresolvedRefundExists && ! $cancelledUnrefundedExists) {
             $reservation->forceFill(['requires_refund_review' => false])->save();
         }
     }

@@ -262,9 +262,24 @@ class PublicPropertyController extends ApiController
         $wantsPrivate = in_array(1, $sharingCapacities, true);
         $sharedCapacities = array_values(array_filter($sharingCapacities, static fn (int $value): bool => $value > 1));
 
-        $applyRoomFilters = static function ($rooms) use ($request, $airConditioned, $genderPolicy, $sharingCapacities, $wantsPrivate, $sharedCapacities): void {
+        $durationType = in_array((string) $request->query('duration_type', 'monthly'), ['daily', 'weekly', 'monthly'], true)
+            ? (string) $request->query('duration_type', 'monthly')
+            : 'monthly';
+        $rateColumn = match ($durationType) {
+            'daily' => 'daily_rate_minor',
+            'weekly' => 'weekly_rate_minor',
+            default => 'monthly_rate_minor',
+        };
+
+        $applyRoomFilters = static function ($rooms) use ($request, $airConditioned, $genderPolicy, $sharingCapacities, $wantsPrivate, $sharedCapacities, $rateColumn): void {
             $rooms->where('is_active', true)
                 ->whereRelation('rooms', 'operational_status', PropertyRoomStatus::Active)
+                ->where(static function ($rq): void {
+                    $rq->where('daily_rate_minor', '>', 0)
+                        ->orWhere('weekly_rate_minor', '>', 0)
+                        ->orWhere('monthly_rate_minor', '>', 0);
+                })
+                ->when($request->filled('duration_type'), fn ($query) => $query->where($rateColumn, '>', 0))
                 ->when($airConditioned !== null, fn ($query) => $query->where('is_air_conditioned', $airConditioned))
                 ->when($request->boolean('early_check_in'), fn ($query) => $query->where('early_check_in_enabled', true))
                 ->when($genderPolicy !== null, fn ($query) => $query->where('gender_policy', $genderPolicy))
@@ -284,8 +299,8 @@ class PublicPropertyController extends ApiController
                         }
                     });
                 })
-                ->when($request->filled('min_price'), fn ($query) => $query->where('monthly_rate_minor', '>=', $request->integer('min_price')))
-                ->when($request->filled('max_price'), fn ($query) => $query->where('monthly_rate_minor', '<=', $request->integer('max_price')));
+                ->when($request->filled('min_price'), fn ($query) => $query->where($rateColumn, '>=', $request->integer('min_price')))
+                ->when($request->filled('max_price'), fn ($query) => $query->where($rateColumn, '<=', $request->integer('max_price')));
         };
 
         $query->withWhereHas('roomTypes', $applyRoomFilters);
@@ -362,8 +377,8 @@ class PublicPropertyController extends ApiController
         $sorted = match ($sort) {
             'distance_asc' => $properties->sortBy(static fn (Property $p): float => $p->getAttribute('distance_km') ?? 99999.0)->values(),
             'distance_desc' => $properties->sortByDesc(static fn (Property $p): float => $p->getAttribute('distance_km') ?? -1.0)->values(),
-            'price_asc' => $properties->sortBy(static fn (Property $p): int => (int) ($p->roomTypes->where('monthly_rate_minor', '>', 0)->min('monthly_rate_minor') ?? PHP_INT_MAX))->values(),
-            'price_desc' => $properties->sortByDesc(static fn (Property $p): int => (int) ($p->roomTypes->where('monthly_rate_minor', '>', 0)->min('monthly_rate_minor') ?? 0))->values(),
+            'price_asc' => $properties->sortBy(static fn (Property $p): int => (int) ($p->roomTypes->where($rateColumn, '>', 0)->min($rateColumn) ?? PHP_INT_MAX))->values(),
+            'price_desc' => $properties->sortByDesc(static fn (Property $p): int => (int) ($p->roomTypes->where($rateColumn, '>', 0)->min($rateColumn) ?? 0))->values(),
             'highest_rated' => $properties->sort(static function (Property $a, Property $b): int {
                 $ratingA = $a->ratingSummary ? (float) $a->ratingSummary->average_rating : 0.0;
                 $ratingB = $b->ratingSummary ? (float) $b->ratingSummary->average_rating : 0.0;

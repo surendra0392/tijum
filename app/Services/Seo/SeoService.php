@@ -43,7 +43,7 @@ class SeoService
             'title' => $resolvedTitle,
             'description' => $resolvedDescription,
             'canonical' => $resolvedCanonical,
-            'robots' => $robots,
+            'robots' => app()->isProduction() ? $robots : 'noindex, nofollow',
             'ogType' => $ogType,
             'ogImage' => $resolvedOgImage,
             'ogSiteName' => $settings->site_name ?: 'TIJUM',

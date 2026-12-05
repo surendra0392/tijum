@@ -292,6 +292,7 @@ export type ReservationDetail = ReservationSummary & {
     duration_type: 'daily' | 'weekly' | 'monthly';
     duration_quantity: number;
     total_stay_days: number;
+    food_provided?: boolean;
     breakfast_included: boolean;
     lunch_included: boolean;
     dinner_included: boolean;

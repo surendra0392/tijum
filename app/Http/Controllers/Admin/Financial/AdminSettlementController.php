@@ -27,6 +27,8 @@ class AdminSettlementController extends Controller
 {
     public function index(Request $request): Response
     {
+        $this->authorizeSettlementView($request);
+
         $query = PartnerSettlement::query()->with(['owner', 'financialProfile', 'items']);
 
         if ($status = $request->query('status')) {
@@ -101,6 +103,8 @@ class AdminSettlementController extends Controller
         Request $request,
         SettlementCalculationService $calculationService,
     ): Response {
+        $this->authorizeSettlementView($request);
+
         $eligiblePartners = Owner::query()
             ->whereHas('financialProfile', fn ($q) => $q->where('onboarding_status', 'active'))
             ->with(['financialProfile', 'properties'])
@@ -162,6 +166,8 @@ class AdminSettlementController extends Controller
 
     public function show(PartnerSettlement $settlement, Request $request): Response
     {
+        $this->authorizeSettlementView($request);
+
         $settlement->loadMissing([
             'owner',
             'financialProfile',
@@ -291,8 +297,10 @@ class AdminSettlementController extends Controller
         return back()->with('success', "Settlement {$settlement->settlement_reference} placed on hold.");
     }
 
-    public function exportCsv(PartnerSettlement $settlement): StreamedResponse
+    public function exportCsv(Request $request, PartnerSettlement $settlement): StreamedResponse
     {
+        $this->authorizeSettlementView($request);
+
         $settlement->loadMissing(['owner', 'items.reservation.property', 'financialProfile']);
 
         $filename = sprintf('admin-settlement-%s.csv', $settlement->settlement_reference);
@@ -369,6 +377,12 @@ class AdminSettlementController extends Controller
         };
 
         return response()->stream($callback, 200, $headers);
+    }
+
+    private function authorizeSettlementView(Request $request): void
+    {
+        $admin = $request->user('admin');
+        abort_unless($admin instanceof Admin && $admin->hasPermission('settlements.view'), 403);
     }
 
     private function sanitizeCsvCell(?string $value): string

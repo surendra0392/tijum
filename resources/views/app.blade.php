@@ -172,7 +172,7 @@
             @if (is_array($seo))
                 <meta data-inertia="meta-description" name="description" content="{{ $seo['description'] }}">
                 <link data-inertia="canonical" rel="canonical" href="{{ $seo['canonical'] }}">
-                <meta data-inertia="robots" name="robots" content="{{ $seo['robots'] ?? 'index, follow' }}">
+                <meta data-inertia="robots" name="robots" content="{{ app()->isProduction() ? ($seo['robots'] ?? 'index, follow') : 'noindex, nofollow' }}">
                 <meta data-inertia="og-site-name" property="og:site_name" content="{{ $seo['ogSiteName'] ?? 'TIJUM' }}">
                 <meta data-inertia="og-title" property="og:title" content="{{ $seo['title'] }}">
                 <meta data-inertia="og-description" property="og:description" content="{{ $seo['description'] }}">

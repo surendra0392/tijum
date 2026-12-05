@@ -75,11 +75,20 @@ class InitiatePaymentOrder
         } catch (ConnectionException $e) {
             throw new RuntimeException('The payment gateway is unavailable. Retry to check the existing order.', previous: $e);
         } catch (RuntimeException $e) {
-            if ($dispatch && $e->getCode() === 401) {
-                ReservationPayment::query()->whereKey($payment->id)
-                    ->where('status', PaymentStatus::Created)
-                    ->where('gateway_order_id', $payment->gateway_order_id)
-                    ->update(['status' => PaymentStatus::Failed, 'failure_code' => 'ORDER_AUTH_REJECTED']);
+            if ($dispatch) {
+                $code = $e->getCode();
+                $confirmedMissingOnServer = ($code >= 400 && $code < 500 && $code !== 429)
+                    || ($code >= 500 && $this->gateway->fetchOrderByReceipt($receipt) === null);
+
+                if ($confirmedMissingOnServer) {
+                    ReservationPayment::query()->whereKey($payment->id)
+                        ->where('status', PaymentStatus::Created)
+                        ->where('gateway_order_id', $payment->gateway_order_id)
+                        ->update([
+                            'status' => PaymentStatus::Failed,
+                            'failure_code' => $code === 401 ? 'ORDER_AUTH_REJECTED' : 'ORDER_CREATION_REJECTED',
+                        ]);
+                }
             }
 
             throw $e;
@@ -176,7 +185,7 @@ class InitiatePaymentOrder
             $attempts = $locked->payments()
                 ->where('payment_purpose', PaymentPurpose::InitialBooking->value)
                 ->whereIn('status', [PaymentStatus::Created, PaymentStatus::Pending, PaymentStatus::Authorized, PaymentStatus::Failed])
-                ->where(fn ($query) => $query->whereNull('failure_code')->orWhere('failure_code', '!=', 'ORDER_AUTH_REJECTED'))
+                ->where(fn ($query) => $query->whereNull('failure_code')->orWhereNotIn('failure_code', ['ORDER_AUTH_REJECTED', 'ORDER_CREATION_REJECTED']))
                 ->lockForUpdate()
                 ->limit(2)
                 ->get();
@@ -190,7 +199,7 @@ class InitiatePaymentOrder
             $payment = $attempts->first();
 
             if ($keyed !== null && $keyed->id !== $payment?->id) {
-                if ($keyed->failure_code !== 'ORDER_AUTH_REJECTED'
+                if (! in_array($keyed->failure_code, ['ORDER_AUTH_REJECTED', 'ORDER_CREATION_REJECTED'], true)
                     || $keyed->status !== PaymentStatus::Failed
                     || $keyed->user_id !== $user->id
                     || $keyed->reservation_id !== $locked->id

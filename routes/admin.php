@@ -137,12 +137,14 @@ Route::prefix('admin')
                         ->name('fulfillment.correct');
                 });
 
-            Route::prefix('payments')
+            Route::middleware('admin.role:super_admin,finance,operations,customer_support')
+                ->prefix('payments')
                 ->name('payments.')
                 ->group(function (): void {
                     Route::get('/', [AdminPaymentController::class, 'index'])->name('index');
                     Route::get('{payment}', [AdminPaymentController::class, 'show'])->name('show');
                     Route::post('{payment}/refunds', [AdminPaymentController::class, 'refund'])->name('refund');
+                    Route::post('{payment}/refunds/{refund}/reconcile', [AdminPaymentController::class, 'reconcileRefund'])->name('refunds.reconcile');
                 });
 
             Route::middleware('admin.role:super_admin,operations,customer_support')
@@ -366,7 +368,7 @@ Route::prefix('admin')
                 });
 
             // Phase 15: Finance & Settlement Routes
-            Route::middleware('admin.role:super_admin,finance,operations')
+            Route::middleware('admin.role:super_admin,finance')
                 ->group(function (): void {
                     // Partner Financial Onboarding
                     Route::prefix('partners/financial')->name('partners.financial.')->group(function (): void {

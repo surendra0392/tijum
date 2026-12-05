@@ -18,6 +18,9 @@ class AdminRelocationSubsidyController extends Controller
 {
     public function index(Request $request): Response
     {
+        $admin = $request->user('admin');
+        abort_unless($admin instanceof Admin && $admin->hasPermission('relocations.subsidies.manage'), 403);
+
         $query = PlatformRelocationSubsidy::query()->with([
             'sourceReservation.property',
             'replacementReservation.property',

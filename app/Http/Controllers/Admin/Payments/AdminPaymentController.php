@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Admin\Payments;
 
 use App\Actions\Payments\InitiateAdminRefund;
+use App\Actions\Payments\ReconcilePaymentRefund;
 use App\Enums\CaseCategory;
 use App\Enums\CaseStatus;
 use App\Enums\PaymentStatus;
@@ -15,6 +16,7 @@ use App\Http\Requests\Admin\Payments\CreateAdminRefundRequest;
 use App\Models\Admin;
 use App\Models\CustomerProtectionCase;
 use App\Models\ReservationPayment;
+use App\Models\ReservationRefund;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -131,6 +133,7 @@ class AdminPaymentController extends Controller
                 'failed_at' => $payment->failed_at?->toISOString(),
                 'created_at' => $payment->created_at?->toISOString(),
                 'has_unresolved_refund' => $hasUnresolvedRefund,
+                'can_reconcile_refunds' => $admin->canRefundPayments(),
                 'can_refund' => $admin->canRefundPayments() && $refundableBalance > 0 && $payment->isCaptured() && ! $hasUnresolvedRefund,
             ],
             'reservation' => [
@@ -163,6 +166,8 @@ class AdminPaymentController extends Controller
                 'status' => $r->status->value,
                 'status_label' => $r->status->label(),
                 'reason' => $r->reason,
+                'failure_reason' => $r->failure_reason,
+                'can_reconcile' => $r->gateway_refund_id === null && in_array($r->status, [RefundStatus::Uncertain, RefundStatus::Pending, RefundStatus::Processing, RefundStatus::Failed], true),
                 'admin_name' => $r->initiatedByAdmin?->name,
                 'processed_at' => $r->gateway_processed_at?->toISOString(),
                 'created_at' => $r->created_at?->toISOString(),
@@ -203,6 +208,26 @@ class AdminPaymentController extends Controller
             RefundStatus::Failed => 'Razorpay reported that the refund failed.',
             RefundStatus::Processed => 'Razorpay confirmed that the refund was processed.',
             default => 'Razorpay is processing the refund.',
+        });
+    }
+
+    public function reconcileRefund(
+        Request $request,
+        ReservationPayment $payment,
+        ReservationRefund $refund,
+        ReconcilePaymentRefund $reconciler,
+    ): RedirectResponse {
+        $admin = $this->authorizePaymentView($request);
+        abort_unless($admin->canRefundPayments(), 403);
+        abort_unless($refund->reservation_payment_id === $payment->id, 404);
+
+        $updated = $reconciler->reconcileOrRetrySubmission($refund, allowResubmit: true);
+
+        return back()->with('status', match ($updated?->status) {
+            RefundStatus::Processed => 'Razorpay confirmed that the refund was processed.',
+            RefundStatus::Processing => 'Razorpay is processing the reconciled refund.',
+            RefundStatus::Failed => 'Razorpay rejected or failed the refund attempt and released the payment lock.',
+            default => 'Refund reconciliation checked; still awaiting Razorpay confirmation.',
         });
     }
 

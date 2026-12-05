@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Actions\Payments;
 
 use App\Actions\Financial\ReconcilePartnerTransfer;
+use App\Actions\Financial\UpdatePartnerSettlementTransferStatus;
 use App\Contracts\PaymentGateway;
 use App\Enums\PaymentStatus;
 use App\Enums\ProviderTransferStatus;
@@ -372,13 +373,27 @@ class ProcessWebhookEvent
             ->lockForUpdate()
             ->first();
 
-        if ($reversal === null && $transferId !== '') {
-            $transfer = ProviderTransfer::query()->where('gateway_transfer_id', $transferId)->first();
-            if ($transfer !== null) {
-                $reversal = ProviderTransferReversal::query()
-                    ->where('provider_transfer_id', $transfer->id)
-                    ->lockForUpdate()
-                    ->first();
+        $transfer = $transferId !== ''
+            ? ProviderTransfer::query()->where('gateway_transfer_id', $transferId)->lockForUpdate()->first()
+            : null;
+
+        if ($reversal === null && $transfer !== null) {
+            $reversal = ProviderTransferReversal::query()
+                ->where('provider_transfer_id', $transfer->id)
+                ->lockForUpdate()
+                ->first();
+
+            if ($reversal === null) {
+                $reversal = ProviderTransferReversal::query()->create([
+                    'reversal_reference' => 'REV-WH-'.strtoupper(Str::random(10)),
+                    'provider_transfer_id' => $transfer->id,
+                    'gateway_reversal_id' => $reversalId !== '' ? $reversalId : null,
+                    'amount_minor' => (int) ($reversalEntity['amount'] ?? $transfer->amount_minor),
+                    'currency' => (string) ($reversalEntity['currency'] ?? $transfer->currency),
+                    'status' => 'processed',
+                    'reason' => 'External provider transfer reversal webhook',
+                    'processed_at' => CarbonImmutable::now(),
+                ]);
             }
         }
 
@@ -395,10 +410,20 @@ class ProcessWebhookEvent
             ])->save();
         }
 
-        if ($reversal->transfer !== null && $reversal->transfer->status !== ProviderTransferStatus::Reversed) {
-            $reversal->transfer->forceFill(['status' => ProviderTransferStatus::Reversed->value])->save();
+        $transfer ??= $reversal->transfer;
+        if ($transfer !== null && $transfer->status !== ProviderTransferStatus::Reversed) {
+            $transfer->forceFill(['status' => ProviderTransferStatus::Reversed->value])->save();
         }
 
         app(FinancialLedgerService::class)->recordTransferReversal($reversal);
+
+        $settlement = $transfer?->settlement()->lockForUpdate()->first();
+        if ($settlement !== null) {
+            app(UpdatePartnerSettlementTransferStatus::class)->execute(
+                $settlement,
+                $now,
+                (string) ($transfer->gateway_mode ?: 'live'),
+            );
+        }
     }
 }

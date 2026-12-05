@@ -5,15 +5,31 @@ declare(strict_types=1);
 namespace App\Notifications\Owner;
 
 use App\Models\OwnerVerificationApplication;
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 
-class PartnerApplicationSubmittedNotification extends Notification
+class PartnerApplicationSubmittedNotification extends Notification implements ShouldQueue
 {
+    use Queueable;
+
+    public int $tries = 3;
+
+    /**
+     * @return list<int>
+     */
+    public function backoff(): array
+    {
+        return [10, 60, 300];
+    }
+
     public function __construct(
         public readonly OwnerVerificationApplication $application,
         public readonly bool $isResubmission = false,
-    ) {}
+    ) {
+        $this->afterCommit();
+    }
 
     /**
      * @return list<string>

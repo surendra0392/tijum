@@ -588,6 +588,9 @@ export default function PublicLayout({ children }: PropsWithChildren) {
                             <FooterLink href={grievanceRedressal()}>
                                 Grievance redressal
                             </FooterLink>
+                            <FooterLink href="/account-deletion">
+                                Account deletion
+                            </FooterLink>
                         </FooterGroup>
 
                         <FooterGroup title="Property partners">

@@ -105,7 +105,9 @@ class CustomerAuthController extends ApiController
     public function login(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'email' => ['required', 'string'],
+            'email' => ['required_without_all:phone,login', 'nullable', 'string'],
+            'phone' => ['nullable', 'string'],
+            'login' => ['nullable', 'string'],
             'password' => ['required', 'string'],
             'device_name' => ['nullable', 'string', 'max:100'],
             'code' => ['nullable', 'string'],

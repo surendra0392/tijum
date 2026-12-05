@@ -1,0 +1,1 @@
+import{Ji as e,qi as t}from"./app-CboM9o5X.js";var n=t();function r({message:t,className:r=``,...i}){return t?(0,n.jsx)(`p`,{...i,className:e(`text-sm font-medium text-status-error-fg`,r),children:t}):null}export{r as t};

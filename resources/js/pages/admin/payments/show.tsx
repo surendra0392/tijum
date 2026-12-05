@@ -1,4 +1,5 @@
 import { refund as refundPayment } from '@/routes/admin/payments';
+import { reconcile as reconcileRefund } from '@/routes/admin/payments/refunds';
 import { show as showReservation } from '@/routes/admin/reservations';
 import { Form, Head, Link } from '@inertiajs/react';
 import {
@@ -68,6 +69,7 @@ type PaymentDetailProps = {
         failed_at: string | null;
         created_at: string;
         has_unresolved_refund: boolean;
+        can_reconcile_refunds?: boolean;
         can_refund: boolean;
     };
     reservation: {
@@ -98,6 +100,8 @@ type PaymentDetailProps = {
         status: string;
         status_label: string;
         reason: string | null;
+        failure_reason?: string | null;
+        can_reconcile?: boolean;
         admin_name: string | null;
         processed_at: string | null;
         created_at: string;
@@ -497,6 +501,11 @@ export default function AdminPaymentShow({
                                                 Reason:{' '}
                                                 {r.reason || 'Not specified'}
                                             </p>
+                                            {r.failure_reason && (
+                                                <p className="mt-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                                                    {r.failure_reason}
+                                                </p>
+                                            )}
                                             <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-tijum-surface/70 pt-2 text-[11px] text-tijum-plum-muted tabular-nums dark:border-border dark:text-muted-foreground">
                                                 <span>
                                                     Admin:{' '}
@@ -513,6 +522,26 @@ export default function AdminPaymentShow({
                                                     ).toLocaleString('en-IN')}
                                                 </span>
                                             </div>
+                                            {payment.can_reconcile_refunds &&
+                                                r.can_reconcile && (
+                                                    <div className="mt-3 border-t border-tijum-surface/70 pt-2.5 dark:border-border">
+                                                        <Form
+                                                            {...reconcileRefund.form([
+                                                                payment.id,
+                                                                r.id,
+                                                            ])}
+                                                        >
+                                                            <Button
+                                                                type="submit"
+                                                                variant="outline"
+                                                                size="sm"
+                                                                className="h-7 text-xs"
+                                                            >
+                                                                Reconcile / Retry with Razorpay
+                                                            </Button>
+                                                        </Form>
+                                                    </div>
+                                                )}
                                         </div>
                                     ))}
                                 </div>
